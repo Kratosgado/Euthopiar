@@ -91,6 +91,9 @@ class MediaDetailsViewModel(
     private val _cast = MutableStateFlow<List<CastMember>>(emptyList())
     val cast: StateFlow<List<CastMember>> = _cast.asStateFlow()
 
+    private val _extras = MutableStateFlow<com.euthopiar.core.model.TmdbExtras?>(null)
+    val extras: StateFlow<com.euthopiar.core.model.TmdbExtras?> = _extras.asStateFlow()
+
     private val batchCoordinator = BatchDownloadCoordinator.getInstance(application)
     private val observedMediaIds = MutableStateFlow<Pair<String?, String?>>(null to null)
 
@@ -246,6 +249,7 @@ class MediaDetailsViewModel(
 
                 // 1. Immediately reveal the screen with core details and existing cast
                 _cast.value = detail.cast
+                _extras.value = null
                 observedMediaIds.value = mediaId to detail.id
                 _uiState.value = MediaDetailsUiState.Success(detail)
 
@@ -263,6 +267,19 @@ class MediaDetailsViewModel(
                         }
                     } catch (t: Throwable) {
                         android.util.Log.d("MediaDetailsViewModel", "Non-critical async cast load failed: ${t.message}")
+                    }
+                }
+
+                // 3. TMDB extras (videos, companies, collection, facts), also non-blocking
+                launch {
+                    try {
+                        _extras.value = com.euthopiar.core.util.TmdbExtrasApi.fetch(
+                            mediaId = detail.id,
+                            imdbId = detail.imdbId,
+                            isTv = detail.type == MediaType.TV_SERIES || detail.type == MediaType.ANIME
+                        )
+                    } catch (t: Throwable) {
+                        android.util.Log.d("MediaDetailsViewModel", "Non-critical TMDB extras load failed: ${t.message}")
                     }
                 }
             } catch (t: Throwable) {

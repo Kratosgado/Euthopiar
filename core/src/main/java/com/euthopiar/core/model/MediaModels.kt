@@ -334,3 +334,25 @@ data class CanonicalStream(
 )
 
 
+
+/** A TMDB person with their filmography, split into movie and TV credits. */
+@Immutable
+data class PersonDetail(
+    val id: String,
+    val name: String,
+    val biography: String? = null,
+    val birthday: String? = null,
+    val deathday: String? = null,
+    val placeOfBirth: String? = null,
+    val profileUrl: String? = null,
+    val knownForDepartment: String? = null,
+    val movieCredits: List<PersonCredit> = emptyList(),
+    val tvCredits: List<PersonCredit> = emptyList()
+)
+
+/** One entry in a person's filmography. [role] is the character (cast) or job(s) (crew). */
+@Immutable
+data class PersonCredit(
+    val item: MediaItem,
+    val role: String? = null
+)
