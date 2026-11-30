@@ -107,6 +107,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
         val DISABLED_PLUGINS = stringSetPreferencesKey("disabled_plugins")
         val EXTRA_CONTENT_ENABLED = booleanPreferencesKey("extra_content_enabled")
+        val SEARCH_PLUGINS_AND_ADDONS = booleanPreferencesKey("search_plugins_and_addons")
         val CONTENT_REGION_PRESET = stringPreferencesKey("content_region_preset")
         val CARD_SCALE_MODE = stringPreferencesKey("card_scale_mode")
         val NAVBAR_STYLE = stringPreferencesKey("navbar_style")
@@ -236,6 +237,22 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setP2pStreamsEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.P2P_STREAMS_ENABLED] = enabled
+        }
+    }
+
+    /** When false (default), global search queries TMDB only; plugins and addons are skipped. */
+    val searchPluginsAndAddons: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS] ?: false
+        }
+        .distinctUntilChanged()
+
+    suspend fun setSearchPluginsAndAddons(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS] = enabled
         }
     }
 
@@ -1684,6 +1701,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         prefs[PreferencesKeys.CACHE_RETENTION_DAYS]?.let { result["cache_retention_days"] = it.toString() }
         prefs[PreferencesKeys.AUTO_CLEAR_P2P_ON_EXIT]?.let { result["auto_clear_p2p_on_exit"] = it.toString() }
         prefs[PreferencesKeys.EXTRA_CONTENT_ENABLED]?.let { result["extra_content_enabled"] = it.toString() }
+        prefs[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS]?.let { result["search_plugins_and_addons"] = it.toString() }
         prefs[PreferencesKeys.REDUCE_MOTION]?.let { result["reduce_motion"] = it.toString() }
         result["favorite_media_ids"] = prefs[PreferencesKeys.FAVORITE_MEDIA_IDS] ?: ""
         result["media_reactions"] = prefs[PreferencesKeys.MEDIA_REACTIONS] ?: ""
@@ -1738,6 +1756,7 @@ class PreferencesRepository private constructor(private val context: Context) {
             settings["cache_retention_days"]?.toIntOrNull()?.let { prefs[PreferencesKeys.CACHE_RETENTION_DAYS] = it.coerceIn(1, 90) }
             settings["auto_clear_p2p_on_exit"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUTO_CLEAR_P2P_ON_EXIT] = it }
             settings["extra_content_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.EXTRA_CONTENT_ENABLED] = it }
+            settings["search_plugins_and_addons"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS] = it }
             settings["reduce_motion"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.REDUCE_MOTION] = it }
 
             settings["favorite_media_ids"]?.let { remoteFavsRaw ->

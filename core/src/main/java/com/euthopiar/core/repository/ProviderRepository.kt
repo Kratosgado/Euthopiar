@@ -142,8 +142,14 @@ open class ProviderRepository(
      * Executes a search for [query].
      * First queries TMDB multi-search to guarantee rich canonical posters, release years,
      * ratings, and media types. Also queries registered plugins as secondary fallback.
+     *
+     * @param includePluginsAndAddons For global search only. When false, only TMDB is queried.
      */
-    suspend fun search(query: String, isGlobal: Boolean = false): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun search(
+        query: String,
+        isGlobal: Boolean = false,
+        includePluginsAndAddons: Boolean = true,
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
         if (!isGlobal) {
             val currentPlugin = registry.activePlugin.value
             return@withContext currentPlugin.search(query).map { item ->
@@ -153,7 +159,7 @@ open class ProviderRepository(
 
         // Global search: query all three sources concurrently inside coroutineScope without blocking each other
         coroutineScope {
-            val registered = registry.plugins.value
+            val registered = if (includePluginsAndAddons) registry.plugins.value else emptyList()
             val pluginDeferreds = registered.map { plugin ->
                 async(Dispatchers.IO) {
                     searchGate.withPermit {
@@ -170,9 +176,10 @@ open class ProviderRepository(
                 }
             }
 
-            val searchDefs = com.euthopiar.core.addons.AddonRepository.getInstanceOrNull()?.let { repo ->
-                com.euthopiar.core.addons.buildSearchCatalogDefinitions(repo.uiState.value.addons)
-            } ?: emptyList()
+            val searchDefs = if (!includePluginsAndAddons) emptyList() else
+                com.euthopiar.core.addons.AddonRepository.getInstanceOrNull()?.let { repo ->
+                    com.euthopiar.core.addons.buildSearchCatalogDefinitions(repo.uiState.value.addons)
+                } ?: emptyList()
 
             val stremioDeferreds = searchDefs.map { def ->
                 async(Dispatchers.IO) {
