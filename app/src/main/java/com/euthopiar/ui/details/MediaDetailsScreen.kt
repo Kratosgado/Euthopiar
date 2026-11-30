@@ -277,6 +277,8 @@ fun MediaDetailsScreen(
     onCloseToRoot: (() -> Unit)? = null,
     onPlayMedia: (detail: MediaDetail, episode: EpisodeItem?) -> Unit = { _, _ -> },
     onNavigateToMedia: ((MediaItem) -> Unit)? = null,
+    onNavigateToPerson: ((CastMember) -> Unit)? = null,
+    onNavigateToCompany: ((com.euthopiar.core.model.TmdbCompany) -> Unit)? = null,
     onNavigateToPluginManager: (() -> Unit)? = null,
     viewModel: MediaDetailsViewModel = viewModel(),
     modifier: Modifier = Modifier
@@ -351,6 +353,8 @@ fun MediaDetailsScreen(
     val latestPlayback by viewModel.latestPlayback.collectAsState()
     val episodePlaybackMap by viewModel.episodePlaybackMap.collectAsState()
     val castMembers by viewModel.cast.collectAsState()
+    val tmdbExtras by viewModel.extras.collectAsState()
+    var trailerOverrideUrl by remember(mediaId) { mutableStateOf<String?>(null) }
     val batchDownloadState by viewModel.batchDownloadState.collectAsState()
     val selectedAudioType by viewModel.selectedAudioType.collectAsState()
     val isInPlaylist by viewModel.isInPlaylist.collectAsState()
@@ -652,7 +656,7 @@ fun MediaDetailsScreen(
                                                 )
                                             }
                                         },
-                                        onTrailer = if (!detail.trailerUrl.isNullOrBlank()) { { showTrailerDialog = true } } else null,
+                                        onTrailer = if (!detail.trailerUrl.isNullOrBlank()) { { trailerOverrideUrl = null; showTrailerDialog = true } } else null,
                                         onPlaylist = { showAddToPlaylistSheet = true },
                                         onPlayOnTv = { openPlayOnTv(detail, targetEpisodeForPlay, resumePlaybackForPlay) },
                                         isTvConnected = tvConnState == com.euthopiar.data.tv.TvConnectionState.CONNECTED,
@@ -684,6 +688,9 @@ fun MediaDetailsScreen(
                                         isTv = isTv,
                                         selectedSeason = selectedSeason ?: 1,
                                         castMembers = castMembers,
+                                        extras = tmdbExtras,
+                                        onPlayVideo = { v -> trailerOverrideUrl = v.watchUrl; showTrailerDialog = true },
+                                        onCompanyClick = onNavigateToCompany?.let { nav -> { c -> safeNavigate { nav(c) } } },
                                         episodePlaybackMap = episodePlaybackMap,
                                         downloads = downloads,
                                         onSelectSeason = { showSeasonSheet = true },
@@ -694,6 +701,7 @@ fun MediaDetailsScreen(
                                         },
                                         onToggleWatched = { ep -> viewModel.toggleEpisodeWatched(detail, ep) },
                                         onNavigateToMedia = onNavigateToMedia?.let { nav -> { item -> safeNavigate { nav(item) } } },
+                                        onCastClick = onNavigateToPerson?.let { nav -> { member -> safeNavigate { nav(member) } } },
                                         onAddToPlaylistEpisode = { selectedEpisodeForPlaylist = it },
                                         onAddToPlaylistMedia = { selectedRelatedMediaForPlaylist = it },
                                         selectedTabIndex = selectedTabIndex,
@@ -996,7 +1004,7 @@ fun MediaDetailsScreen(
                                                     )
                                                 }
                                             },
-                                            onTrailer = if (!detail.trailerUrl.isNullOrBlank()) { { showTrailerDialog = true } } else null,
+                                            onTrailer = if (!detail.trailerUrl.isNullOrBlank()) { { trailerOverrideUrl = null; showTrailerDialog = true } } else null,
                                             onPlaylist = { showAddToPlaylistSheet = true },
                                             onPlayOnTv = { openPlayOnTv(detail, targetEpisodeForPlay, resumePlaybackForPlay) },
                                             isTvConnected = tvConnState == com.euthopiar.data.tv.TvConnectionState.CONNECTED,
@@ -1018,6 +1026,9 @@ fun MediaDetailsScreen(
                                             isTv = isTv,
                                             selectedSeason = selectedSeason ?: 1,
                                             castMembers = castMembers,
+                                            extras = tmdbExtras,
+                                            onPlayVideo = { v -> trailerOverrideUrl = v.watchUrl; showTrailerDialog = true },
+                                            onCompanyClick = onNavigateToCompany?.let { nav -> { c -> safeNavigate { nav(c) } } },
                                             episodePlaybackMap = episodePlaybackMap,
                                             downloads = downloads,
                                             onSelectSeason = { showSeasonSheet = true },
@@ -1028,6 +1039,7 @@ fun MediaDetailsScreen(
                                             },
                                             onToggleWatched = { ep -> viewModel.toggleEpisodeWatched(detail, ep) },
                                             onNavigateToMedia = onNavigateToMedia?.let { nav -> { item -> safeNavigate { nav(item) } } },
+                                            onCastClick = onNavigateToPerson?.let { nav -> { member -> safeNavigate { nav(member) } } },
                                             onAddToPlaylistEpisode = { selectedEpisodeForPlaylist = it },
                                             onAddToPlaylistMedia = { selectedRelatedMediaForPlaylist = it },
                                             selectedTabIndex = selectedTabIndex,
@@ -1176,10 +1188,8 @@ fun MediaDetailsScreen(
                                         hazeState = detailsHazeState,
                                         liquidBackdropController = detailsBackdropController
                                     )
-                                    val tabTitles = remember(isTv) {
-                                        if (isTv) listOf("Episodes", "Details & Cast", "More like this")
-                                        else listOf("Details & Cast", "More like this")
-                                    }
+                                    val hasVideoTab = tmdbExtras?.videos?.isNotEmpty() == true
+                                    val tabTitles = remember(isTv, hasVideoTab) { detailsTabTitles(isTv, hasVideoTab) }
                                     AppTabRow(
                                         tabs = tabTitles,
                                         selectedTabIndex = selectedTabIndex,
@@ -1528,7 +1538,7 @@ fun MediaDetailsScreen(
             modifier = Modifier.zIndex(100f)
         ) {
             val trailerDetail = successDetail
-            val tUrl = trailerDetail?.trailerUrl
+            val tUrl = trailerOverrideUrl ?: trailerDetail?.trailerUrl
             if (trailerDetail != null && !tUrl.isNullOrBlank()) {
                 val context = LocalContext.current
                 val configuration = LocalConfiguration.current
@@ -1553,6 +1563,7 @@ fun MediaDetailsScreen(
                         isForcedLandscape = false
                     }
                     showTrailerDialog = false
+                    trailerOverrideUrl = null
                 }
 
                 DisposableEffect(Unit) {
@@ -3021,6 +3032,9 @@ private fun DetailsTabsContent(
     isTv: Boolean,
     selectedSeason: Int,
     castMembers: List<CastMember>,
+    extras: com.euthopiar.core.model.TmdbExtras? = null,
+    onPlayVideo: ((com.euthopiar.core.model.TmdbVideo) -> Unit)? = null,
+    onCompanyClick: ((com.euthopiar.core.model.TmdbCompany) -> Unit)? = null,
     episodePlaybackMap: Map<Pair<Int, Int>, PlaybackHistoryEntity>,
     downloads: List<DownloadItem> = emptyList(),
     onSelectSeason: () -> Unit,
@@ -3028,6 +3042,7 @@ private fun DetailsTabsContent(
     onDownloadEpisode: (EpisodeItem) -> Unit,
     onToggleWatched: (EpisodeItem) -> Unit,
     onNavigateToMedia: ((MediaItem) -> Unit)?,
+    onCastClick: ((CastMember) -> Unit)? = null,
     onAddToPlaylistEpisode: (EpisodeItem) -> Unit = {},
     onAddToPlaylistMedia: ((MediaItem) -> Unit)? = null,
     selectedTabIndex: Int,
@@ -3045,10 +3060,8 @@ private fun DetailsTabsContent(
     batchDownloadState: BatchDownloadState = BatchDownloadState(),
     onOpenBatchDownload: (() -> Unit)? = null
 ) {
-    val tabTitles = remember(isTv) {
-        if (isTv) listOf("Episodes", "Details & Cast", "More like this")
-        else listOf("Details & Cast", "More like this")
-    }
+    val hasVideoTab = extras?.videos?.isNotEmpty() == true
+    val tabTitles = remember(isTv, hasVideoTab) { detailsTabTitles(isTv, hasVideoTab) }
 
     val episodeDownloadMap = remember(downloads, detail.id, detail.title) {
         val byId = HashMap<String, DownloadItem>()
@@ -3197,7 +3210,12 @@ private fun DetailsTabsContent(
                 "Details & Cast", "Details" -> {
                     DetailsMetaTabContent(
                         detail = detail,
-                        castMembers = castMembers
+                        castMembers = castMembers,
+                        onCastClick = onCastClick,
+                        extras = extras,
+                        onPlayVideo = onPlayVideo,
+                        onNavigateToMedia = onNavigateToMedia,
+                        onCompanyClick = onCompanyClick
                     )
                 }
                 "More like this" -> {
@@ -3205,6 +3223,12 @@ private fun DetailsTabsContent(
                         recommendations = detail.recommendations,
                         onNavigateToMedia = onNavigateToMedia,
                         onAddToPlaylistMedia = onAddToPlaylistMedia
+                    )
+                }
+                "Videos" -> {
+                    VideosTabContent(
+                        videos = extras?.videos.orEmpty(),
+                        onPlay = { v -> onPlayVideo?.invoke(v) }
                     )
                 }
             }
@@ -4181,13 +4205,28 @@ private fun RecommendationsTabContent(
 @Composable
 private fun DetailsMetaTabContent(
     detail: MediaDetail,
-    castMembers: List<CastMember>
+    castMembers: List<CastMember>,
+    onCastClick: ((CastMember) -> Unit)? = null,
+    extras: com.euthopiar.core.model.TmdbExtras? = null,
+    onPlayVideo: ((com.euthopiar.core.model.TmdbVideo) -> Unit)? = null,
+    onNavigateToMedia: ((MediaItem) -> Unit)? = null,
+    onCompanyClick: ((com.euthopiar.core.model.TmdbCompany) -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = Dimens.spacing16)
     ) {
+        extras?.tagline?.let {
+            Text(
+                text = "\u201C$it\u201D",
+                style = AppTypography.bodyMedium,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                color = TextSecondary,
+                modifier = Modifier.padding(bottom = Dimens.spacing16)
+            )
+        }
+
         // Cast Gallery
         if (castMembers.isNotEmpty()) {
             Text(
@@ -4204,9 +4243,17 @@ private fun DetailsMetaTabContent(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 itemsIndexed(castMembers, key = { index, it -> "${it.name}_${it.character}_$index" }) { _, cast ->
+                    val canOpen = onCastClick != null && cast.id.isNotEmpty() && cast.id.all { it.isDigit() }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.width(80.dp)
+                        modifier = Modifier
+                            .width(80.dp)
+                            .then(
+                                if (canOpen) Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClickLabel = "Open ${cast.name}") { onCastClick?.invoke(cast) }
+                                else Modifier
+                            )
                     ) {
                         AppAsyncImage(
                             model = cast.profileUrl,
@@ -4243,6 +4290,17 @@ private fun DetailsMetaTabContent(
             Spacer(modifier = Modifier.height(Dimens.spacing16))
         }
 
+        extras?.let { x ->
+            if (x.companies.isNotEmpty()) {
+                CompaniesSection(x.companies, onClick = onCompanyClick)
+                Spacer(modifier = Modifier.height(Dimens.spacing16))
+            }
+            x.collection?.let { c ->
+                CollectionSection(c, currentId = x.tmdbId, onClick = onNavigateToMedia)
+                Spacer(modifier = Modifier.height(Dimens.spacing16))
+            }
+        }
+
         // Additional Metadata
         Text(
             text = "Information",
@@ -4259,6 +4317,21 @@ private fun DetailsMetaTabContent(
 
         detail.contentRating?.let { rating ->
             MetaRow(label = "Content Rating", value = rating)
+        }
+
+        extras?.let { x ->
+            x.status?.let { MetaRow(label = "Status", value = it) }
+            x.releaseDate?.let { MetaRow(label = "Released", value = it) }
+            x.lastAirDate?.let { MetaRow(label = "Last aired", value = it) }
+            if (x.seasonCount != null) {
+                val eps = x.episodeCount?.let { ", $it episodes" }.orEmpty()
+                MetaRow(label = "Seasons", value = "${x.seasonCount}$eps")
+            }
+            x.originalLanguage?.let { MetaRow(label = "Original language", value = it) }
+            x.spokenLanguages.takeIf { it.size > 1 }?.let { MetaRow(label = "Spoken languages", value = it.joinToString(", ")) }
+            x.originCountries.takeIf { it.isNotEmpty() }?.let { MetaRow(label = "Country", value = it.joinToString(", ")) }
+            x.budget?.let { MetaRow(label = "Budget", value = "$" + "%,d".format(it)) }
+            x.revenue?.let { MetaRow(label = "Box office", value = "$" + "%,d".format(it)) }
         }
 
         MetaRow(label = "Source Provider", value = detail.provider ?: "Default")

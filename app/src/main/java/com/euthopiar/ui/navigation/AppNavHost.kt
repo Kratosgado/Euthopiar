@@ -835,6 +835,12 @@ fun AppNavHost(
                     onCloseToRoot = {
                         navController.popBackStack(navController.graph.startDestinationId, inclusive = false)
                     },
+                    onNavigateToCompany = { c ->
+                        navController.navigateSafely(buildCompanyRoute(c.id, c.name, c.isNetwork))
+                    },
+                    onNavigateToPerson = { member ->
+                        navController.navigateSafely(buildPersonRoute(member.id, member.name))
+                    },
                     onNavigateToMedia = { rec ->
                         val p = rec.provider ?: provider ?: "tmdb"
                         navController.navigateSafely(
@@ -879,6 +885,83 @@ fun AppNavHost(
                     },
                     onNavigateToPluginManager = {
                         navController.navigateSafely("settings/plugins")
+                    }
+                )
+            }
+
+            composable(
+                route = "company/{companyId}?name={name}&network={network}",
+                arguments = listOf(
+                    navArgument("companyId") { type = NavType.StringType },
+                    navArgument("name") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument("network") { type = NavType.BoolType; defaultValue = false }
+                ),
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) { backStackEntry ->
+                val companyId = backStackEntry.arguments?.getString("companyId")?.let(::safeDecode) ?: return@composable
+                val name = backStackEntry.arguments?.getString("name")?.let(::safeDecode).orEmpty()
+                val isNetwork = backStackEntry.arguments?.getBoolean("network") ?: false
+                com.euthopiar.ui.browse.CompanyBrowseScreen(
+                    companyId = companyId,
+                    name = name,
+                    isNetwork = isNetwork,
+                    onBack = {
+                        val currentEntry = navController.currentBackStackEntry
+                        if (currentEntry != null && currentEntry.lifecycle.currentState != Lifecycle.State.RESUMED) {
+                            return@CompanyBrowseScreen
+                        }
+                        navController.popBackStack()
+                    },
+                    onMediaClick = { item ->
+                        navController.navigateSafely(
+                            buildDetailsRoute(
+                                mediaId = item.id,
+                                provider = item.provider,
+                                type = item.type.name,
+                                title = item.title,
+                                posterUrl = item.posterUrl ?: item.backdropUrl
+                            )
+                        )
+                    }
+                )
+            }
+
+            composable(
+                route = "person/{personId}?name={name}",
+                arguments = listOf(
+                    navArgument("personId") { type = NavType.StringType },
+                    navArgument("name") { type = NavType.StringType; nullable = true; defaultValue = null }
+                ),
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) { backStackEntry ->
+                val personId = backStackEntry.arguments?.getString("personId")?.let(::safeDecode) ?: return@composable
+                val name = backStackEntry.arguments?.getString("name")?.let(::safeDecode)?.takeIf { it.isNotBlank() }
+                com.euthopiar.ui.person.PersonScreen(
+                    personId = personId,
+                    initialName = name,
+                    onBack = {
+                        val currentEntry = navController.currentBackStackEntry
+                        if (currentEntry != null && currentEntry.lifecycle.currentState != Lifecycle.State.RESUMED) {
+                            return@PersonScreen
+                        }
+                        navController.popBackStack()
+                    },
+                    onMediaClick = { item ->
+                        navController.navigateSafely(
+                            buildDetailsRoute(
+                                mediaId = item.id,
+                                provider = item.provider,
+                                type = item.type.name,
+                                title = item.title,
+                                posterUrl = item.posterUrl ?: item.backdropUrl
+                            )
+                        )
                     }
                 )
             }
@@ -1543,6 +1626,14 @@ internal fun buildDetailsRoute(
     val posterQuery = if (!posterUrl.isNullOrBlank()) "&posterUrl=${rfc3986Encode(posterUrl)}" else ""
     val logoQuery = if (!logoUrl.isNullOrBlank()) "&logoUrl=${rfc3986Encode(logoUrl)}" else ""
     return "details/$encodedId?provider=$encodedProv&type=$typeStr&depth=$depth&title=$encodedTitle$posterQuery$logoQuery"
+}
+
+internal fun buildCompanyRoute(companyId: String, name: String, isNetwork: Boolean): String =
+    "company/${rfc3986Encode(companyId.trim())}?name=${rfc3986Encode(name)}&network=$isNetwork"
+
+internal fun buildPersonRoute(personId: String, name: String? = null): String {
+    val encodedName = name?.let { rfc3986Encode(it) } ?: ""
+    return "person/${rfc3986Encode(personId.trim())}?name=$encodedName"
 }
 
 internal fun buildPlayerRoute(
