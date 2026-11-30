@@ -98,6 +98,13 @@ class PluginManagerViewModel(
             com.euthopiar.core.p2p.P2pSettingsRepository.isP2pEnabled()
         )
 
+    val searchPluginsAndAddons: StateFlow<Boolean> = preferencesRepository.searchPluginsAndAddons
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun setSearchPluginsAndAddons(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setSearchPluginsAndAddons(enabled) }
+    }
+
     val hasActiveDebrid: StateFlow<Boolean> = combine(
         preferencesRepository.debridEnabled,
         preferencesRepository.activeDebridProvider,

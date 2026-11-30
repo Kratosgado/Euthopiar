@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -50,6 +51,9 @@ class SearchViewModel(
 
     private val preferencesRepository = PreferencesRepository.getInstance(application)
     private val profileManager = ProfileManager.getInstance(application)
+
+    private suspend fun searchPluginsAndAddons(): Boolean =
+        preferencesRepository.searchPluginsAndAddons.first()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val recentSearches: StateFlow<List<String>> = profileManager.activeProfile
@@ -268,7 +272,7 @@ class SearchViewModel(
             _uiState.value = SearchUiState.Searching
         }
         try {
-            repository.searchGlobalProgressive(query).collect { snapshot ->
+            repository.searchGlobalProgressive(query, includePluginsAndAddons = searchPluginsAndAddons()).collect { snapshot ->
                 isRefining.value = snapshot.isRefining
                 when {
                     snapshot.items.isNotEmpty() -> {

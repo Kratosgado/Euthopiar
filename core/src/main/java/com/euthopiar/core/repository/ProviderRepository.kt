@@ -238,8 +238,14 @@ open class ProviderRepository(
      * First queries TMDB multi-search to guarantee rich canonical posters, release years,
      * ratings, and media types. Concurrently queries registered plugins and Stremio addons
      * under bounded timeouts, placing TMDB first and deduplicating matching titles.
+     *
+     * @param includePluginsAndAddons For global search only. When false, only TMDB is queried.
      */
-    suspend fun search(query: String, isGlobal: Boolean = false): List<MediaItem> = withContext(Dispatchers.IO) {
+    suspend fun search(
+        query: String,
+        isGlobal: Boolean = false,
+        includePluginsAndAddons: Boolean = true,
+    ): List<MediaItem> = withContext(Dispatchers.IO) {
         if (!isGlobal) {
             val currentPlugin = registry.activePlugin.value
             return@withContext currentPlugin.search(query).map { item ->
@@ -249,7 +255,7 @@ open class ProviderRepository(
 
         coroutineScope {
             val tmdbDeferred = launchTmdbGlobalSearch(query)
-            val secondaryDeferred = launchSecondaryGlobalSearches(query)
+            val secondaryDeferred = launchSecondaryGlobalSearches(query, includePluginsAndAddons)
             val tmdbItems = tmdbDeferred.await()
             val secondaryItems = withTimeoutOrNull(GLOBAL_SECONDARY_SEARCH_CAP_MS) {
                 secondaryDeferred.await()
@@ -262,9 +268,12 @@ open class ProviderRepository(
      * Progressive global search flow: emits canonical TMDB results immediately as soon as
      * TMDB responds while plugins and Stremio addons finish in parallel under a bounded cap.
      */
-    open fun searchGlobalProgressive(query: String): Flow<GlobalSearchSnapshot> = channelFlow {
+    open fun searchGlobalProgressive(
+        query: String,
+        includePluginsAndAddons: Boolean = true,
+    ): Flow<GlobalSearchSnapshot> = channelFlow {
         val tmdbDeferred = launchTmdbGlobalSearch(query)
-        val secondaryDeferred = launchSecondaryGlobalSearches(query)
+        val secondaryDeferred = launchSecondaryGlobalSearches(query, includePluginsAndAddons)
 
         val tmdbItems = tmdbDeferred.await()
         if (tmdbItems.isNotEmpty() && !secondaryDeferred.isCompleted) {
@@ -300,8 +309,12 @@ open class ProviderRepository(
             }
         }
 
-    private fun CoroutineScope.launchSecondaryGlobalSearches(query: String): Deferred<List<MediaItem>> =
+    private fun CoroutineScope.launchSecondaryGlobalSearches(
+        query: String,
+        includePluginsAndAddons: Boolean
+    ): Deferred<List<MediaItem>> =
         async(Dispatchers.IO) {
+            if (!includePluginsAndAddons) return@async emptyList()
             val registered = registry.plugins.value
             val pluginDeferreds = registered.map { plugin ->
                 async(Dispatchers.IO) {
