@@ -19,7 +19,18 @@ enum class BatchPreferredQuality(val label: String, val targetHeight: Int?) {
     BEST("Best", null),
     Q_1080P("1080p", 1080),
     Q_720P("720p", 720),
-    Q_480P("480p", 480)
+    Q_480P("480p", 480);
+
+    companion object {
+        /** Maps the "Default stream quality" setting to a batch option; "Auto" and unknowns give [BEST]. */
+        fun fromDefaultQuality(pref: String): BatchPreferredQuality =
+            when (com.euthopiar.ui.player.explicitQualityPreferenceHeight(pref)) {
+                1080 -> Q_1080P
+                720 -> Q_720P
+                480 -> Q_480P
+                else -> BEST
+            }
+    }
 }
 
 data class BatchDownloadState(
