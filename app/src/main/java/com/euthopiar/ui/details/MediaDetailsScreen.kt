@@ -202,6 +202,7 @@ import com.euthopiar.ui.components.ProgressBarThin
 import com.euthopiar.ui.components.QualityBadge
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.components.TrailerPlayerSurface
+import com.euthopiar.ui.util.shareMedia
 import com.euthopiar.ui.theme.adaptiveGlassSurface
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
 import com.euthopiar.ui.theme.Accent
@@ -641,13 +642,15 @@ fun MediaDetailsScreen(
                                             showDownloadSheet = true
                                         },
                                         onShare = {
-                                            val shareYear = if (detail.year != null && detail.year != 0) " (${detail.year})" else ""
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                setType("text/plain")
-                                                putExtra(Intent.EXTRA_SUBJECT, detail.title)
-                                                putExtra(Intent.EXTRA_TEXT, "Watch ${detail.title}$shareYear on Euthopiar")
+                                            coroutineScope.launch {
+                                                shareMedia(
+                                                    context = context,
+                                                    title = detail.title,
+                                                    year = detail.year,
+                                                    posterUrl = detail.posterUrl ?: detail.backdropUrl,
+                                                    trailerUrl = detail.trailerUrl,
+                                                )
                                             }
-                                            context.startActivity(Intent.createChooser(shareIntent, "Share ${detail.title}"))
                                         },
                                         onTrailer = if (!detail.trailerUrl.isNullOrBlank()) { { showTrailerDialog = true } } else null,
                                         onPlaylist = { showAddToPlaylistSheet = true },
@@ -983,13 +986,15 @@ fun MediaDetailsScreen(
                                                 showDownloadSheet = true
                                             },
                                             onShare = {
-                                                val shareYear = if (detail.year != null && detail.year != 0) " (${detail.year})" else ""
-                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    setType("text/plain")
-                                                    putExtra(Intent.EXTRA_SUBJECT, detail.title)
-                                                    putExtra(Intent.EXTRA_TEXT, "Watch ${detail.title}$shareYear on Euthopiar")
+                                                coroutineScope.launch {
+                                                    shareMedia(
+                                                        context = context,
+                                                        title = detail.title,
+                                                        year = detail.year,
+                                                        posterUrl = detail.posterUrl ?: detail.backdropUrl,
+                                                        trailerUrl = detail.trailerUrl,
+                                                    )
                                                 }
-                                                context.startActivity(Intent.createChooser(shareIntent, "Share ${detail.title}"))
                                             },
                                             onTrailer = if (!detail.trailerUrl.isNullOrBlank()) { { showTrailerDialog = true } } else null,
                                             onPlaylist = { showAddToPlaylistSheet = true },
