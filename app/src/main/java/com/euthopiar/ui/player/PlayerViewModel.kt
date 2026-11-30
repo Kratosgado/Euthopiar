@@ -453,13 +453,7 @@ class PlayerViewModel(
         registerNetworkCallback()
         viewModelScope.launch {
             preferencesRepository.defaultQuality.collect { q ->
-                sortPrefHeight = when {
-                    q.contains("4K", ignoreCase = true) || q.contains("2160", ignoreCase = true) -> 2160
-                    q.contains("1440", ignoreCase = true) || q.contains("2K", ignoreCase = true) -> 1440
-                    q.contains("720", ignoreCase = true) -> 720
-                    q.contains("480", ignoreCase = true) -> 480
-                    else -> 1080
-                }
+                sortPrefHeight = qualityPreferenceHeight(q)
             }
         }
     }
@@ -1948,13 +1942,7 @@ class PlayerViewModel(
                                 val needsStart = !userExplicitServerSelection && (!hasStartedPlayback || _uiState.value.errorMessage != null || _uiState.value.userError != null || (curSelected != null && curSelected.id in failedServerIds))
                                 if (needsStart) {
                                     val prefQualityStr = preferencesRepository.defaultQuality.firstOrNull() ?: "Auto"
-                                    val prefHeight = when {
-                                        prefQualityStr.contains("4K", ignoreCase = true) || prefQualityStr.contains("2160", ignoreCase = true) -> 2160
-                                        prefQualityStr.contains("1440", ignoreCase = true) || prefQualityStr.contains("2K", ignoreCase = true) -> 1440
-                                        prefQualityStr.contains("720", ignoreCase = true) -> 720
-                                        prefQualityStr.contains("480", ignoreCase = true) -> 480
-                                        else -> 1080
-                                    }
+                                    val prefHeight = qualityPreferenceHeight(prefQualityStr)
 
                                     if (isPrimeCandidate(option, hasDebrid, prefHeight)) {
                                         // Immediate 0ms start for prime candidate
@@ -2193,11 +2181,7 @@ class PlayerViewModel(
                 if (!hasStartedPlayback && _uiState.value.availableServers.isNotEmpty()) {
                     val hasDebrid = isUserDebridActive()
                     val prefQualityStr = preferencesRepository.defaultQuality.firstOrNull() ?: "Auto"
-                    val prefHeight = when {
-                        prefQualityStr.contains("4K", ignoreCase = true) || prefQualityStr.contains("2160", ignoreCase = true) -> 2160
-                        prefQualityStr.contains("720", ignoreCase = true) -> 720
-                        else -> 1080
-                    }
+                    val prefHeight = qualityPreferenceHeight(prefQualityStr)
                     val candidates = _uiState.value.availableServers.filter {
                         it.id !in failedServerIds && it.healthCategory != ServerHealthCategory.UNWATCHABLE
                     }
@@ -3775,21 +3759,7 @@ class PlayerViewModel(
         return 0
     }
 
-    fun parseResolutionHeight(label: String): Int {
-        val clean = label.lowercase()
-        return when {
-            clean.contains("4k") || clean.contains("2160") || clean.contains("uhd") -> 2160
-            clean.contains("1440") || clean.contains("2k") || clean.contains("qhd") -> 1440
-            clean.contains("1080") || clean.contains("fhd") -> 1080
-            clean.contains("720") || clean.contains("hd") -> 720
-            clean.contains("480") || clean.contains("sd") -> 480
-            clean.contains("360") -> 360
-            else -> {
-                val num = Regex("""(\d{3,4})p""").find(clean)?.groupValues?.get(1)?.toIntOrNull()
-                num ?: 0
-            }
-        }
-    }
+    fun parseResolutionHeight(label: String): Int = parseResolutionHeightLabel(label)
 
     fun labelForHeight(h: Int): String {
         return when {

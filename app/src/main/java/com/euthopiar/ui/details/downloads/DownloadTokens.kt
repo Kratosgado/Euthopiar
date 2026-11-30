@@ -142,21 +142,43 @@ object DownloadTokens {
      */
     fun rankAndPartitionStreams(
         streams: List<StreamItem>,
-        directSeedThreshold: Int = DIRECT_SOURCE_SEED_THRESHOLD
+        directSeedThreshold: Int = DIRECT_SOURCE_SEED_THRESHOLD,
+        preferredHeight: Int? = null
     ): RankedStreams {
         if (streams.isEmpty()) {
             return RankedStreams(hero = null, remaining = emptyList())
         }
 
+        // With a default quality set, the hero comes from streams at that quality when any exist.
+        val heroPool = preferredHeight
+            ?.let { target -> streams.filter { streamHeight(it) == target } }
+            ?.takeIf { it.isNotEmpty() }
+            ?: streams
+
         val torrents = streams.filter { it.isTorrentStream }
         val directs = streams.filter { !it.isTorrentStream }
+        val heroTorrents = heroPool.filter { it.isTorrentStream }
 
         val hero: StreamItem
         val remainingPool: List<StreamItem>
 
         if (torrents.isNotEmpty()) {
-            val heroCandidate = torrents.maxByOrNull { it.seeders ?: 0 } ?: torrents.first()
-            val heroIndex = torrents.indexOfFirst { it === heroCandidate }.takeIf { it >= 0 } ?: 0
+            val heroCandidate = if (heroTorrents.isNotEmpty()) {
+                heroTorrents.maxByOrNull { it.seeders ?: 0 } ?: heroTorrents.first()
+            } else {
+                // Only direct streams match the preferred quality; torrents rank by seeders as before.
+                heroPool.first()
+            }
+            val heroIndex = torrents.indexOfFirst { it === heroCandidate }.takeIf { it >= 0 }
+            if (heroIndex == null) {
+                // Hero is a direct stream.
+                hero = heroCandidate
+                val (highSeedTorrents, lowerSeedTorrents) = torrents.partition { (it.seeders ?: 0) >= directSeedThreshold }
+                remainingPool = highSeedTorrents.sortedByDescending { it.seeders ?: 0 } +
+                    directs.filter { it !== hero } +
+                    lowerSeedTorrents.sortedByDescending { it.seeders ?: 0 }
+                return RankedStreams(hero = hero, remaining = remainingPool)
+            }
             hero = torrents[heroIndex]
             val remainingTorrents = torrents.filterIndexed { index, _ -> index != heroIndex }
             val (highSeedTorrents, lowerSeedTorrents) = remainingTorrents.partition {
@@ -166,12 +188,18 @@ object DownloadTokens {
             val sortedLow = lowerSeedTorrents.sortedByDescending { it.seeders ?: 0 }
             remainingPool = sortedHigh + directs + sortedLow
         } else {
-            hero = directs.first()
-            remainingPool = directs.drop(1)
+            hero = heroPool.first()
+            remainingPool = directs.filter { it !== hero }
         }
 
         return RankedStreams(hero = hero, remaining = remainingPool)
     }
+
+    /** Vertical resolution of a stream (0 when unknown), from its quality label or name. */
+    fun streamHeight(stream: StreamItem): Int =
+        com.euthopiar.ui.player.parseResolutionHeightLabel(
+            extractResolution(stream.quality, stream.name).orEmpty()
+        )
 
     /**
      * Extracts resolution from quality or stream title/name (e.g., "4K 2160p", "1080p", "720p", "480p").

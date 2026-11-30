@@ -471,8 +471,14 @@ fun EditorialDownloadContent(
     }
 
     // Rank best match and remaining rows
-    val ranked = remember(filteredStreams) {
-        DownloadTokens.rankAndPartitionStreams(filteredStreams)
+    val rankContext = androidx.compose.ui.platform.LocalContext.current
+    val defaultQuality by remember { PreferencesRepository.getInstance(rankContext) }
+        .defaultQuality.collectAsState(initial = "Auto")
+    val ranked = remember(filteredStreams, defaultQuality) {
+        DownloadTokens.rankAndPartitionStreams(
+            filteredStreams,
+            preferredHeight = com.euthopiar.ui.player.explicitQualityPreferenceHeight(defaultQuality)
+        )
     }
     val heroStream = ranked.hero
     val remainingStreams = ranked.remaining
