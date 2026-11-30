@@ -144,11 +144,13 @@ open class ProviderRepository(
      * ratings, and media types. Also queries registered plugins as secondary fallback.
      *
      * @param includePluginsAndAddons For global search only. When false, only TMDB is queried.
+     * @param includeAdult For global search only. Passed to TMDB as `include_adult`.
      */
     suspend fun search(
         query: String,
         isGlobal: Boolean = false,
         includePluginsAndAddons: Boolean = true,
+        includeAdult: Boolean = false,
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         if (!isGlobal) {
             val currentPlugin = registry.activePlugin.value
@@ -203,7 +205,7 @@ open class ProviderRepository(
             val tmdbDeferred = async(Dispatchers.IO) {
                 try {
                     withTimeoutOrNull(8000L) {
-                        TmdbBridge.searchMulti(DohDns.metadataClient, query)
+                        TmdbBridge.searchMulti(DohDns.metadataClient, query, includeAdult = includeAdult)
                     } ?: emptyList()
                 } catch (_: Exception) {
                     emptyList()

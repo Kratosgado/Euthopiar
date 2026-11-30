@@ -2286,12 +2286,13 @@ object TmdbBridge {
     suspend fun searchMulti(
         client: OkHttpClient,
         query: String,
-        apiKey: String = DEFAULT_API_KEY
+        apiKey: String = DEFAULT_API_KEY,
+        includeAdult: Boolean = false,
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
         if (clean.isBlank()) return@withContext emptyList()
         val encoded = URLEncoder.encode(clean, "UTF-8")
-        val url = appendApiKey("$BASE_URL/search/multi?query=$encoded&include_adult=false", apiKey)
+        val url = appendApiKey("$BASE_URL/search/multi?query=$encoded&include_adult=$includeAdult", apiKey)
 
         try {
             val req = Request.Builder().url(url).header("User-Agent", DEFAULT_USER_AGENT).build()
