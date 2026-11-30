@@ -2,7 +2,6 @@ package com.euthopiar.ui.onboarding
 
 import android.app.Activity
 import android.content.Context
-import com.euthopiar.ui.util.findActivity
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -137,11 +136,11 @@ import com.euthopiar.ui.profile.ProfileGlassPill
 import com.euthopiar.ui.profile.ProfileGlassTokens
 import com.euthopiar.ui.profile.ProfileGlassToggle
 import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.EuthopiarRadii
 import com.euthopiar.ui.theme.LocalAmoledMode
@@ -196,7 +195,7 @@ fun OnboardingScreen(
 
     // Page 2: Profile Creation State
     var profileName by remember { mutableStateOf("") }
-    var profileAvatarId by remember { mutableStateOf(com.euthopiar.data.profile.DEFAULT_AVATAR_ID) }
+    var profileAvatarId by remember { mutableStateOf("avatar_1") }
     var profileRole by remember { mutableStateOf(ProfileType.STANDARD) }
     var isKidsProfile by remember { mutableStateOf(false) }
     var profilePinHash by remember { mutableStateOf<String?>(null) }
@@ -377,7 +376,7 @@ fun OnboardingScreen(
                         isSigningIn = isSigningInWithGoogle,
                         signInError = googleSignInError,
                         onGoogleSignIn = {
-                            val act = context.findActivity()
+                            val act = context as? Activity
                             if (act != null) {
                                 googleSignInError = null
                                 isSigningInWithGoogle = true
@@ -404,8 +403,6 @@ fun OnboardingScreen(
                                         googleSignInError = res.exceptionOrNull()?.message ?: "Google sign-in failed"
                                     }
                                 }
-                            } else {
-                                googleSignInError = "Unable to open Google Sign-In from this screen. Continue and sign in via Settings."
                             }
                         },
                         onGetStarted = {
@@ -2115,6 +2112,7 @@ private fun OnboardingLivePreviewCard(
                 shape = ShapeL,
                 hazeState = hazeState,
                 isAmoled = isAmoled,
+                // Passed explicitly: D8 miscompiles the $default call (VerifyError on some devices).
                 customFill = OnboardingTokens.GlassFill,
                 fallbackFill = EuthopiarGlassTokens.fallbackFill(isAmoled),
                 borderAlpha = 0.16f,
