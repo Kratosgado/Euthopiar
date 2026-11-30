@@ -136,6 +136,7 @@ import com.euthopiar.ui.profile.ProfileGlassPill
 import com.euthopiar.ui.profile.ProfileGlassTokens
 import com.euthopiar.ui.profile.ProfileGlassToggle
 import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
@@ -2111,6 +2112,10 @@ private fun OnboardingLivePreviewCard(
                 shape = ShapeL,
                 hazeState = hazeState,
                 isAmoled = isAmoled,
+                // Passed explicitly: D8 miscompiles the $default call (VerifyError on some devices).
+                customFill = OnboardingTokens.GlassFill,
+                fallbackFill = EuthopiarGlassTokens.fallbackFill(isAmoled),
+                borderAlpha = 0.16f,
             )
             .padding(Dimens.spacing12)
             .clearAndSetSemantics { contentDescription = "Preview of your layout" },
