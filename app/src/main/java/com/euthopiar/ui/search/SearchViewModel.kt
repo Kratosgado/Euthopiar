@@ -55,6 +55,11 @@ class SearchViewModel(
     private suspend fun searchPluginsAndAddons(): Boolean =
         preferencesRepository.searchPluginsAndAddons.first()
 
+    /** Kids profiles never get adult results, regardless of the shared setting. */
+    private suspend fun includeAdultResults(): Boolean =
+        !profileManager.activeProfile.value.isKidsProfile &&
+            preferencesRepository.includeAdultResults.first()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val recentSearches: StateFlow<List<String>> = profileManager.activeProfile
         .flatMapLatest { profile ->
@@ -244,7 +249,7 @@ class SearchViewModel(
             }
             try {
                 val results = withTimeoutOrNull(15000L) {
-                    repository.search(trimmed, isGlobal = true, includePluginsAndAddons = searchPluginsAndAddons())
+                    repository.search(trimmed, isGlobal = true, includePluginsAndAddons = searchPluginsAndAddons(), includeAdult = includeAdultResults())
                 } ?: emptyList()
                 isRefining.value = false
                 if (results.isEmpty()) {
@@ -293,7 +298,7 @@ class SearchViewModel(
                 }
                 try {
                     val results = withTimeoutOrNull(15000L) {
-                        repository.search(clean, isGlobal = true, includePluginsAndAddons = searchPluginsAndAddons())
+                        repository.search(clean, isGlobal = true, includePluginsAndAddons = searchPluginsAndAddons(), includeAdult = includeAdultResults())
                     } ?: emptyList()
                     isRefining.value = false
                     if (results.isEmpty()) {
