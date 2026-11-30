@@ -240,11 +240,13 @@ open class ProviderRepository(
      * under bounded timeouts, placing TMDB first and deduplicating matching titles.
      *
      * @param includePluginsAndAddons For global search only. When false, only TMDB is queried.
+     * @param includeAdult For global search only. Passed to TMDB as `include_adult`.
      */
     suspend fun search(
         query: String,
         isGlobal: Boolean = false,
         includePluginsAndAddons: Boolean = true,
+        includeAdult: Boolean = false,
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         if (!isGlobal) {
             val currentPlugin = registry.activePlugin.value
@@ -254,7 +256,7 @@ open class ProviderRepository(
         }
 
         coroutineScope {
-            val tmdbDeferred = launchTmdbGlobalSearch(query)
+            val tmdbDeferred = launchTmdbGlobalSearch(query, includeAdult)
             val secondaryDeferred = launchSecondaryGlobalSearches(query, includePluginsAndAddons)
             val tmdbItems = tmdbDeferred.await()
             val secondaryItems = withTimeoutOrNull(GLOBAL_SECONDARY_SEARCH_CAP_MS) {
@@ -271,8 +273,9 @@ open class ProviderRepository(
     open fun searchGlobalProgressive(
         query: String,
         includePluginsAndAddons: Boolean = true,
+        includeAdult: Boolean = false,
     ): Flow<GlobalSearchSnapshot> = channelFlow {
-        val tmdbDeferred = launchTmdbGlobalSearch(query)
+        val tmdbDeferred = launchTmdbGlobalSearch(query, includeAdult)
         val secondaryDeferred = launchSecondaryGlobalSearches(query, includePluginsAndAddons)
 
         val tmdbItems = tmdbDeferred.await()
@@ -297,11 +300,11 @@ open class ProviderRepository(
         )
     }
 
-    private fun CoroutineScope.launchTmdbGlobalSearch(query: String): Deferred<List<MediaItem>> =
+    private fun CoroutineScope.launchTmdbGlobalSearch(query: String, includeAdult: Boolean): Deferred<List<MediaItem>> =
         async(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(GLOBAL_TMDB_SEARCH_TIMEOUT_MS) {
-                    TmdbBridge.searchMulti(DohDns.metadataClient, query)
+                    TmdbBridge.searchMulti(DohDns.metadataClient, query, includeAdult = includeAdult)
                 } ?: emptyList()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

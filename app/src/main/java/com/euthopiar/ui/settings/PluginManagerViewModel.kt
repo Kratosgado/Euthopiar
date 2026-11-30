@@ -105,6 +105,19 @@ class PluginManagerViewModel(
         viewModelScope.launch { preferencesRepository.setSearchPluginsAndAddons(enabled) }
     }
 
+    val includeAdultResults: StateFlow<Boolean> = preferencesRepository.includeAdultResults
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** The adult-results toggle is hidden for kids profiles. */
+    val isKidsProfile: StateFlow<Boolean> = com.euthopiar.data.profile.ProfileManager.getInstance(getApplication())
+        .activeProfile
+        .map { it.isKidsProfile }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun setIncludeAdultResults(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setIncludeAdultResults(enabled) }
+    }
+
     val hasActiveDebrid: StateFlow<Boolean> = combine(
         preferencesRepository.debridEnabled,
         preferencesRepository.activeDebridProvider,
