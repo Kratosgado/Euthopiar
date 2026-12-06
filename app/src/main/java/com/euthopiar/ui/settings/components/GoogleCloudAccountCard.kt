@@ -84,6 +84,9 @@ fun GoogleCloudAccountCard(
 
     val prefs = remember { PreferencesRepository.getInstance(context) }
     val syncManager = remember { SupabaseSyncManager.getInstance(context) }
+    val profileManager = remember(context) { com.euthopiar.data.profile.ProfileManager.getInstance(context) }
+    val activeProfile by profileManager.activeProfile.collectAsState()
+    val equippedBannerKey = activeProfile.equippedPixelBannerKey()
 
     val session by syncManager.sessionFlow.collectAsState()
     val syncStatus by syncManager.syncStatus.collectAsState()
@@ -148,9 +151,22 @@ fun GoogleCloudAccountCard(
                 color = EuthopiarColors.HairlineBorder,
                 shape = ShapeL
             )
-            .padding(Dimens.spacing16)
     ) {
-        if (session == null) {
+        if (!equippedBannerKey.isNullOrBlank()) {
+            com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                bannerKey = equippedBannerKey,
+                topScrimAlpha = 0.40f,
+                bottomScrimAlpha = 0.68f,
+                horizontalLeftScrimAlpha = 0.56f,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Dimens.spacing16)
+        ) {
+            if (session == null) {
             // Unlinked State: Connect Google Account Card
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -605,6 +621,7 @@ fun GoogleCloudAccountCard(
                     }
                 }
             }
+        }
         }
     }
 

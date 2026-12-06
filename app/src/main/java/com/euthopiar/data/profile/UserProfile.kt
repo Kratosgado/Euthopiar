@@ -35,16 +35,40 @@ data class ProfileAvatarPreset(
     val drawableRes: Int = R.drawable.avatar_retro_cinephile,
 )
 
+const val DEFAULT_AVATAR_ID = "default1"
+
 val defaultAvatarPresets = listOf(
-    ProfileAvatarPreset("avatar_1", "Avatar 1"),
-    ProfileAvatarPreset("avatar_2", "Avatar 2"),
-    ProfileAvatarPreset("avatar_3", "Avatar 3"),
-    ProfileAvatarPreset("avatar_4", "Avatar 4"),
-    ProfileAvatarPreset("avatar_5", "Avatar 5"),
-    ProfileAvatarPreset("avatar_6", "Avatar 6"),
-    ProfileAvatarPreset("avatar_7", "Avatar 7"),
-    ProfileAvatarPreset("avatar_8", "Avatar 8"),
+    ProfileAvatarPreset("default1", "Default 1"),
+    ProfileAvatarPreset("default2", "Default 2"),
+    ProfileAvatarPreset("default3", "Default 3"),
+    ProfileAvatarPreset("default4", "Default 4"),
+    ProfileAvatarPreset("default5", "Default 5"),
+    ProfileAvatarPreset("default6", "Default 6"),
+    ProfileAvatarPreset("default7", "Default 7"),
+    ProfileAvatarPreset("default8", "Default 8"),
 )
+
+private val VALID_DEFAULT_AVATAR_IDS = defaultAvatarPresets.map { it.id }.toSet()
+
+/**
+ * Normalizes a profile avatar ID onto the current `default1..default8` asset set.
+ * Preserves custom user photos (`custom:`, `file://`, `content://`, `/`) and Creator Gift avatars (`gift:`).
+ * Switches removed previous default presets (`avatar_1..avatar_8`, legacy names, blank/unknown) cleanly to `default1`.
+ */
+fun normalizeProfileAvatarId(rawId: String?): String {
+    val trimmed = rawId?.trim().orEmpty()
+    if (trimmed.isEmpty()) return DEFAULT_AVATAR_ID
+    if (trimmed.startsWith("custom:") ||
+        trimmed.startsWith("file://") ||
+        trimmed.startsWith("content://") ||
+        trimmed.startsWith("/") ||
+        trimmed.startsWith("gift:")
+    ) {
+        return trimmed
+    }
+    val lower = trimmed.removeSuffix(".png").lowercase()
+    return if (lower in VALID_DEFAULT_AVATAR_IDS) lower else DEFAULT_AVATAR_ID
+}
 
 /**
  * Legacy avatar presets for backwards compatibility.
@@ -68,16 +92,16 @@ enum class AvatarPreset(val id: String, val title: String, val drawableRes: Int)
  * Avatar glow color helper mapping avatar preset IDs to vibrant ambient colors.
  */
 fun getAvatarGlowColor(avatarId: String): Color {
-    return when (avatarId) {
-        "avatar_1" -> Color(0xFFE50914) // Crimson
-        "avatar_2" -> Color(0xFF00E5FF) // Cyan
-        "avatar_3" -> Color(0xFFFF9100) // Amber
-        "avatar_4" -> Color(0xFFE040FB) // Neon Purple
-        "avatar_5" -> Color(0xFF00E676) // Emerald Green
-        "avatar_6" -> Color(0xFFFFD700) // Gold
-        "avatar_7" -> Color(0xFF3D5AFE) // Electric Blue
-        "avatar_8" -> Color(0xFFFF4081) // Hot Pink
-        else -> Color(0xFFD4AF37) // Custom photo ambient gold
+    return when (normalizeProfileAvatarId(avatarId)) {
+        "default1" -> Color(0xFFE50914) // Crimson
+        "default2" -> Color(0xFF00E5FF) // Cyan
+        "default3" -> Color(0xFFFF9100) // Amber
+        "default4" -> Color(0xFFE040FB) // Neon Purple
+        "default5" -> Color(0xFF00E676) // Emerald Green
+        "default6" -> Color(0xFFFFD700) // Gold
+        "default7" -> Color(0xFF3D5AFE) // Electric Blue
+        "default8" -> Color(0xFFFF4081) // Hot Pink
+        else -> Color(0xFFD4AF37) // Custom or gifted avatar ambient gold
     }
 }
 
@@ -101,11 +125,18 @@ data class UserProfile(
     val isLocked: Boolean = false,
     val pin: String? = null,
     val pinHash: String? = null,
-    val avatarId: String = "avatar_1",
-    val avatarPresetId: String = "avatar_1",
+    val avatarId: String = DEFAULT_AVATAR_ID,
+    val avatarPresetId: String = DEFAULT_AVATAR_ID,
     val avatarColorIndex: Int = 0,
     val isKids: Boolean = false,
+    val equippedCosmetics: Map<String, String> = emptyMap(),
 ) {
+    fun equippedPixelBannerKey(): String? =
+        equippedCosmetics["pixel_banner"]?.takeIf { it.isNotBlank() }
+
+    fun giftedAvatarKey(): String? =
+        avatarId.takeIf { it.startsWith("gift:") }
+            ?: avatarPresetId.takeIf { it.startsWith("gift:") }
     val isKidsProfile: Boolean get() = isKids || type == ProfileType.KIDS
     val isPinLocked: Boolean get() = isLocked && (!pin.isNullOrBlank() || !pinHash.isNullOrBlank())
 
@@ -181,7 +212,7 @@ class ProfileManager private constructor(context: Context) {
     val profiles: StateFlow<List<UserProfile>> = _profiles.asStateFlow()
 
     private val _activeProfile = MutableStateFlow(
-        UserProfile(id = "default_user", name = "Primary", avatarId = "avatar_1", avatarPresetId = "avatar_1", type = ProfileType.ADMIN)
+        UserProfile(id = "default_user", name = "Primary", avatarId = DEFAULT_AVATAR_ID, avatarPresetId = DEFAULT_AVATAR_ID, type = ProfileType.ADMIN)
     )
     val activeProfile: StateFlow<UserProfile> = _activeProfile.asStateFlow()
 
@@ -211,7 +242,7 @@ class ProfileManager private constructor(context: Context) {
 
     private fun loadProfiles() {
         val storedJson = prefs.getString(KEY_PROFILES, null)
-        val list = if (!storedJson.isNullOrBlank()) {
+        val rawList = if (!storedJson.isNullOrBlank()) {
             try {
                 json.decodeFromString<List<UserProfile>>(storedJson)
             } catch (_: Exception) {
@@ -220,18 +251,30 @@ class ProfileManager private constructor(context: Context) {
         } else {
             defaultProfiles()
         }
-        val normalizedList = list.map { if (it.id == "primary_profile") it.copy(id = "default_user") else it }
-        _profiles.value = normalizedList
+        val normalizedList = rawList.map { prof ->
+            val normProfileId = if (prof.id == "primary_profile") "default_user" else prof.id
+            val normAvatar = normalizeProfileAvatarId(prof.avatarId.ifBlank { prof.avatarPresetId })
+            prof.copy(
+                id = normProfileId,
+                avatarId = normAvatar,
+                avatarPresetId = normAvatar,
+            )
+        }
+        if (normalizedList != rawList) {
+            saveProfiles(normalizedList)
+        } else {
+            _profiles.value = normalizedList
+        }
 
         val activeId = (prefs.getString(KEY_ACTIVE_ID, normalizedList.firstOrNull()?.id ?: "default_user") ?: "default_user").let { if (it == "primary_profile") "default_user" else it }
         _activeProfileId.value = activeId
-        _activeProfile.value = list.firstOrNull { it.id == activeId } ?: list.firstOrNull() ?: defaultProfiles().first()
+        _activeProfile.value = normalizedList.firstOrNull { it.id == activeId } ?: normalizedList.firstOrNull() ?: defaultProfiles().first()
     }
 
     private fun defaultProfiles(): List<UserProfile> {
         val defaults = listOf(
-            UserProfile(id = "default_user", name = "Primary", avatarId = "avatar_1", avatarPresetId = "avatar_1", type = ProfileType.ADMIN),
-            UserProfile(id = "cinema_user", name = "Cinema", avatarId = "avatar_2", avatarPresetId = "avatar_2", type = ProfileType.STANDARD)
+            UserProfile(id = "default_user", name = "Primary", avatarId = DEFAULT_AVATAR_ID, avatarPresetId = DEFAULT_AVATAR_ID, type = ProfileType.ADMIN),
+            UserProfile(id = "cinema_user", name = "Cinema", avatarId = "default2", avatarPresetId = "default2", type = ProfileType.STANDARD)
         )
         saveProfiles(defaults)
         return defaults
@@ -257,6 +300,145 @@ class ProfileManager private constructor(context: Context) {
 
     fun selectProfile(profileId: String): Boolean = switchProfile(profileId)
 
+    fun findProfileWearingAvatar(avatarKey: String, excludeProfileId: String? = null): UserProfile? {
+        if (!avatarKey.startsWith("gift:")) return null
+        return _profiles.value.firstOrNull {
+            it.id != excludeProfileId && (it.avatarId == avatarKey || it.avatarPresetId == avatarKey)
+        }
+    }
+
+    fun findProfileWearingCosmetic(slot: String, key: String, excludeProfileId: String? = null): UserProfile? {
+        if (key.isBlank()) return null
+        if (slot == "avatar_preset") return findProfileWearingAvatar(key, excludeProfileId)
+        return _profiles.value.firstOrNull {
+            it.id != excludeProfileId && it.equippedCosmetics[slot] == key
+        }
+    }
+
+    fun equipGiftedAvatarExclusive(profileId: String, avatarKey: String): Boolean {
+        val current = _profiles.value
+        val target = current.firstOrNull { it.id == profileId } ?: return false
+        return updateProfile(
+            target.copy(
+                avatarId = avatarKey,
+                avatarPresetId = avatarKey
+            )
+        )
+    }
+
+    fun equipCosmeticExclusive(profileId: String, slot: String, cosmeticKey: String?): Boolean {
+        if (slot == "avatar_preset") {
+            return if (cosmeticKey.isNullOrBlank()) {
+                val target = _profiles.value.firstOrNull { it.id == profileId } ?: return false
+                if (!target.avatarId.startsWith("gift:")) return true
+                updateProfile(target.copy(avatarId = DEFAULT_AVATAR_ID, avatarPresetId = DEFAULT_AVATAR_ID))
+            } else {
+                equipGiftedAvatarExclusive(profileId, cosmeticKey)
+            }
+        }
+        val target = _profiles.value.firstOrNull { it.id == profileId } ?: return false
+        val updatedMap = target.equippedCosmetics.toMutableMap()
+        if (cosmeticKey.isNullOrBlank()) {
+            updatedMap.remove(slot)
+        } else {
+            updatedMap[slot] = cosmeticKey
+        }
+        return updateProfile(target.copy(equippedCosmetics = updatedMap))
+    }
+
+    fun stripLockedCosmetics(
+        unlockedAvatarKeys: Set<String>,
+        unlockedBannerKeys: Set<String>,
+    ): Boolean {
+        val current = _profiles.value
+        var changed = false
+        val cleaned = current.map { prof ->
+            val cleanAvatar = if (prof.avatarId.startsWith("gift:") && prof.avatarId !in unlockedAvatarKeys) {
+                changed = true
+                DEFAULT_AVATAR_ID
+            } else {
+                prof.avatarId
+            }
+            val cleanPreset = if (prof.avatarPresetId.startsWith("gift:") && prof.avatarPresetId !in unlockedAvatarKeys) {
+                changed = true
+                DEFAULT_AVATAR_ID
+            } else {
+                prof.avatarPresetId
+            }
+            val banner = prof.equippedCosmetics["pixel_banner"]
+            val cleanCosmetics = if (!banner.isNullOrBlank() && banner !in unlockedBannerKeys) {
+                changed = true
+                prof.equippedCosmetics - "pixel_banner"
+            } else {
+                prof.equippedCosmetics
+            }
+            if (cleanAvatar != prof.avatarId || cleanPreset != prof.avatarPresetId || cleanCosmetics != prof.equippedCosmetics) {
+                prof.copy(
+                    avatarId = cleanAvatar,
+                    avatarPresetId = cleanPreset,
+                    equippedCosmetics = cleanCosmetics,
+                )
+            } else {
+                prof
+            }
+        }
+        if (!changed) return false
+        saveProfiles(cleaned)
+        cleaned.firstOrNull { it.id == _activeProfileId.value }?.let { _activeProfile.value = it }
+        notifyProfileSync()
+        return true
+    }
+
+    private fun enforceCosmeticExclusivity(
+        list: List<UserProfile>,
+        winnerProfileId: String? = null,
+    ): List<UserProfile> {
+        val claimedAvatars = HashSet<String>()
+        val claimedSlotKeys = HashSet<Pair<String, String>>()
+
+        // Process winner first so their newly chosen cosmetic stays on them and transfers away from others.
+        val ordered = if (winnerProfileId != null) {
+            val winner = list.filter { it.id == winnerProfileId }
+            val others = list.filter { it.id != winnerProfileId }
+            winner + others
+        } else {
+            list
+        }
+
+        val resolvedById = LinkedHashMap<String, UserProfile>(list.size)
+        for (prof in ordered) {
+            val avatarGift = prof.giftedAvatarKey()
+            val cleanAvatarId: String
+            val cleanPresetId: String
+            if (avatarGift != null) {
+                if (!claimedAvatars.add(avatarGift)) {
+                    cleanAvatarId = DEFAULT_AVATAR_ID
+                    cleanPresetId = DEFAULT_AVATAR_ID
+                } else {
+                    cleanAvatarId = prof.avatarId
+                    cleanPresetId = prof.avatarPresetId
+                }
+            } else {
+                val norm = normalizeProfileAvatarId(prof.avatarId.ifBlank { prof.avatarPresetId })
+                cleanAvatarId = norm
+                cleanPresetId = norm
+            }
+
+            val keptCosmetics = LinkedHashMap<String, String>()
+            for ((slot, key) in prof.equippedCosmetics) {
+                if (key.isNotBlank() && claimedSlotKeys.add(slot to key)) {
+                    keptCosmetics[slot] = key
+                }
+            }
+            resolvedById[prof.id] = prof.copy(
+                avatarId = cleanAvatarId,
+                avatarPresetId = cleanPresetId,
+                equippedCosmetics = keptCosmetics,
+            )
+        }
+        return list.map { resolvedById[it.id] ?: it }
+    }
+
     fun updateProfile(updated: UserProfile): Boolean {
         val currentList = _profiles.value
         val index = currentList.indexOfFirst { it.id == updated.id }
@@ -278,12 +460,14 @@ class ProfileManager private constructor(context: Context) {
         }
         val newList = currentList.toMutableList()
         newList[index] = finalProfile
-        saveProfiles(newList)
-        removePendingDeletedProfileId(finalProfile.id)
-        if (_activeProfile.value.id == finalProfile.id) {
-            _activeProfile.value = finalProfile
-            if (finalProfile.isPinLocked) {
-                unlockProfile(finalProfile.id)
+        val exclusiveList = enforceCosmeticExclusivity(newList, winnerProfileId = finalProfile.id)
+        val winnerUpdated = exclusiveList.firstOrNull { it.id == finalProfile.id } ?: finalProfile
+        saveProfiles(exclusiveList)
+        removePendingDeletedProfileId(winnerUpdated.id)
+        exclusiveList.firstOrNull { it.id == _activeProfile.value.id }?.let { activeUpdated ->
+            _activeProfile.value = activeUpdated
+            if (activeUpdated.isPinLocked && activeUpdated.id == winnerUpdated.id) {
+                unlockProfile(activeUpdated.id)
             }
         }
         notifyProfileSync()
@@ -297,7 +481,8 @@ class ProfileManager private constructor(context: Context) {
         pin: String? = null,
         pinHash: String? = null,
         isKids: Boolean = false,
-        type: ProfileType = if (isKids) ProfileType.KIDS else ProfileType.STANDARD
+        type: ProfileType = if (isKids) ProfileType.KIDS else ProfileType.STANDARD,
+        equippedCosmetics: Map<String, String> = emptyMap(),
     ): UserProfile {
         val finalPinHash = if (!pin.isNullOrBlank()) hashPin(pin) else pinHash
         val newProfile = UserProfile(
@@ -310,9 +495,10 @@ class ProfileManager private constructor(context: Context) {
             pinHash = finalPinHash,
             isLocked = !finalPinHash.isNullOrBlank(),
             type = type,
-            isKids = isKids || type == ProfileType.KIDS
+            isKids = isKids || type == ProfileType.KIDS,
+            equippedCosmetics = equippedCosmetics
         )
-        val updated = _profiles.value + newProfile
+        val updated = enforceCosmeticExclusivity(_profiles.value + newProfile, winnerProfileId = newProfile.id)
         saveProfiles(updated)
         removePendingDeletedProfileId(newProfile.id)
         notifyProfileSync()
@@ -333,11 +519,12 @@ class ProfileManager private constructor(context: Context) {
         if (previousId != finalProfile.id) {
             _unlockedProfileIds.value = _unlockedProfileIds.value - previousId
         }
-        val updated = _profiles.value + finalProfile
+        val updated = enforceCosmeticExclusivity(_profiles.value + finalProfile, winnerProfileId = finalProfile.id)
         saveProfiles(updated)
         removePendingDeletedProfileId(finalProfile.id)
-        _activeProfileId.value = finalProfile.id
-        _activeProfile.value = finalProfile
+        val activeAfter = updated.firstOrNull { it.id == finalProfile.id } ?: finalProfile
+        _activeProfileId.value = activeAfter.id
+        _activeProfile.value = activeAfter
         if (finalProfile.isPinLocked) {
             unlockProfile(finalProfile.id)
         }
@@ -388,7 +575,10 @@ class ProfileManager private constructor(context: Context) {
     /**
      * Merges remote profiles pulled from Supabase Cloud Sync with local profiles.
      */
-    fun mergeRemoteProfiles(remoteProfiles: List<com.euthopiar.core.sync.supabase.CloudUserProfile>) {
+    fun mergeRemoteProfiles(
+        remoteProfiles: List<com.euthopiar.core.sync.supabase.CloudUserProfile>,
+        allowRemotePinClear: Boolean = false
+    ) {
         if (remoteProfiles.isEmpty()) return
         val currentMap = _profiles.value.associateBy { it.id }.toMutableMap()
         val pendingDeleted = getPendingDeletedProfileIds()
@@ -415,8 +605,12 @@ class ProfileManager private constructor(context: Context) {
             } catch (_: Exception) {
                 existing?.type ?: if (normId == "default_user") ProfileType.ADMIN else ProfileType.STANDARD
             }
-            val resolvedAvatarId = remote.avatarId.ifBlank { existing?.avatarId ?: "avatar_1" }
-            val resolvedPinHash = remote.pinHash?.takeIf { it.isNotBlank() } ?: existing?.pinHash
+            val resolvedAvatarId = normalizeProfileAvatarId(remote.avatarId.ifBlank { existing?.avatarId })
+            val resolvedPinHash = if (allowRemotePinClear) {
+                remote.pinHash?.takeIf { it.isNotBlank() }
+            } else {
+                remote.pinHash?.takeIf { it.isNotBlank() } ?: existing?.pinHash
+            }
             currentMap[normId] = UserProfile(
                 id = normId,
                 name = remote.name.ifBlank { existing?.name ?: "Primary" },
@@ -427,7 +621,12 @@ class ProfileManager private constructor(context: Context) {
                 avatarId = resolvedAvatarId,
                 avatarPresetId = resolvedAvatarId,
                 avatarColorIndex = existing?.avatarColorIndex ?: 0,
-                isKids = (role == ProfileType.KIDS)
+                isKids = (role == ProfileType.KIDS),
+                equippedCosmetics = if (remote.hasRemoteEquippedCosmetics) {
+                    remote.equippedCosmetics
+                } else {
+                    existing?.equippedCosmetics ?: emptyMap()
+                }
             )
         }
         // Fallback reconciliation if server filtered out deleted profiles instead of returning tombstones
@@ -438,7 +637,7 @@ class ProfileManager private constructor(context: Context) {
         }
         markProfilesSynced(remoteActiveIds)
 
-        val finalList = currentMap.values.toList().ifEmpty { defaultProfiles() }
+        val finalList = enforceCosmeticExclusivity(currentMap.values.toList().ifEmpty { defaultProfiles() })
         saveProfiles(finalList)
         val currentActiveId = _activeProfileId.value
         val resolvedActive = finalList.firstOrNull { it.id == currentActiveId } ?: finalList.first()
@@ -454,11 +653,15 @@ class ProfileManager private constructor(context: Context) {
      */
     fun restoreProfiles(list: List<UserProfile>, activeId: String? = null) {
         if (list.isEmpty()) return
-        saveProfiles(list)
-        val targetActive = if (activeId != null && list.any { it.id == activeId }) {
+        val normalized = list.map { prof ->
+            val normAvatar = normalizeProfileAvatarId(prof.avatarId.ifBlank { prof.avatarPresetId })
+            prof.copy(avatarId = normAvatar, avatarPresetId = normAvatar)
+        }
+        saveProfiles(normalized)
+        val targetActive = if (activeId != null && normalized.any { it.id == activeId }) {
             activeId
         } else {
-            list.first().id
+            normalized.first().id
         }
         switchProfile(targetActive)
     }
@@ -517,7 +720,7 @@ object ProfileRepository {
     private var manager: ProfileManager? = null
 
     private val fallbackProfiles = listOf(
-        UserProfile(id = "default_user", name = "Primary", avatarId = "avatar_1", avatarPresetId = "avatar_1")
+        UserProfile(id = "default_user", name = "Primary", avatarId = DEFAULT_AVATAR_ID, avatarPresetId = DEFAULT_AVATAR_ID)
     )
     private val _profiles = MutableStateFlow(fallbackProfiles)
     val profiles: StateFlow<List<UserProfile>>
@@ -546,6 +749,18 @@ object ProfileRepository {
     fun updateProfile(updated: UserProfile) {
         manager?.updateProfile(updated)
     }
+
+    fun findProfileWearingAvatar(avatarKey: String, excludeProfileId: String? = null): UserProfile? =
+        manager?.findProfileWearingAvatar(avatarKey, excludeProfileId)
+
+    fun findProfileWearingCosmetic(slot: String, key: String, excludeProfileId: String? = null): UserProfile? =
+        manager?.findProfileWearingCosmetic(slot, key, excludeProfileId)
+
+    fun equipGiftedAvatarExclusive(profileId: String, avatarKey: String): Boolean =
+        manager?.equipGiftedAvatarExclusive(profileId, avatarKey) ?: false
+
+    fun equipCosmeticExclusive(profileId: String, slot: String, cosmeticKey: String?): Boolean =
+        manager?.equipCosmeticExclusive(profileId, slot, cosmeticKey) ?: false
 
     fun deleteProfile(id: String) {
         manager?.deleteProfile(id)

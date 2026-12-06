@@ -1,10 +1,14 @@
 package com.euthopiar.ui.theme
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeTint
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * Optical geometry presets for Apple Liquid Glass surfaces.
@@ -64,6 +68,19 @@ object EuthopiarLiquidGlassTokens {
     const val CounterLightFalloff: Float = 2.25f
     const val AmbientPerimeterRim: Float = 0.08f
 
+    // Liquid Glass v2 Tilt-Reactive Specular & Backdrop-Adaptive Optical Constants
+    const val TiltLightMaxRadians: Float = 0.34f
+    const val AdaptiveBrightDarken: Float = 0.14f
+    const val AdaptiveDarkLift: Float = 0.028f
+    const val InnerRimColorBleed: Float = 0.22f
+    const val CornerSpecularBoost: Float = 0.42f
+
+    // Liquid Glass v2.5 Prismatic Grazing Caustics & Tap Refractive Ripple
+    const val PrismaticCausticChrome: Float = 0.20f
+    const val PrismaticCausticPill: Float = 0.14f
+    const val TapRippleMaxPullPx: Float = 4.2f
+    const val TapRippleDurationMs: Int = 340
+
     // Rim Specular & Overhead Ambient Surface Sheen
     const val HighlightAlphaBaseDark: Float = 0.56f
     const val HighlightAlphaBaseAmoled: Float = 0.48f
@@ -91,6 +108,24 @@ object EuthopiarLiquidGlassTokens {
     val CrystalBlurRadius: Dp = 2.8.dp
     const val CrystalNoiseFactor: Float = 0f
     val OverlayCrystalBlurRadius: Dp = 8.dp
+
+    // Dedicated Apple Modal / Dialog Liquid Glass tokens (rich smoked crystal with high legibility)
+    val DialogCrystalBlurRadius: Dp = 26.dp
+    const val DialogCrystalNoiseFactor: Float = 0.008f
+    const val DialogScrimAlpha: Float = 0.54f
+    val DialogScrimTint: Color = Color(0xFF04060B)
+    const val DialogOverlayLiftAlpha: Float = 0.10f
+    const val DialogBodyGlazeDarkAlpha: Float = 0.54f
+    const val DialogBodyGlazeAmoledAlpha: Float = 0.62f
+    const val DialogWindowFillDarkAlpha: Float = 0.68f
+    const val DialogWindowFillAmoledAlpha: Float = 0.74f
+    const val DialogRimTopLeftDark: Float = 0.42f
+    const val DialogRimTopLeftAmoled: Float = 0.36f
+    const val DialogRimSideAlpha: Float = 0.11f
+    const val DialogRimBottomRightDark: Float = 0.24f
+    const val DialogRimBottomRightAmoled: Float = 0.20f
+    const val DialogInnerTopLipAlpha: Float = 0.16f
+    const val DialogDomeTopAlpha: Float = 0.045f
 
     // API 31–32 / Disabled Fallback Haze (preserves Apple clarity when AGSL unavailable)
     val FallbackHazeTint: Color = Color(0xFF0E1016).copy(alpha = 0.38f)
@@ -130,6 +165,28 @@ object EuthopiarLiquidGlassTokens {
         }
     }
 
+    fun dialogHazeTints(isAmoled: Boolean): List<HazeTint> = listOf(
+        HazeTint(
+            color = Color(0xFFBCC8E0).copy(alpha = DialogOverlayLiftAlpha),
+            blendMode = androidx.compose.ui.graphics.BlendMode.Overlay
+        ),
+        HazeTint(
+            color = if (isAmoled) {
+                Color(0xFF0A0D14).copy(alpha = DialogBodyGlazeAmoledAlpha)
+            } else {
+                Color(0xFF111520).copy(alpha = DialogBodyGlazeDarkAlpha)
+            }
+        )
+    )
+
+    fun dialogWindowFill(isAmoled: Boolean, blurEnabled: Boolean): Color =
+        if (blurEnabled) {
+            if (isAmoled) Color(0xFF0A0D14).copy(alpha = DialogWindowFillAmoledAlpha)
+            else Color(0xFF121622).copy(alpha = DialogWindowFillDarkAlpha)
+        } else {
+            if (isAmoled) EuthopiarColors.GlassFallbackAmoled else EuthopiarColors.GlassFallbackDark
+        }
+
     fun glazeFill(
         isAmoled: Boolean,
         variant: LiquidGlassVariant = LiquidGlassVariant.DARK_CRYSTAL,
@@ -149,50 +206,60 @@ object EuthopiarLiquidGlassTokens {
             .coerceAtMost(HighlightAlphaMax)
     }
 
+    fun computeTiltedLightDirection(rollRad: Float, pitchRad: Float): Offset {
+        val delta = (rollRad * 0.55f + pitchRad * 0.30f).coerceIn(-TiltLightMaxRadians, TiltLightMaxRadians)
+        val c = cos(delta)
+        val s = sin(delta)
+        val rx = KeyLightDirX * c - KeyLightDirY * s
+        val ry = KeyLightDirX * s + KeyLightDirY * c
+        val len = hypot(rx, ry).coerceAtLeast(1e-4f)
+        return Offset(rx / len, ry / len)
+    }
+
     fun specFor(preset: LiquidGlassPreset): LiquidGlassSpec = when (preset) {
         LiquidGlassPreset.FLOATING_CHROME -> LiquidGlassSpec(
             refractionHeight = 22.dp,
             refractionAmount = 26.dp,
-            pressRefractionBoost = 3.5.dp,
+            pressRefractionBoost = 5.0.dp,
             opticalBlurRadius = 11.dp,
-            hardwarePreBlurRadius = 2.4.dp,
-            dispersion = 0.15f,
-            depthEffect = 0.24f,
-            strokeWidth = 0.85.dp,
-            strokeBlurRadius = 0.40.dp
+            hardwarePreBlurRadius = 1.8.dp,
+            dispersion = 0.22f,
+            depthEffect = 0.26f,
+            strokeWidth = 0.90.dp,
+            strokeBlurRadius = 0.38.dp
         )
         LiquidGlassPreset.COMPACT_PILL -> LiquidGlassSpec(
             refractionHeight = 14.dp,
-            refractionAmount = 15.dp,
-            pressRefractionBoost = 2.5.dp,
+            refractionAmount = 16.dp,
+            pressRefractionBoost = 3.5.dp,
             opticalBlurRadius = 8.5.dp,
-            hardwarePreBlurRadius = 2.0.dp,
-            dispersion = 0.11f,
-            depthEffect = 0.18f,
-            strokeWidth = 0.80.dp,
-            strokeBlurRadius = 0.35.dp
+            hardwarePreBlurRadius = 1.6.dp,
+            dispersion = 0.16f,
+            depthEffect = 0.20f,
+            strokeWidth = 0.85.dp,
+            strokeBlurRadius = 0.34.dp
         )
         LiquidGlassPreset.RAIL -> LiquidGlassSpec(
             refractionHeight = 20.dp,
-            refractionAmount = 22.dp,
-            pressRefractionBoost = 2.5.dp,
+            refractionAmount = 24.dp,
+            pressRefractionBoost = 4.0.dp,
             opticalBlurRadius = 11.dp,
-            hardwarePreBlurRadius = 2.6.dp,
-            dispersion = 0.13f,
-            depthEffect = 0.22f,
-            strokeWidth = 0.85.dp,
-            strokeBlurRadius = 0.40.dp
+            hardwarePreBlurRadius = 2.0.dp,
+            dispersion = 0.19f,
+            depthEffect = 0.24f,
+            strokeWidth = 0.90.dp,
+            strokeBlurRadius = 0.38.dp
         )
         LiquidGlassPreset.HEADER_BAR -> LiquidGlassSpec(
             refractionHeight = 20.dp,
             refractionAmount = 24.dp,
             pressRefractionBoost = 0.dp,
             opticalBlurRadius = 11.dp,
-            hardwarePreBlurRadius = 3.0.dp,
-            dispersion = 0.12f,
-            depthEffect = 0.14f,
+            hardwarePreBlurRadius = 2.2.dp,
+            dispersion = 0.16f,
+            depthEffect = 0.16f,
             strokeWidth = 0.85.dp,
-            strokeBlurRadius = 0.35.dp
+            strokeBlurRadius = 0.34.dp
         )
     }
 }

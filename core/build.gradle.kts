@@ -34,6 +34,9 @@ android {
         buildConfigField("String", "SUPABASE_URL", "\"${localProperties.getProperty("SUPABASE_URL", "")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${localProperties.getProperty("SUPABASE_ANON_KEY", "")}\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${localProperties.getProperty("GOOGLE_WEB_CLIENT_ID", "")}\"")
+        buildConfigField("String", "GIFT_RECEIPT_PUBLIC_KEY", "\"${localProperties.getProperty("GIFT_RECEIPT_PUBLIC_KEY", "")}\"")
+        buildConfigField("String", "GIFT_WORKER_BASE_URL", "\"${localProperties.getProperty("GIFT_WORKER_BASE_URL", "https://euthopiar-gifts.sehgalvansh716.workers.dev")}\"")
+        buildConfigField("boolean", "IS_SIDELOAD_BUILD", (localProperties.getProperty("IS_SIDELOAD_BUILD", "true").trim().lowercase() == "true").toString())
     }
 
     buildFeatures {

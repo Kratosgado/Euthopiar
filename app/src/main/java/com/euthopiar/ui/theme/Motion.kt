@@ -72,7 +72,11 @@ object EuthopiarMotionTokens {
         dampingRatio = 0.82f,
         stiffness = 380f
     )
-    const val ExitParallaxFraction = 0.25f // Outgoing screen drifts by -it / 4
+    val SpringLateralNavigation = spring<IntOffset>(
+        dampingRatio = 0.96f,
+        stiffness = 430f
+    )
+    const val ExitParallaxFraction = 0.22f // Outgoing parent drifts smoothly with depth parity
 
     // 3. Fluid Toggles & Stepper Snap (GPU progress 0f..1f + legacy Dp alias)
     val SpringToggleProgress = spring<Float>(
@@ -89,7 +93,12 @@ object EuthopiarMotionTokens {
         dampingRatio = 0.82f,
         stiffness = 480f
     )
+    val SpringLiquidDialogEnter = spring<Float>(
+        dampingRatio = 0.80f,
+        stiffness = 420f
+    )
     const val DialogInitialScale = 0.94f
+    const val LiquidDialogInitialScale = 0.90f
     const val PopoverInitialScale = 0.94f
     const val CardRevealInitialScale = 0.97f
 
@@ -457,6 +466,11 @@ object EuthopiarNavTransitions {
         )
     }
 
+    fun isLateralChildRoute(route: String?): Boolean {
+        val base = route?.substringBefore('?') ?: return false
+        return base.startsWith("settings/") || base == "plugin_manager" || base.startsWith("details")
+    }
+
     fun tabEnter(
         fromRoute: String?,
         toRoute: String?,
@@ -466,6 +480,9 @@ object EuthopiarNavTransitions {
     ): EnterTransition {
         val fromTab = navbarTabIdForRoute(fromRoute)
         val toTab = navbarTabIdForRoute(toRoute)
+        if (fromTab == null && toTab != null && isLateralChildRoute(fromRoute)) {
+            return lateralPopEnter(reduceMotion, isRtl = isRtl)
+        }
         if (fromTab == null || toTab == null) return fadeThroughEnter(reduceMotion)
         if (reduceMotion) return fadeIn(snap())
 
@@ -504,6 +521,9 @@ object EuthopiarNavTransitions {
     ): ExitTransition {
         val fromTab = navbarTabIdForRoute(fromRoute)
         val toTab = navbarTabIdForRoute(toRoute)
+        if (fromTab != null && toTab == null && isLateralChildRoute(toRoute)) {
+            return lateralPushExit(reduceMotion, isRtl = isRtl)
+        }
         if (fromTab == null || toTab == null) return fadeThroughExit(reduceMotion)
         if (reduceMotion) return fadeOut(snap())
 
@@ -533,33 +553,39 @@ object EuthopiarNavTransitions {
         return transition
     }
 
-    fun lateralPushEnter(reduceMotion: Boolean): EnterTransition =
-        if (reduceMotion) EnterTransition.None
+    fun lateralPushEnter(reduceMotion: Boolean, isRtl: Boolean = false): EnterTransition =
+        if (reduceMotion) fadeIn(snap())
         else slideInHorizontally(
-            animationSpec = EuthopiarMotionTokens.SpringSpatial,
-            initialOffsetX = { fullWidth -> fullWidth }
-        ) + fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint))
+            animationSpec = EuthopiarMotionTokens.SpringLateralNavigation,
+            initialOffsetX = { fullWidth -> if (isRtl) -fullWidth else fullWidth }
+        ) + fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint), initialAlpha = 0.92f)
 
-    fun lateralPushExit(reduceMotion: Boolean): ExitTransition =
-        if (reduceMotion) ExitTransition.None
+    fun lateralPushExit(reduceMotion: Boolean, isRtl: Boolean = false): ExitTransition =
+        if (reduceMotion) fadeOut(snap())
         else slideOutHorizontally(
-            animationSpec = EuthopiarMotionTokens.SpringSpatial,
-            targetOffsetX = { fullWidth -> -(fullWidth * EuthopiarMotionTokens.ExitParallaxFraction).toInt() }
-        ) + fadeOut(tween(Motion.DurationExit, easing = Motion.EaseOutQuint))
+            animationSpec = EuthopiarMotionTokens.SpringLateralNavigation,
+            targetOffsetX = { fullWidth ->
+                val parallax = (fullWidth * EuthopiarMotionTokens.ExitParallaxFraction).toInt()
+                if (isRtl) parallax else -parallax
+            }
+        ) + fadeOut(tween(240, easing = Motion.EaseOutQuint), targetAlpha = 0.30f)
 
-    fun lateralPopEnter(reduceMotion: Boolean): EnterTransition =
-        if (reduceMotion) EnterTransition.None
+    fun lateralPopEnter(reduceMotion: Boolean, isRtl: Boolean = false): EnterTransition =
+        if (reduceMotion) fadeIn(snap())
         else slideInHorizontally(
-            animationSpec = EuthopiarMotionTokens.SpringSpatial,
-            initialOffsetX = { fullWidth -> -(fullWidth * EuthopiarMotionTokens.ExitParallaxFraction).toInt() }
-        ) + fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint))
+            animationSpec = EuthopiarMotionTokens.SpringLateralNavigation,
+            initialOffsetX = { fullWidth ->
+                val parallax = (fullWidth * EuthopiarMotionTokens.ExitParallaxFraction).toInt()
+                if (isRtl) parallax else -parallax
+            }
+        ) + fadeIn(tween(240, easing = Motion.EaseOutQuint), initialAlpha = 0.30f)
 
-    fun lateralPopExit(reduceMotion: Boolean): ExitTransition =
-        if (reduceMotion) ExitTransition.None
+    fun lateralPopExit(reduceMotion: Boolean, isRtl: Boolean = false): ExitTransition =
+        if (reduceMotion) fadeOut(snap())
         else slideOutHorizontally(
-            animationSpec = tween(Motion.DurationEnter, easing = Motion.DrawerCurve),
-            targetOffsetX = { fullWidth -> fullWidth }
-        ) + fadeOut(tween(Motion.DurationExit, easing = Motion.EaseOutQuint))
+            animationSpec = tween(250, easing = Motion.DrawerCurve),
+            targetOffsetX = { fullWidth -> if (isRtl) -fullWidth else fullWidth }
+        ) + fadeOut(tween(210, delayMillis = 30, easing = Motion.EaseOutQuint))
 
     fun fadeThroughEnter(reduceMotion: Boolean): EnterTransition =
         if (reduceMotion) fadeIn(snap())

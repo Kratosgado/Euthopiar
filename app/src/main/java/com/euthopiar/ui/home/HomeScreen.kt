@@ -1,9 +1,15 @@
 package com.euthopiar.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -89,7 +95,9 @@ import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.gpuStaggeredEntrance
 import com.euthopiar.ui.theme.headerMotionGraphics
 import com.euthopiar.ui.theme.LiquidBackdropController
+import com.euthopiar.ui.theme.QuietRecedeMotionTokens
 import com.euthopiar.ui.theme.liquidBackdropSource
+import androidx.compose.ui.draw.drawWithContent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,6 +106,7 @@ fun HomeScreen(
     onContinueWatchingClick: ((com.euthopiar.data.local.PlaybackHistoryEntity) -> Unit)? = null,
     onPlayHero: ((MediaItem, com.euthopiar.data.local.PlaybackHistoryEntity?) -> Unit)? = null,
     onNavigateToPluginManager: (() -> Unit)? = null,
+    onOpenGiftBox: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(),
     registry: PluginRegistry = PluginRegistry.Default,
     liquidBackdropController: LiquidBackdropController? = null,
@@ -105,6 +114,10 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val continueWatching by viewModel.continueWatching.collectAsState()
+    val continueWatchingRemovalStates by viewModel.continueWatchingRemovalStates.collectAsState()
+    val isContinueWatchingClearing by viewModel.isContinueWatchingClearing.collectAsState()
+    val isContinueWatchingShelfCollapsed by viewModel.isContinueWatchingShelfCollapsed.collectAsState()
+    val keepContinueWatchingShelfAlive by viewModel.keepContinueWatchingShelfAlive.collectAsState()
     val universalTopTen by viewModel.universalTopTen.collectAsState()
     val playbackHistoryMap by viewModel.playbackHistoryMap.collectAsState()
     val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
@@ -318,6 +331,35 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(
+                        if (isIgnitionActive && !isReducedMotion) {
+                            Modifier
+                                .graphicsLayer {
+                                    val p = com.euthopiar.ui.splash.AppLaunchCoordinator.homeRevealFraction.floatValue
+                                    if (p >= 0.999f) {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                        alpha = 1f
+                                        return@graphicsLayer
+                                    }
+                                    val eased = 1f - (1f - p) * (1f - p) * (1f - p)
+                                    val s = com.euthopiar.ui.splash.AppIgnitionTokens.HomeRevealInitialScale +
+                                        (1f - com.euthopiar.ui.splash.AppIgnitionTokens.HomeRevealInitialScale) * eased
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = (p * 1.45f).coerceIn(0f, 1f)
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    val p = com.euthopiar.ui.splash.AppLaunchCoordinator.homeRevealFraction.floatValue
+                                    if (p < 0.999f) {
+                                        drawRect(Color.Black, alpha = (1f - p) * (1f - p) * 0.55f)
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .hazeSource(state = homeHazeState)
                     .liquidBackdropSource(
                         controller = liquidBackdropController,
@@ -512,7 +554,7 @@ fun HomeScreen(
                                         },
                                         onDetailsClick = { onMediaClick(it) },
                                         onBookmarkClick = { watchlistSheetMedia = it },
-                                        isOffScreen = isHeroOffScreen,
+                                        isOffScreen = isHeroOffScreen || isIgnitionActive,
                                         isFeedScrolling = { isFeedScrolling },
                                         playFocusRequester = heroPlayFocusRequester,
                                         stretchPx = { heroStretchState.stretchPx },
@@ -540,56 +582,86 @@ fun HomeScreen(
                             }
 
                             // 3. Continue Watching Row
-                            if (continueWatching.isNotEmpty()) {
+                            if (continueWatching.isNotEmpty() || keepContinueWatchingShelfAlive) {
                                 item(key = "continue_watching", contentType = "continue_watching") {
-                                    ContinueWatchingRow(
-                                        items = continueWatching,
-                                        sectionLabelStyle = sectionLabelStyle,
-                                        onItemClick = { item ->
-                                            if (onContinueWatchingClick != null) {
-                                                onContinueWatchingClick(item)
+                                    AnimatedVisibility(
+                                        visible = !isContinueWatchingShelfCollapsed && continueWatching.isNotEmpty(),
+                                        enter = expandVertically(
+                                            animationSpec = if (isReducedMotion) {
+                                                QuietRecedeMotionTokens.ReduceMotionShelfSpec
                                             } else {
-                                                val type = if (item.seasonNumber != null) {
-                                                    com.euthopiar.core.model.MediaType.TV_SERIES
-                                                } else {
-                                                    com.euthopiar.core.model.MediaType.MOVIE
-                                                }
-                                                onMediaClick(
-                                                    MediaItem(
-                                                        id = item.mediaId,
-                                                        title = item.title,
-                                                        url = "",
-                                                        posterUrl = item.posterUrl,
-                                                        backdropUrl = item.backdropUrl,
-                                                        type = type
-                                                    )
-                                                )
+                                                QuietRecedeMotionTokens.ShelfExpandSpring
                                             }
-                                        },
-                                        onDeleteItem = { item ->
-                                            viewModel.removeFromContinueWatchingWithUndo(item.id) { undo ->
-                                                snackbarController.show(
-                                                    message = "Removed from Continue Watching",
-                                                    actionLabel = "Undo",
-                                                    durationMillis = 5000L
-                                                ) { undo() }
+                                        ) + fadeIn(
+                                            animationSpec = tween(durationMillis = if (isReducedMotion) 120 else 220)
+                                        ),
+                                        exit = shrinkVertically(
+                                            animationSpec = if (isReducedMotion) {
+                                                QuietRecedeMotionTokens.ReduceMotionShelfSpec
+                                            } else {
+                                                QuietRecedeMotionTokens.ShelfCollapseSpring
                                             }
-                                        },
-                                        onClearAll = {
-                                            viewModel.clearContinueWatchingWithUndo { undo ->
-                                                snackbarController.show(
-                                                    message = "Cleared Continue Watching",
-                                                    actionLabel = "Undo",
-                                                    durationMillis = 5000L
-                                                ) { undo() }
-                                            }
-                                        },
-                                        modifier = Modifier.gpuStaggeredEntrance(
-                                            key = "persistent_continue_watching",
-                                            index = 0,
-                                            revealedKeys = revealedRowKeys
+                                        ) + fadeOut(
+                                            animationSpec = tween(durationMillis = if (isReducedMotion) 120 else 180)
                                         )
-                                    )
+                                    ) {
+                                        ContinueWatchingRow(
+                                            items = continueWatching,
+                                            sectionLabelStyle = sectionLabelStyle,
+                                            removalStates = continueWatchingRemovalStates,
+                                            isClearingAll = isContinueWatchingClearing,
+                                            onItemClick = { item ->
+                                                if (onContinueWatchingClick != null) {
+                                                    onContinueWatchingClick(item)
+                                                } else {
+                                                    val type = if (item.seasonNumber != null) {
+                                                        com.euthopiar.core.model.MediaType.TV_SERIES
+                                                    } else {
+                                                        com.euthopiar.core.model.MediaType.MOVIE
+                                                    }
+                                                    onMediaClick(
+                                                        MediaItem(
+                                                            id = item.mediaId,
+                                                            title = item.title,
+                                                            url = "",
+                                                            posterUrl = item.posterUrl,
+                                                            backdropUrl = item.backdropUrl,
+                                                            type = type
+                                                        )
+                                                    )
+                                                }
+                                            },
+                                            onDeleteItem = { item ->
+                                                viewModel.requestRemoveFromContinueWatchingWithUndo(
+                                                    id = item.id,
+                                                    reduceMotion = isReducedMotion
+                                                ) { undo ->
+                                                    snackbarController.show(
+                                                        message = "Removed from Continue Watching",
+                                                        actionLabel = "Undo",
+                                                        durationMillis = 5000L
+                                                    ) { undo() }
+                                                }
+                                            },
+                                            onClearAllWithVisibleIds = { visibleIds ->
+                                                viewModel.requestClearContinueWatchingWithUndo(
+                                                    visibleIdsInOrder = visibleIds,
+                                                    reduceMotion = isReducedMotion
+                                                ) { undo ->
+                                                    snackbarController.show(
+                                                        message = "Cleared Continue Watching",
+                                                        actionLabel = "Undo",
+                                                        durationMillis = 5000L
+                                                    ) { undo() }
+                                                }
+                                            },
+                                            modifier = Modifier.gpuStaggeredEntrance(
+                                                key = "persistent_continue_watching",
+                                                index = 0,
+                                                revealedKeys = revealedRowKeys
+                                            )
+                                        )
+                                    }
                                 }
                             }
 
@@ -606,11 +678,21 @@ fun HomeScreen(
                                         sectionLabelStyle = sectionLabelStyle,
                                         onItemClick = { onMediaClick(it) },
                                         onItemLongClick = { quickActionItem = it },
-                                        modifier = Modifier.gpuStaggeredEntrance(
-                                            key = "persistent_watchlist",
-                                            index = 1,
-                                            revealedKeys = revealedRowKeys
-                                        )
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = if (isReducedMotion) {
+                                                    QuietRecedeMotionTokens.ReduceMotionPlacementSpec
+                                                } else {
+                                                    spring(dampingRatio = 1.0f, stiffness = 280f)
+                                                }
+                                            )
+                                            .gpuStaggeredEntrance(
+                                                key = "persistent_watchlist",
+                                                index = 1,
+                                                revealedKeys = revealedRowKeys
+                                            )
                                     )
                                 }
                             }
@@ -627,11 +709,21 @@ fun HomeScreen(
                                         eyebrow = "This week",
                                         onItemClick = { onMediaClick(it) },
                                         onItemLongClick = { quickActionItem = it },
-                                        modifier = Modifier.gpuStaggeredEntrance(
-                                            key = "top_10_$selectedTab",
-                                            index = 2,
-                                            revealedKeys = revealedRowKeys
-                                        )
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = null,
+                                                fadeOutSpec = null,
+                                                placementSpec = if (isReducedMotion) {
+                                                    QuietRecedeMotionTokens.ReduceMotionPlacementSpec
+                                                } else {
+                                                    spring(dampingRatio = 1.0f, stiffness = 280f)
+                                                }
+                                            )
+                                            .gpuStaggeredEntrance(
+                                                key = "top_10_$selectedTab",
+                                                index = 2,
+                                                revealedKeys = revealedRowKeys
+                                            )
                                     )
                                 }
                             }
@@ -753,6 +845,14 @@ fun HomeScreen(
                     onOpenUpdatePopup = { _, _ -> showUpdateDialog = true },
                     onDismiss = { updateManager.dismissBannerForSession() }
                 )
+            }
+            if (onOpenGiftBox != null) {
+                Box(modifier = Modifier.adaptiveHorizontalSafePadding()) {
+                    com.euthopiar.ui.gifts.HomeGiftBanner(
+                        onOpenGiftBox = onOpenGiftBox,
+                        hazeState = if (isPreviewActive) null else homeHazeState
+                    )
+                }
             }
         }
 
@@ -888,7 +988,7 @@ fun HomeScreen(
         )
     }
 
-    val homeOverlayHost = com.euthopiar.ui.components.LocalGlassOverlayHost.current
+    val homeOverlayHost = com.euthopiar.ui.components.rememberWindowSafeGlassOverlayHost()
     val availableUpdateRelease = (updateState as? UpdateCheckState.UpdateAvailable)?.release
     val availableUpdateCurrentVersion = (updateState as? UpdateCheckState.UpdateAvailable)?.currentVersion.orEmpty()
 

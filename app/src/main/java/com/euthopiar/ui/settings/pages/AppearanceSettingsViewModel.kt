@@ -42,7 +42,7 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
     private val _uiBlurEnabled = kotlinx.coroutines.flow.MutableStateFlow(true)
     val uiBlurEnabled: StateFlow<Boolean> = _uiBlurEnabled
 
-    private val _glassStyle = kotlinx.coroutines.flow.MutableStateFlow(GlassStyle.FROSTED)
+    private val _glassStyle = kotlinx.coroutines.flow.MutableStateFlow(GlassStyle.LIQUID)
     val glassStyle: StateFlow<GlassStyle> = _glassStyle
 
     init {
@@ -142,7 +142,7 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         setTop10Style(Top10Style.PosterTinted)
         setLongPressStyle(LongPressSheetStyle.HERO_PEEK)
         setUiBlurEnabled(true)
-        setGlassStyle(GlassStyle.FROSTED)
+        setGlassStyle(GlassStyle.LIQUID)
         setReduceMotion(false)
         setAmoledMode(true)
     }

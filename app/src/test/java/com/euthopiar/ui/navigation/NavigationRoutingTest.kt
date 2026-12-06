@@ -353,5 +353,76 @@ class NavigationRoutingTest {
         assertEquals("3-Button navigation clearance must dynamically expand to 158dp", 158f, threeButtonClearance, 0.01f)
         assertTrue(threeButtonClearance > 144f)
     }
+
+    @Test
+    fun testPassiveIndexJumpWithoutUserScrollNeverHidesNavbar() {
+        val thresholdPx = 77f
+        val accumulator = ScrollDirectionAccumulator(thresholdPx)
+        accumulator.onDelta(40f)
+
+        val decision = resolveNavbarScrollStep(
+            currentIndex = 1,
+            currentOffset = 0,
+            previousIndex = 0,
+            previousOffset = 0,
+            isScrollInProgress = false,
+            itemDimension = 180,
+            thresholdPx = thresholdPx,
+            accumulator = accumulator
+        )
+
+        assertNull("Passive layout shift without user touch/fling must never hide navbar", decision)
+        assertEquals("Passive layout shift must reset accumulated delta", 0f, accumulator.accumulatedScroll, 0.01f)
+    }
+
+    @Test
+    fun testPassiveReturnNearTopShowsNavbar() {
+        val thresholdPx = 77f
+        val accumulator = ScrollDirectionAccumulator(thresholdPx)
+
+        val decision = resolveNavbarScrollStep(
+            currentIndex = 0,
+            currentOffset = 0,
+            previousIndex = 2,
+            previousOffset = 40,
+            isScrollInProgress = false,
+            itemDimension = 180,
+            thresholdPx = thresholdPx,
+            accumulator = accumulator
+        )
+
+        assertEquals(true, decision)
+        assertEquals(0f, accumulator.accumulatedScroll, 0.01f)
+    }
+
+    @Test
+    fun testActiveUserScrollDownHidesAndUpShowsNavbar() {
+        val thresholdPx = 77f
+        val accumulator = ScrollDirectionAccumulator(thresholdPx)
+
+        val hideDecision = resolveNavbarScrollStep(
+            currentIndex = 1,
+            currentOffset = 10,
+            previousIndex = 0,
+            previousOffset = 0,
+            isScrollInProgress = true,
+            itemDimension = 120,
+            thresholdPx = thresholdPx,
+            accumulator = accumulator
+        )
+        assertEquals(false, hideDecision)
+
+        val showDecision = resolveNavbarScrollStep(
+            currentIndex = 1,
+            currentOffset = 10,
+            previousIndex = 2,
+            previousOffset = 40,
+            isScrollInProgress = true,
+            itemDimension = 120,
+            thresholdPx = thresholdPx,
+            accumulator = accumulator
+        )
+        assertEquals(true, showDecision)
+    }
 }
 

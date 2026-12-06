@@ -135,7 +135,7 @@ fun DetroitCircleCropDialog(
         onDismissRequest = { animateDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        ApplyWindowBlurEffect()
+        ApplyWindowBlurEffect(dismissing = isClosing)
         Box(
             modifier = Modifier
                 .fillMaxSize()

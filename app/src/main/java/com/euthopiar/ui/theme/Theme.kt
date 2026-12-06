@@ -104,9 +104,9 @@ fun EuthopiarTheme(
         try {
             PreferencesRepository.getInstance(context.applicationContext).glassStyle
         } catch (_: Exception) {
-            flowOf(GlassStyle.FROSTED)
+            flowOf(GlassStyle.LIQUID)
         }
-    }.collectAsState(initial = GlassStyle.FROSTED)
+    }.collectAsState(initial = GlassStyle.LIQUID)
 
     val isAmoled = amoled ?: preferenceAmoled
     val colorScheme = if (isAmoled) DarkColorScheme.toAmoled() else DarkColorScheme

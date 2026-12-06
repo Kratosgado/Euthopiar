@@ -99,4 +99,36 @@ class TvCompanionPersistenceTest {
 
         assertNull(TvDiscoveryHelper.selectPreferredHostAddress(listOf(loopback, linkLocalV6)))
     }
+
+    @Test
+    fun shouldAllowAutoConnect_respectsManualDisconnectAndForegroundState() {
+        assertTrue(
+            TvCompanionStateHelper.shouldAllowAutoConnect(
+                hasSavedTv = true,
+                manualDisconnected = false,
+                isAppInForeground = true
+            )
+        )
+        assertFalse(
+            TvCompanionStateHelper.shouldAllowAutoConnect(
+                hasSavedTv = true,
+                manualDisconnected = true,
+                isAppInForeground = true
+            )
+        )
+        assertFalse(
+            TvCompanionStateHelper.shouldAllowAutoConnect(
+                hasSavedTv = false,
+                manualDisconnected = false,
+                isAppInForeground = true
+            )
+        )
+        assertFalse(
+            TvCompanionStateHelper.shouldAllowAutoConnect(
+                hasSavedTv = true,
+                manualDisconnected = false,
+                isAppInForeground = false
+            )
+        )
+    }
 }

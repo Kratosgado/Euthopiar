@@ -1,5 +1,9 @@
 package com.euthopiar.ui.components
 
+import android.os.Build
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -43,12 +51,20 @@ import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.ItemRemovalVisualState
 import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.theme.LocalUiBlurEnabled
+import com.euthopiar.ui.theme.QuietRecedeMotionTokens
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.SurfaceLow
 import com.euthopiar.ui.theme.TextPrimary
+import com.euthopiar.ui.theme.isLowEndHardware
+import com.euthopiar.ui.theme.performQuietRemovalHaptic
 import com.euthopiar.ui.theme.pressable
+import com.euthopiar.ui.theme.quietRecedeArtworkEffect
 import com.euthopiar.ui.theme.rememberAdaptiveHorizontalPadding
+import com.euthopiar.ui.theme.rememberQuietRecedeFrame
 import com.euthopiar.ui.theme.rememberWindowDimensions
 
 /**
@@ -63,6 +79,9 @@ fun ContinueWatchingRow(
     onDeleteItem: ((PlaybackHistoryEntity) -> Unit)? = null,
     onClearAll: (() -> Unit)? = null,
     sectionLabelStyle: com.euthopiar.data.preferences.SectionLabelStyle = com.euthopiar.data.preferences.SectionLabelStyle.AccentBar,
+    removalStates: Map<String, ItemRemovalVisualState> = emptyMap(),
+    isClearingAll: Boolean = false,
+    onClearAllWithVisibleIds: ((List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
@@ -73,6 +92,8 @@ fun ContinueWatchingRow(
     val scaleMode = LocalCardScaleMode.current
     val horizontalGap = CardDimensions.horizontalCardGap(scaleMode)
     val bottomPadding = CardDimensions.railBottomSpacing(scaleMode)
+    val reduceMotion = LocalReduceMotion.current
+    val view = LocalView.current
 
     val continueWatchingState = androidx.compose.runtime.saveable.rememberSaveable(
         "continue_watching_row",
@@ -80,6 +101,22 @@ fun ContinueWatchingRow(
     ) {
         androidx.compose.foundation.lazy.LazyListState()
     }
+
+    val headerAlpha by animateFloatAsState(
+        targetValue = if (isClearingAll) 0f else 1f,
+        animationSpec = if (reduceMotion) {
+            tween(durationMillis = QuietRecedeMotionTokens.ReduceMotionFadeMs, easing = LinearOutSlowInEasing)
+        } else {
+            tween(
+                durationMillis = QuietRecedeMotionTokens.ShelfHeaderFadeDurationMs,
+                delayMillis = (QuietRecedeMotionTokens.DialogHandoffMs + QuietRecedeMotionTokens.ShelfHeaderFadeStartDelayMs).toInt(),
+                easing = QuietRecedeMotionTokens.AlphaFadeEasing
+            )
+        },
+        label = "continueWatchingHeaderAlpha"
+    )
+
+    val hasClearAction = onClearAll != null || onClearAllWithVisibleIds != null
 
     Column(
         modifier = modifier
@@ -89,8 +126,13 @@ fun ContinueWatchingRow(
         SectionHeader(
             title = "Continue Watching",
             style = sectionLabelStyle,
-            actionLabel = if (onClearAll != null) "Clear" else "See all",
-            onSeeAll = if (onClearAll != null) { { showClearAllDialog = true } } else null
+            actionLabel = if (hasClearAction) "Clear" else "See all",
+            onSeeAll = if (hasClearAction) { { showClearAllDialog = true } } else null,
+            modifier = if (isClearingAll || headerAlpha < 0.999f) {
+                Modifier.graphicsLayer { alpha = headerAlpha }
+            } else {
+                Modifier
+            }
         )
 
         LazyRow(
@@ -106,10 +148,21 @@ fun ContinueWatchingRow(
                 items = items,
                 key = { it.id }
             ) { item ->
+                val visualState = removalStates[item.id] ?: ItemRemovalVisualState.Idle
                 ContinueWatchingCard(
                     item = item,
                     onClick = { onItemClick(item) },
-                    onLongClick = { itemToDelete = item }
+                    onLongClick = { itemToDelete = item },
+                    visualState = visualState,
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = null,
+                        fadeOutSpec = null,
+                        placementSpec = when {
+                            isClearingAll -> null
+                            reduceMotion -> QuietRecedeMotionTokens.ReduceMotionPlacementSpec
+                            else -> QuietRecedeMotionTokens.RowPlacementSpring
+                        }
+                    )
                 )
             }
         }
@@ -137,6 +190,7 @@ fun ContinueWatchingRow(
                 )
             },
             onConfirm = {
+                performQuietRemovalHaptic(view)
                 onDeleteItem?.invoke(item)
                 itemToDelete = null
             },
@@ -154,7 +208,14 @@ fun ContinueWatchingRow(
             icon = LucideIcons.EyeOff,
             isDestructive = true,
             onConfirm = {
-                onClearAll?.invoke()
+                performQuietRemovalHaptic(view)
+                val visibleIds = continueWatchingState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { it.key as? String }
+                if (onClearAllWithVisibleIds != null) {
+                    onClearAllWithVisibleIds(visibleIds)
+                } else {
+                    onClearAll?.invoke()
+                }
                 showClearAllDialog = false
             },
             onDismiss = { showClearAllDialog = false }
@@ -167,10 +228,16 @@ fun ContinueWatchingCard(
     item: PlaybackHistoryEntity,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    visualState: ItemRemovalVisualState = ItemRemovalVisualState.Idle,
     modifier: Modifier = Modifier
 ) {
     val scaleMode = LocalCardScaleMode.current
     val isAmoled = LocalAmoledMode.current
+    val uiBlurEnabled = LocalUiBlurEnabled.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val isLowEnd = remember(context) { context.isLowEndHardware() }
+    val recedeFrame = rememberQuietRecedeFrame(visualState = visualState)
     val cardWidth = CardDimensions.horizontalWidth(scaleMode)
     val titleTopGap = CardDimensions.titleTopSpacing(scaleMode)
     val titleFontSize = CardDimensions.titleFontSize(scaleMode)
@@ -200,7 +267,11 @@ fun ContinueWatchingCard(
     Column(
         modifier = modifier
             .width(cardWidth)
-            .pressable(onClick = onClick, onLongClick = onLongClick)
+            .pressable(
+                enabled = visualState is ItemRemovalVisualState.Idle,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .tvFocusable(shape = ShapeM)
     ) {
         // 16:9 Thumbnail
@@ -208,16 +279,39 @@ fun ContinueWatchingCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(Dimens.backdropAspectRatio)
-                .clip(ShapeM)
-                .background(SurfaceLow)
-                .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, ShapeM)
         ) {
-            AppAsyncImage(
-                model = item.backdropUrl ?: item.posterUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                titleForFallback = item.title,
-                modifier = Modifier.fillMaxSize()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .quietRecedeArtworkEffect(
+                        frame = recedeFrame,
+                        blurEnabled = uiBlurEnabled,
+                        isLowEnd = isLowEnd
+                    )
+                    .clip(ShapeM)
+                    .background(SurfaceLow)
+            ) {
+                AppAsyncImage(
+                    model = item.backdropUrl ?: item.posterUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    titleForFallback = item.title,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Crisp 0.5dp hairline border decoupled from artwork blur/scale
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (recedeFrame.isActive) {
+                            Modifier.graphicsLayer { alpha = recedeFrame.hairlineAlpha }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, ShapeM)
             )
 
             // Top Season/Episode Tag
@@ -225,6 +319,13 @@ fun ContinueWatchingCard(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(Dimens.spacing8)
+                    .then(
+                        if (recedeFrame.isActive) {
+                            Modifier.graphicsLayer { alpha = recedeFrame.badgeAlpha }
+                        } else {
+                            Modifier
+                        }
+                    )
                     .clip(CircleShape)
                     .background(EuthopiarGlassTokens.fallbackFill(isAmoled))
                     .border(
@@ -262,10 +363,23 @@ fun ContinueWatchingCard(
 
             // Bottom Accent Red Progress Bar
             if (progress > 0f) {
-                ProgressBarThin(
-                    progress = progress,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(ShapeM)
+                        .then(
+                            if (recedeFrame.isActive) {
+                                Modifier.graphicsLayer { alpha = recedeFrame.badgeAlpha }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    ProgressBarThin(
+                        progress = progress,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
             }
         }
 
@@ -284,7 +398,16 @@ fun ContinueWatchingCard(
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = if (recedeFrame.isActive) {
+                val driftPx = with(density) { recedeFrame.metadataOffsetYDpx.dp.toPx() }
+                Modifier.graphicsLayer {
+                    alpha = recedeFrame.metadataAlpha
+                    translationY = driftPx
+                }
+            } else {
+                Modifier
+            }
         )
     }
 }

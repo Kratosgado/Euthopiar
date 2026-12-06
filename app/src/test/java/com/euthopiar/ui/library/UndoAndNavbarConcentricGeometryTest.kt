@@ -347,15 +347,29 @@ class UndoAndNavbarConcentricGeometryTest {
             undoCallback = undoAction
         }
 
-        // Wait for deletion
-        kotlinx.coroutines.delay(200L)
+        // Wait for deletion (bounded poll consistent with testLibraryViewModel_removeFromCurrentFilterWithUndo)
+        val deleteStart = System.currentTimeMillis()
+        while (watchlistDao.countWatchlist(testMediaId, "default_user") > 0 &&
+            (System.currentTimeMillis() - deleteStart < 3000L)
+        ) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(20L)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
         assertEquals(0, watchlistDao.countWatchlist(testMediaId, "default_user"))
         // Favorite status must still be false
         org.junit.Assert.assertFalse(prefRepo.favoriteMediaIds.first().contains(testMediaId))
 
         // Trigger undo
         undoCallback?.invoke()
-        kotlinx.coroutines.delay(200L)
+        val undoStart = System.currentTimeMillis()
+        while (watchlistDao.countWatchlist(testMediaId, "default_user") == 0 &&
+            (System.currentTimeMillis() - undoStart < 3000L)
+        ) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(20L)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        }
 
         // Item must be restored in watchlist
         assertEquals(1, watchlistDao.countWatchlist(testMediaId, "default_user"))

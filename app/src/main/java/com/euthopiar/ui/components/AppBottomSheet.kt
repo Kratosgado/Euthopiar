@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.ui.theme.ApplyWindowBlurEffect
+import com.euthopiar.ui.theme.rememberIsSheetDismissing
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
@@ -67,8 +68,11 @@ fun AppBottomSheet(
             )
         },
         content = {
-            ApplyWindowBlurEffect(enabled = effectiveBlur)
-            content()
+            IsolateSeparateWindowOverlayLocals {
+                val isDismissingSheet = rememberIsSheetDismissing(sheetState)
+                ApplyWindowBlurEffect(enabled = effectiveBlur, dismissing = isDismissingSheet)
+                content()
+            }
         }
     )
 }

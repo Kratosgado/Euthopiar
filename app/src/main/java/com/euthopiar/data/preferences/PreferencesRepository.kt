@@ -83,7 +83,7 @@ enum class GlassStyle(
     LIQUID("liquid", "Liquid Glass", "Optical light bending, edge refraction, and fluid lens morphing");
 
     companion object {
-        fun fromId(id: String?): GlassStyle = entries.firstOrNull { it.id == id } ?: FROSTED
+        fun fromId(id: String?): GlassStyle = entries.firstOrNull { it.id == id } ?: LIQUID
     }
 }
 
@@ -115,6 +115,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val DOH_PROVIDER = stringPreferencesKey("doh_provider")
         val FAVORITE_MEDIA_IDS = stringPreferencesKey("favorite_media_ids")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val HIDDEN_DEFAULT_AVATAR_IDS = stringSetPreferencesKey("hidden_default_avatar_ids")
         val LIBRARY_LAST_TAB = intPreferencesKey("library_last_tab")
         val LIBRARY_OFFLINE_ONLY = booleanPreferencesKey("library_offline_only")
 
@@ -157,6 +158,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val AMOLED_MODE = booleanPreferencesKey("amoled_mode")
         val UI_BLUR_ENABLED = booleanPreferencesKey("ui_blur_enabled")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
+        val LIQUID_GLASS_DEFAULT_V170_MIGRATED = booleanPreferencesKey("liquid_glass_default_v170_migrated")
         val SMART_FAILOVER_ENABLED = booleanPreferencesKey("smart_failover_enabled")
         val AUDIO_PASSTHROUGH_ENABLED = booleanPreferencesKey("audio_passthrough_enabled")
 
@@ -984,18 +986,48 @@ class PreferencesRepository private constructor(private val context: Context) {
         }
     }
 
+    val hiddenDefaultAvatarIds: Flow<Set<String>> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] ?: emptySet()
+        }
+        .distinctUntilChanged()
+
+    suspend fun setDefaultAvatarHidden(avatarId: String, hidden: Boolean) {
+        val clean = avatarId.trim()
+        if (clean.isBlank()) return
+        context.preferencesDataStore.edit { preferences ->
+            val current = preferences[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] ?: emptySet()
+            preferences[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] = if (hidden) current + clean else current - clean
+        }
+        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
+    }
+
+    suspend fun resetHiddenDefaultAvatars() {
+        context.preferencesDataStore.edit { preferences ->
+            preferences.remove(PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS)
+        }
+        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
+    }
+
     val uiBlurEnabled: Flow<Boolean> = context.preferencesDataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            preferences[PreferencesKeys.UI_BLUR_ENABLED] ?: true
+            resolveUiBlurEnabledPreference(
+                storedBlurEnabled = preferences[PreferencesKeys.UI_BLUR_ENABLED],
+                migratedToV170Default = preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] == true
+            )
         }
         .distinctUntilChanged()
 
     suspend fun setUiBlurEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.UI_BLUR_ENABLED] = enabled
+            preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
         }
     }
 
@@ -1004,14 +1036,36 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            GlassStyle.fromId(preferences[PreferencesKeys.GLASS_STYLE])
+            resolveGlassStylePreference(
+                storedStyleId = preferences[PreferencesKeys.GLASS_STYLE],
+                migratedToV170Default = preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] == true
+            )
         }
         .distinctUntilChanged()
 
     suspend fun setGlassStyle(style: GlassStyle) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.GLASS_STYLE] = style.id
+            preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
         }
+    }
+
+    /**
+     * One-time upgrade migration for v1.7.0: sets [GlassStyle.LIQUID] and [uiBlurEnabled] = true
+     * as the active appearance defaults even for existing users upgrading from <= 1.6.0 whose
+     * DataStore previously stored "frosted" or blur disabled. Subsequent user changes are preserved.
+     */
+    suspend fun ensureLiquidGlassDefaultV170(): Boolean {
+        var didMigrate = false
+        context.preferencesDataStore.edit { preferences ->
+            if (preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] != true) {
+                preferences[PreferencesKeys.GLASS_STYLE] = GlassStyle.LIQUID.id
+                preferences[PreferencesKeys.UI_BLUR_ENABLED] = true
+                preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
+                didMigrate = true
+            }
+        }
+        return didMigrate
     }
 
     val firstRunCompleted: Flow<Boolean> = context.preferencesDataStore.data
@@ -1660,8 +1714,18 @@ class PreferencesRepository private constructor(private val context: Context) {
         prefs[PreferencesKeys.LONG_PRESS_STYLE]?.let { result["long_press_style"] = it }
         prefs[PreferencesKeys.CONTENT_REGION_PRESET]?.let { result["content_region_preset"] = it }
         prefs[PreferencesKeys.AMOLED_MODE]?.let { result["amoled_mode"] = it.toString() }
-        prefs[PreferencesKeys.UI_BLUR_ENABLED]?.let { result["ui_blur_enabled"] = it.toString() }
-        prefs[PreferencesKeys.GLASS_STYLE]?.let { result["glass_style"] = it }
+        val migratedV170 = prefs[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] == true
+        val effectiveUiBlur = resolveUiBlurEnabledPreference(
+            storedBlurEnabled = prefs[PreferencesKeys.UI_BLUR_ENABLED],
+            migratedToV170Default = migratedV170
+        )
+        result["ui_blur_enabled"] = effectiveUiBlur.toString()
+        val effectiveGlassStyle = resolveGlassStylePreference(
+            storedStyleId = prefs[PreferencesKeys.GLASS_STYLE],
+            migratedToV170Default = migratedV170
+        )
+        result["glass_style"] = effectiveGlassStyle.id
+        result["glass_style_default_epoch"] = LIQUID_GLASS_DEFAULT_EPOCH
         prefs[PreferencesKeys.DEFAULT_QUALITY]?.let { result["default_quality"] = it }
         prefs[PreferencesKeys.AUTO_PLAY_NEXT_EPISODE]?.let { result["auto_play_next_episode"] = it.toString() }
         prefs[PreferencesKeys.SEEK_INTERVAL_SECONDS]?.let { result["seek_interval_seconds"] = it.toString() }
@@ -1685,6 +1749,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         prefs[PreferencesKeys.AUTO_CLEAR_P2P_ON_EXIT]?.let { result["auto_clear_p2p_on_exit"] = it.toString() }
         prefs[PreferencesKeys.EXTRA_CONTENT_ENABLED]?.let { result["extra_content_enabled"] = it.toString() }
         prefs[PreferencesKeys.REDUCE_MOTION]?.let { result["reduce_motion"] = it.toString() }
+        result["hidden_default_avatar_ids"] = (prefs[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] ?: emptySet()).sorted().joinToString(",")
         result["favorite_media_ids"] = prefs[PreferencesKeys.FAVORITE_MEDIA_IDS] ?: ""
         result["media_reactions"] = prefs[PreferencesKeys.MEDIA_REACTIONS] ?: ""
         prefs[PreferencesKeys.ACTIVE_PROVIDER]?.let { if (it.isNotBlank()) result["active_provider"] = it }
@@ -1710,8 +1775,21 @@ class PreferencesRepository private constructor(private val context: Context) {
                 com.euthopiar.core.util.TmdbBridge.activeRegionPreset = ContentRegionPreset.fromId(presetId)
             }
             settings["amoled_mode"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AMOLED_MODE] = it }
-            settings["ui_blur_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.UI_BLUR_ENABLED] = it }
-            settings["glass_style"]?.let { prefs[PreferencesKeys.GLASS_STYLE] = it }
+            val resolvedSyncBlur = resolveSyncableUiBlurEnabled(
+                incomingBlurEnabled = settings["ui_blur_enabled"]?.toBooleanStrictOrNull(),
+                incomingEpoch = settings["glass_style_default_epoch"]
+            )
+            if (resolvedSyncBlur != null) {
+                prefs[PreferencesKeys.UI_BLUR_ENABLED] = resolvedSyncBlur
+            }
+            val resolvedSyncGlass = resolveSyncableGlassStyle(
+                incomingStyleId = settings["glass_style"],
+                incomingEpoch = settings["glass_style_default_epoch"]
+            )
+            if (resolvedSyncGlass != null) {
+                prefs[PreferencesKeys.GLASS_STYLE] = resolvedSyncGlass.id
+                prefs[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
+            }
             settings["default_quality"]?.let { prefs[PreferencesKeys.DEFAULT_QUALITY] = it }
             settings["auto_play_next_episode"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUTO_PLAY_NEXT_EPISODE] = it }
             settings["seek_interval_seconds"]?.toIntOrNull()?.let { prefs[PreferencesKeys.SEEK_INTERVAL_SECONDS] = it }
@@ -1789,10 +1867,60 @@ class PreferencesRepository private constructor(private val context: Context) {
                 val remoteDisabled = remoteDisabledCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
                 prefs[PreferencesKeys.DISABLED_PLUGINS] = remoteDisabled
             }
+
+            settings["hidden_default_avatar_ids"]?.let { hiddenCsv ->
+                val hiddenIds = hiddenCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                prefs[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] = hiddenIds
+            }
         }
     }
 
     companion object {
+        internal const val LIQUID_GLASS_DEFAULT_EPOCH = "1.7.0"
+
+        internal fun resolveGlassStylePreference(
+            storedStyleId: String?,
+            migratedToV170Default: Boolean
+        ): GlassStyle = if (!migratedToV170Default) {
+            GlassStyle.LIQUID
+        } else {
+            GlassStyle.fromId(storedStyleId)
+        }
+
+        internal fun resolveUiBlurEnabledPreference(
+            storedBlurEnabled: Boolean?,
+            migratedToV170Default: Boolean
+        ): Boolean = if (!migratedToV170Default) {
+            true
+        } else {
+            storedBlurEnabled ?: true
+        }
+
+        internal fun resolveSyncableGlassStyle(
+            incomingStyleId: String?,
+            incomingEpoch: String?
+        ): GlassStyle? {
+            if (incomingStyleId.isNullOrBlank()) return null
+            return if (incomingEpoch == LIQUID_GLASS_DEFAULT_EPOCH) {
+                GlassStyle.fromId(incomingStyleId)
+            } else {
+                // Pre-1.7.0 cloud backups defaulted to Frosted; promote to Liquid Glass on 1.7.0+
+                GlassStyle.LIQUID
+            }
+        }
+
+        internal fun resolveSyncableUiBlurEnabled(
+            incomingBlurEnabled: Boolean?,
+            incomingEpoch: String?
+        ): Boolean? {
+            return if (incomingEpoch == LIQUID_GLASS_DEFAULT_EPOCH) {
+                incomingBlurEnabled
+            } else {
+                // Pre-1.7.0 upgrades promote glass blur ON by default alongside Liquid Glass
+                true
+            }
+        }
+
         @Volatile
         private var instance: PreferencesRepository? = null
 

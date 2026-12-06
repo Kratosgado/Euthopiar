@@ -92,6 +92,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.euthopiar.R
 import com.euthopiar.core.sync.simkl.SimklClient
 import com.euthopiar.core.sync.trakt.TraktClient
+import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
@@ -100,15 +101,18 @@ import com.euthopiar.ui.theme.ApplyWindowBlurEffect
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.EuthopiarRadii
 import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.pressable
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
@@ -342,14 +346,20 @@ private fun OAuthTrackerConnectDialog(
     var tokenInput by remember { mutableStateOf("") }
     var isInputFocused by remember { mutableStateOf(false) }
 
+    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     var entered by remember { mutableStateOf(reduceMotion) }
     LaunchedEffect(Unit) {
         entered = true
     }
 
+    val initialScale = if (isLiquidGlass) EuthopiarMotionTokens.LiquidDialogInitialScale else EuthopiarMotionTokens.DialogInitialScale
     val cardScale by animateFloatAsState(
-        targetValue = if (entered) 1f else EuthopiarMotionTokens.DialogInitialScale,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringDialogScale,
+        targetValue = if (entered) 1f else initialScale,
+        animationSpec = when {
+            reduceMotion -> snap()
+            isLiquidGlass -> EuthopiarMotionTokens.SpringLiquidDialogEnter
+            else -> EuthopiarMotionTokens.SpringDialogScale
+        },
         label = "oauthDialogScale"
     )
     val cardAlpha by animateFloatAsState(
@@ -403,7 +413,10 @@ private fun OAuthTrackerConnectDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = EuthopiarGlassTokens.ScrimAlpha))
+                .background(
+                    (if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimTint else Color.Black)
+                        .copy(alpha = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimAlpha else EuthopiarGlassTokens.ScrimAlpha)
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -433,6 +446,12 @@ private fun OAuthTrackerConnectDialog(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {}
+                    )
+                    .glassElevationShadow(
+                        cornerRadius = EuthopiarGlassTokens.RadiusDialog,
+                        elevationAlpha = if (isLiquidGlass) 0.36f else 0.22f,
+                        ambientBlur = 20.dp,
+                        ambientDrop = 10.dp
                     )
                     .euthopiarGlassCard(
                         shape = RoundedCornerShape(EuthopiarGlassTokens.RadiusDialog),

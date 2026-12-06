@@ -125,8 +125,9 @@ fun ProviderDetailSheet(
             }
         }
     ) {
-        CompositionLocalProvider(LocalActiveHazeState provides null) {
-        ApplyWindowBlurEffect(enabled = effectiveBlur)
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+        val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(sheetState)
+        ApplyWindowBlurEffect(enabled = effectiveBlur, dismissing = isDismissingSheet)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

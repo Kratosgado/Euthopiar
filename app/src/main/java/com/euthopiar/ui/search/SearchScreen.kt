@@ -637,90 +637,88 @@ fun SearchScreen(
                                 contentPadding = PaddingValues(bottom = listBottomClearance, top = Dimens.spacing8),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                // 1. Recent Searches Section (hidden if empty, collapses on Clear All)
-                                if (recentSearches.isNotEmpty() || isClearingRecents) {
-                                    item(key = "recent_section") {
-                                        AnimatedVisibility(
-                                            visible = !isClearingRecents && recentSearches.isNotEmpty(),
-                                            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(Motion.DurationPopoverEnter)) + expandVertically(EuthopiarMotionTokens.SpringAccordionSize),
-                                            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit)) + shrinkVertically(EuthopiarMotionTokens.SpringAccordionSize)
-                                        ) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .graphicsLayer {
-                                                            alpha = contentAnim.value
-                                                        }
-                                                        .padding(top = Dimens.spacing8, bottom = Dimens.spacing4),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Text(
-                                                        text = "Recent",
-                                                        style = SearchTokens.SectionLabel
-                                                    )
-
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
-                                                            .tvFocusable(shape = ShapeS)
-                                                            .pressable(
-                                                                role = Role.Button,
-                                                                onClickLabel = "Clear all recent searches",
-                                                                onClick = {
-                                                                    scope.launch {
-                                                                        isClearingRecents = true
-                                                                        delay(if (reduceMotion) 0L else 200L)
-                                                                        previousRecentSearches = recentSearches
-                                                                        viewModel.clearRecentSearches()
-                                                                        isClearingRecents = false
-                                                                        toastVisible = true
-                                                                    }
-                                                                }
-                                                            )
-                                                            .padding(horizontal = Dimens.spacing8),
-                                                        contentAlignment = Alignment.CenterEnd
-                                                    ) {
-                                                        Text(
-                                                            text = "Clear all",
-                                                            style = AppTypography.bodySmall.copy(color = SearchTokens.TextMuted)
-                                                        )
+                                // 1. Recent Searches Section (always anchored at index 0 so async history emits never shift scroll index)
+                                item(key = "recent_section") {
+                                    AnimatedVisibility(
+                                        visible = !isClearingRecents && recentSearches.isNotEmpty(),
+                                        enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(Motion.DurationPopoverEnter)) + expandVertically(EuthopiarMotionTokens.SpringAccordionSize),
+                                        exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit)) + shrinkVertically(EuthopiarMotionTokens.SpringAccordionSize)
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .graphicsLayer {
+                                                        alpha = contentAnim.value
                                                     }
-                                                }
+                                                    .padding(top = Dimens.spacing8, bottom = Dimens.spacing4),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Recent",
+                                                    style = SearchTokens.SectionLabel
+                                                )
 
-                                                Spacer(modifier = Modifier.height(Dimens.spacing4))
-                                                SearchHairlineDivider()
-
-                                                recentSearches.take(6).forEachIndexed { _, recent ->
-                                                    val rowVisible = removingRecentQuery != recent
-                                                    AnimatedVisibility(
-                                                        visible = rowVisible,
-                                                        exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit)) + shrinkVertically(EuthopiarMotionTokens.SpringAccordionSize)
-                                                    ) {
-                                                        RecentSearchRow(
-                                                            query = recent,
+                                                Box(
+                                                    modifier = Modifier
+                                                        .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                                        .tvFocusable(shape = ShapeS)
+                                                        .pressable(
+                                                            role = Role.Button,
+                                                            onClickLabel = "Clear all recent searches",
                                                             onClick = {
-                                                                keyboardController?.hide()
-                                                                viewModel.submitImmediateSearch(recent)
-                                                            },
-                                                            onRemove = {
                                                                 scope.launch {
-                                                                    removingRecentQuery = recent
-                                                                    delay(if (reduceMotion) 0L else 160L)
-                                                                    viewModel.removeRecentSearch(recent)
-                                                                    removingRecentQuery = null
+                                                                    isClearingRecents = true
+                                                                    delay(if (reduceMotion) 0L else 200L)
+                                                                    previousRecentSearches = recentSearches
+                                                                    viewModel.clearRecentSearches()
+                                                                    isClearingRecents = false
+                                                                    toastVisible = true
                                                                 }
-                                                            },
-                                                            modifier = Modifier.graphicsLayer {
-                                                                alpha = contentAnim.value
                                                             }
                                                         )
-                                                    }
+                                                        .padding(horizontal = Dimens.spacing8),
+                                                    contentAlignment = Alignment.CenterEnd
+                                                ) {
+                                                    Text(
+                                                        text = "Clear all",
+                                                        style = AppTypography.bodySmall.copy(color = SearchTokens.TextMuted)
+                                                    )
                                                 }
-
-                                                Spacer(modifier = Modifier.height(Dimens.spacing16))
                                             }
+
+                                            Spacer(modifier = Modifier.height(Dimens.spacing4))
+                                            SearchHairlineDivider()
+
+                                            recentSearches.take(6).forEachIndexed { _, recent ->
+                                                val rowVisible = removingRecentQuery != recent
+                                                AnimatedVisibility(
+                                                    visible = rowVisible,
+                                                    exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit)) + shrinkVertically(EuthopiarMotionTokens.SpringAccordionSize)
+                                                ) {
+                                                    RecentSearchRow(
+                                                        query = recent,
+                                                        onClick = {
+                                                            keyboardController?.hide()
+                                                            viewModel.submitImmediateSearch(recent)
+                                                        },
+                                                        onRemove = {
+                                                            scope.launch {
+                                                                removingRecentQuery = recent
+                                                                delay(if (reduceMotion) 0L else 160L)
+                                                                viewModel.removeRecentSearch(recent)
+                                                                removingRecentQuery = null
+                                                            }
+                                                        },
+                                                        modifier = Modifier.graphicsLayer {
+                                                            alpha = contentAnim.value
+                                                        }
+                                                    )
+                                                }
+                                            }
+
+                                            Spacer(modifier = Modifier.height(Dimens.spacing16))
                                         }
                                     }
                                 }

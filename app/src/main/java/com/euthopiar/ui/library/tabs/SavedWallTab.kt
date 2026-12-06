@@ -44,7 +44,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -78,13 +81,19 @@ import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.ItemRemovalVisualState
 import com.euthopiar.ui.theme.LocalNavigationLayout
 import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.LocalWindowDimensions
+import com.euthopiar.ui.theme.QuietRecedeMotionTokens
 import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.gpuStaggeredEntrance
+import com.euthopiar.ui.theme.isLowEndHardware
 import com.euthopiar.ui.theme.pressable
+import com.euthopiar.ui.theme.quietRecedeArtworkEffect
 import com.euthopiar.ui.theme.rememberAdaptiveHorizontalPadding
+import com.euthopiar.ui.theme.rememberQuietRecedeFrame
 import com.euthopiar.ui.theme.tabularNumbers
 import dev.chrisbanes.haze.HazeState
 import java.util.Locale
@@ -109,11 +118,13 @@ fun SavedWallTab(
     onHistoryItemClick: ((PlaybackHistoryEntity) -> Unit)? = null,
     onExploreClick: (() -> Unit)?,
     gridState: LazyGridState,
+    removalStates: Map<String, ItemRemovalVisualState> = emptyMap(),
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null
 ) {
     var showSortMenu by remember { mutableStateOf(false) }
     val revealedKeys = remember { mutableSetOf<Any>() }
+    val reduceMotion = LocalReduceMotion.current
 
     // Filter by offline only if toggled
     val displayedItems = remember(items, isOfflineOnly, downloadsMap) {
@@ -406,13 +417,25 @@ fun SavedWallTab(
             key = { _, item -> item.id }
         ) { index, item ->
             val matchingDownload = downloadsMap[item.mediaId] ?: downloadsMap[item.id]
-            Box(modifier = Modifier.animateItem()) {
+            val visualState = removalStates[item.id] ?: ItemRemovalVisualState.Idle
+            Box(
+                modifier = Modifier.animateItem(
+                    fadeInSpec = null,
+                    fadeOutSpec = null,
+                    placementSpec = if (reduceMotion) {
+                        QuietRecedeMotionTokens.ReduceMotionPlacementSpec
+                    } else {
+                        QuietRecedeMotionTokens.GridPlacementSpring
+                    }
+                )
+            ) {
                 StaggeredPosterItem(
                     index = index,
                     item = item,
                     downloadItem = matchingDownload,
                     isSelectionMode = isSelectionMode,
                     isSelected = item.id in selectedIds,
+                    visualState = visualState,
                     revealedKeys = revealedKeys,
                     onToggleSelect = { onToggleSelect(item.id) },
                     onStartSelect = { onStartSelect(item.id) },
@@ -439,12 +462,18 @@ private fun StaggeredPosterItem(
     downloadItem: DownloadItem?,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    visualState: ItemRemovalVisualState = ItemRemovalVisualState.Idle,
     revealedKeys: MutableSet<Any>,
     onToggleSelect: () -> Unit,
     onStartSelect: () -> Unit,
     onItemClick: () -> Unit
 ) {
     val reduceMotion = LocalReduceMotion.current
+    val uiBlurEnabled = LocalUiBlurEnabled.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val isLowEnd = remember(context) { context.isLowEndHardware() }
+    val recedeFrame = rememberQuietRecedeFrame(visualState = visualState)
 
     Column(
         modifier = Modifier
@@ -455,6 +484,7 @@ private fun StaggeredPosterItem(
                 revealedKeys = revealedKeys
             )
             .pressable(
+                enabled = visualState is ItemRemovalVisualState.Idle,
                 scaleDown = EuthopiarMotionTokens.PressScaleLarge,
                 onClick = {
                     if (isSelectionMode) onToggleSelect() else onItemClick()
@@ -464,22 +494,45 @@ private fun StaggeredPosterItem(
                 }
             )
     ) {
-        // 2:3 Poster Box with 0.5dp hairline border
+        // 2:3 Poster Box with 0.5dp hairline border decoupled from optical artwork recede
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(Dimens.posterAspectRatio)
-                .clip(ShapeS)
-                .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeS)
-                .background(LibraryColors.Surface)
         ) {
-            val posterUrl = item.posterUrl ?: item.backdropUrl
-            AppAsyncImage(
-                model = posterUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                titleForFallback = sanitizeTitle(item.title),
-                modifier = Modifier.fillMaxSize()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .quietRecedeArtworkEffect(
+                        frame = recedeFrame,
+                        blurEnabled = uiBlurEnabled,
+                        isLowEnd = isLowEnd
+                    )
+                    .clip(ShapeS)
+                    .background(LibraryColors.Surface)
+            ) {
+                val posterUrl = item.posterUrl ?: item.backdropUrl
+                AppAsyncImage(
+                    model = posterUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    titleForFallback = sanitizeTitle(item.title),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Crisp 0.5dp hairline border releasing cleanly before artwork fades
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (recedeFrame.isActive) {
+                            Modifier.graphicsLayer { alpha = recedeFrame.hairlineAlpha }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeS)
             )
 
             // Top-right: Offline status badge (8dp inset)
@@ -487,15 +540,22 @@ private fun StaggeredPosterItem(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(Dimens.spacing8)
+                    .then(
+                        if (recedeFrame.isActive) {
+                            Modifier.graphicsLayer { alpha = recedeFrame.badgeAlpha }
+                        } else {
+                            Modifier
+                        }
+                    )
             ) {
                 OfflinePosterBadge(downloadItem = downloadItem)
             }
 
-            // Top-left: Selection circle (in select mode)
+            // Top-left: Selection circle (in select mode), sheds crisply in 0..85ms on removal
             androidx.compose.animation.AnimatedVisibility(
                 visible = isSelectionMode,
                 enter = if (reduceMotion) fadeIn(snap()) else (scaleIn(tween(160), initialScale = 0.85f) + fadeIn(tween(160))),
-                exit = if (reduceMotion) fadeOut(snap()) else (scaleOut(tween(120), targetScale = 0.85f) + fadeOut(tween(120))),
+                exit = if (reduceMotion) fadeOut(snap()) else (scaleOut(tween(85), targetScale = 0.85f) + fadeOut(tween(85))),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(Dimens.spacing8)
@@ -504,55 +564,67 @@ private fun StaggeredPosterItem(
             }
         }
 
-        Spacer(modifier = Modifier.height(Dimens.spacing8))
-
-        Text(
-            text = sanitizeTitle(item.title),
-            style = LibraryTypography.title14,
-            color = LibraryColors.TextWhite,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(Dimens.spacing2))
-
-        val subline = buildString {
-            if (item.mediaType == MediaType.TV_SERIES) {
-                val s = item.seasonNumber ?: 1
-                val e = item.episodeNumber ?: 1
-                append("S$s:E$e")
-                if (item.progress > 0f) {
-                    val pct = (item.progress * 100).toInt()
-                    append(" · $pct%")
+        Column(
+            modifier = if (recedeFrame.isActive) {
+                val driftPx = with(density) { recedeFrame.metadataOffsetYDpx.dp.toPx() }
+                Modifier.graphicsLayer {
+                    alpha = recedeFrame.metadataAlpha
+                    translationY = driftPx
                 }
             } else {
-                append("Movie")
-                if (item.year != null) {
-                    append(" · ${item.year}")
+                Modifier
+            }
+        ) {
+            Spacer(modifier = Modifier.height(Dimens.spacing8))
+
+            Text(
+                text = sanitizeTitle(item.title),
+                style = LibraryTypography.title14,
+                color = LibraryColors.TextWhite,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacing2))
+
+            val subline = buildString {
+                if (item.mediaType == MediaType.TV_SERIES) {
+                    val s = item.seasonNumber ?: 1
+                    val e = item.episodeNumber ?: 1
+                    append("S$s:E$e")
+                    if (item.progress > 0f) {
+                        val pct = (item.progress * 100).toInt()
+                        append(" · $pct%")
+                    }
+                } else {
+                    append("Movie")
+                    if (item.year != null) {
+                        append(" · ${item.year}")
+                    }
+                }
+                if (downloadItem != null && downloadItem.state == DownloadState.COMPLETED) {
+                    val gb = downloadItem.bytesDownloaded / (1024.0 * 1024.0 * 1024.0)
+                    if (gb >= 1.0) {
+                        append(" · ${String.format(Locale.US, "%.1f GB", gb)}")
+                    } else if (downloadItem.bytesDownloaded > 0) {
+                        append(" · ${downloadItem.bytesDownloaded / (1024 * 1024)} MB")
+                    }
                 }
             }
-            if (downloadItem != null && downloadItem.state == DownloadState.COMPLETED) {
-                val gb = downloadItem.bytesDownloaded / (1024.0 * 1024.0 * 1024.0)
-                if (gb >= 1.0) {
-                    append(" · ${String.format(Locale.US, "%.1f GB", gb)}")
-                } else if (downloadItem.bytesDownloaded > 0) {
-                    append(" · ${downloadItem.bytesDownloaded / (1024 * 1024)} MB")
-                }
-            }
+
+            Text(
+                text = subline,
+                style = LibraryTypography.metadata11.tabularNumbers(),
+                color = EuthopiarColors.TextWhite54,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacing4))
+            LibraryProgressBar(
+                progress = item.progress.coerceIn(0f, 1f),
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-
-        Text(
-            text = subline,
-            style = LibraryTypography.metadata11.tabularNumbers(),
-            color = EuthopiarColors.TextWhite54,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(Dimens.spacing4))
-        LibraryProgressBar(
-            progress = item.progress.coerceIn(0f, 1f),
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }

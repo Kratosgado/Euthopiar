@@ -3,13 +3,21 @@ package com.euthopiar.ui.theme
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -23,9 +31,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.euthopiar.ui.components.LocalActiveHazeState
+import com.euthopiar.ui.components.LocalHazeMaxSourceZIndex
+import dev.chrisbanes.haze.HazeArea
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+
+/**
+ * Returns `true` when [view] belongs to a separate OS window (such as a Compose Dialog,
+ * ModalBottomSheet, or Popup) rather than the root Activity window.
+ */
+internal fun isHostedInSeparateWindow(view: View): Boolean {
+    if (view is DialogWindowProvider || view.javaClass.name.contains("Popup")) {
+        return true
+    }
+    return generateSequence(view.parent) { it.parent }
+        .any { it is DialogWindowProvider || it.javaClass.name.contains("Popup") }
+}
+
+/**
+ * Remembers whether the current composition lives inside a separate OS window rather than the
+ * root Activity window.
+ */
+@Composable
+internal fun rememberIsHostedInSeparateWindow(): Boolean {
+    val view = LocalView.current
+    return remember(view) { isHostedInSeparateWindow(view) }
+}
 
 /**
  * Shared low-end hardware heuristic used to gracefully downgrade heavy backdrop blur
@@ -170,38 +202,82 @@ object EuthopiarGlassTokens {
     val SecondaryButtonText: TextStyle get() = AppGlassTypography.secondaryButton
 }
 
+internal fun resolveWindowBlurRadiusPx(
+    enabled: Boolean,
+    dismissing: Boolean,
+    requestedBlurPx: Int,
+    isLiquidGlass: Boolean
+): Int {
+    if (!enabled || dismissing || requestedBlurPx <= 0) return 0
+    return if (isLiquidGlass) (requestedBlurPx * 0.85f).toInt().coerceAtLeast(48) else requestedBlurPx
+}
+
+private fun applyWindowBlurAttributes(window: Window, targetBlurPx: Int) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    val lp = window.attributes
+    if (targetBlurPx > 0) {
+        // Prevent Android's default dialog fade-out animation from holding FLAG_BLUR_BEHIND
+        // active in SurfaceFlinger after Compose removes or begins dismissing the overlay.
+        if (lp.windowAnimations != 0) {
+            window.setWindowAnimations(0)
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.setDimAmount(0f)
+        window.setBackgroundBlurRadius(targetBlurPx)
+        lp.blurBehindRadius = targetBlurPx
+        window.attributes = lp
+    } else {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        window.setBackgroundBlurRadius(0)
+        lp.blurBehindRadius = 0
+        window.attributes = lp
+    }
+}
+
 /**
- * Applies OS-level Android 12+ background blur behind standalone Dialog / ModalBottomSheet windows.
+ * Tracks when a Material3 [SheetState] begins dismissing so window blur clears synchronously
+ * instead of lingering until the slide-out completes.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberIsSheetDismissing(sheetState: SheetState): Boolean {
+    var hasOpened by remember(sheetState) { mutableStateOf(false) }
+    if (sheetState.targetValue != SheetValue.Hidden || sheetState.currentValue != SheetValue.Hidden) {
+        hasOpened = true
+    }
+    return hasOpened && sheetState.targetValue == SheetValue.Hidden
+}
+
+/**
+ * Applies OS-level Android 12+ background blur behind standalone Dialog / ModalBottomSheet windows,
+ * clearing window blur immediately on [dismissing] or disposal so there is no post-dismiss lag.
  */
 @Composable
 fun ApplyWindowBlurEffect(
     enabled: Boolean = LocalUiBlurEnabled.current,
-    blurRadiusPx: Int = 76
+    blurRadiusPx: Int = 76,
+    dismissing: Boolean = false
 ) {
     val view = LocalView.current
     val isLowEnd = LocalContext.current.isLowEndHardware()
     val isLiquidGlass = LocalGlassStyle.current == com.euthopiar.data.preferences.GlassStyle.LIQUID
-    val effectiveEnabled = enabled && !isLowEnd
-    val resolvedBlurPx = if (isLiquidGlass) (blurRadiusPx * 0.65f).toInt().coerceAtLeast(24) else blurRadiusPx
-    SideEffect {
+    val targetBlurPx = resolveWindowBlurRadiusPx(
+        enabled = enabled && !isLowEnd,
+        dismissing = dismissing,
+        requestedBlurPx = blurRadiusPx,
+        isLiquidGlass = isLiquidGlass
+    )
+    DisposableEffect(view, targetBlurPx) {
         val window = (view.parent as? DialogWindowProvider)?.window
             ?: generateSequence(view.parent) { it.parent }
                 .filterIsInstance<DialogWindowProvider>()
                 .firstOrNull()?.window
-        if (window != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (effectiveEnabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.setDimAmount(0f)
-                window.setBackgroundBlurRadius(resolvedBlurPx)
-                val lp = window.attributes
-                lp.blurBehindRadius = resolvedBlurPx
-                window.attributes = lp
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                window.setBackgroundBlurRadius(0)
-                val lp = window.attributes
-                lp.blurBehindRadius = 0
-                window.attributes = lp
+        if (window != null) {
+            applyWindowBlurAttributes(window, targetBlurPx)
+        }
+        onDispose {
+            if (window != null) {
+                applyWindowBlurAttributes(window, 0)
             }
         }
     }
@@ -262,6 +338,13 @@ object EuthopiarHeaderHazeTokens {
     )
 }
 
+enum class GlassSurfaceRole {
+    /** Large modal dialogs, alert cards, bottom sheets, and popovers. */
+    MODAL_DIALOG,
+    /** Compact floating pills, snackbars, and small interactive chips. */
+    COMPACT_PILL
+}
+
 fun Modifier.euthopiarGlassCard(
     shape: Shape = RoundedCornerShape(EuthopiarGlassTokens.RadiusDialog),
     hazeState: HazeState? = null,
@@ -269,22 +352,50 @@ fun Modifier.euthopiarGlassCard(
     borderWidth: Dp = EuthopiarGlassTokens.HairlineWidth,
     borderColor: Color = EuthopiarGlassTokens.HairlineBorder,
     blurRadius: Dp = EuthopiarGlassTokens.AppleFrostBlurRadius,
-    useSpecularBrush: Boolean = false
+    useSpecularBrush: Boolean = false,
+    cornerRadius: Dp = EuthopiarGlassTokens.RadiusDialog,
+    useLiveRefraction: Boolean = false,
+    pressProgress: Float = 0f,
+    surfaceRole: GlassSurfaceRole = GlassSurfaceRole.MODAL_DIALOG
 ): Modifier = composed {
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val resolvedAmoled = isAmoled ?: LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == com.euthopiar.data.preferences.GlassStyle.LIQUID
-    val view = LocalView.current
-    val inSeparateWindow = remember(view) {
-        generateSequence(view.parent) { it.parent }
-            .any { it is DialogWindowProvider || it.javaClass.name.contains("Popup") }
-    }
+    val isDialogRole = surfaceRole == GlassSurfaceRole.MODAL_DIALOG
+    val inSeparateWindow = rememberIsHostedInSeparateWindow()
     // Never sample Activity-window HazeState across separate OS Dialog/Popup windows (would block
     // ApplyWindowBlurEffect with opaque backdropBaseColor or draw stale/missing window pixels).
     val resolvedHazeState = if (inSeparateWindow) null else (hazeState ?: LocalActiveHazeState.current)
+    val maxSourceZIndex = if (inSeparateWindow) null else LocalHazeMaxSourceZIndex.current
+    val canDrawAreaFilter = remember(maxSourceZIndex) {
+        maxSourceZIndex?.let { limit ->
+            { area: HazeArea -> area.zIndex < limit }
+        }
+    }
     val isLowEnd = LocalContext.current.isLowEndHardware()
+    val canUseLiveAgsl = isLiquidGlass &&
+        useLiveRefraction &&
+        !inSeparateWindow &&
+        uiBlurEnabled &&
+        !isLowEnd &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        LocalLiquidBackdropController.current != null
+
+    if (canUseLiveAgsl) {
+        return@composed this.liquidGlassBackdrop(
+            shape = shape,
+            cornerRadius = cornerRadius,
+            preset = if (isDialogRole) LiquidGlassPreset.FLOATING_CHROME else LiquidGlassPreset.COMPACT_PILL,
+            pressProgress = pressProgress
+        )
+    }
+
     val fallback = if (inSeparateWindow && uiBlurEnabled && !isLowEnd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        EuthopiarGlassTokens.sheetWindowFill(isAmoled = resolvedAmoled, blurEnabled = true)
+        if (isLiquidGlass && isDialogRole) {
+            EuthopiarLiquidGlassTokens.dialogWindowFill(isAmoled = resolvedAmoled, blurEnabled = true)
+        } else {
+            EuthopiarGlassTokens.sheetWindowFill(isAmoled = resolvedAmoled, blurEnabled = true)
+        }
     } else {
         EuthopiarGlassTokens.fallbackFill(resolvedAmoled)
     }
@@ -300,20 +411,32 @@ fun Modifier.euthopiarGlassCard(
         .then(
             if (canBlur) {
                 Modifier.hazeEffect(state = resolvedHazeState!!) {
+                    if (canDrawAreaFilter != null) {
+                        canDrawArea = canDrawAreaFilter
+                    }
                     backgroundColor = EuthopiarGlassTokens.backdropBaseColor(resolvedAmoled)
-                    this.blurRadius = if (isLiquidGlass) EuthopiarLiquidGlassTokens.OverlayCrystalBlurRadius else blurRadius
-                    tints = if (isLiquidGlass) {
-                        EuthopiarLiquidGlassTokens.crystalHazeTints(
+                    this.blurRadius = when {
+                        isLiquidGlass && isDialogRole -> EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius
+                        isLiquidGlass -> EuthopiarLiquidGlassTokens.OverlayCrystalBlurRadius
+                        else -> blurRadius
+                    }
+                    tints = when {
+                        isLiquidGlass && isDialogRole -> EuthopiarLiquidGlassTokens.dialogHazeTints(resolvedAmoled)
+                        isLiquidGlass -> EuthopiarLiquidGlassTokens.crystalHazeTints(
                             isAmoled = resolvedAmoled,
-                            variant = LiquidGlassVariant.DARK_CRYSTAL
+                            variant = LiquidGlassVariant.DARK_CRYSTAL,
+                            pressProgress = pressProgress
                         )
-                    } else {
-                        EuthopiarGlassTokens.appleDarkTints(
+                        else -> EuthopiarGlassTokens.appleDarkTints(
                             material = EuthopiarGlassTokens.AppleHazeMaterial.REGULAR,
                             isAmoled = resolvedAmoled
                         )
                     }
-                    noiseFactor = if (isLiquidGlass) EuthopiarLiquidGlassTokens.CrystalNoiseFactor else EuthopiarGlassTokens.AppleFrostNoiseFactor
+                    noiseFactor = when {
+                        isLiquidGlass && isDialogRole -> EuthopiarLiquidGlassTokens.DialogCrystalNoiseFactor
+                        isLiquidGlass -> EuthopiarLiquidGlassTokens.CrystalNoiseFactor
+                        else -> EuthopiarGlassTokens.AppleFrostNoiseFactor
+                    }
                     fallbackTint = HazeTint(fallback)
                 }
             } else {
@@ -322,10 +445,21 @@ fun Modifier.euthopiarGlassCard(
         )
         .then(
             if (isLiquidGlass) {
-                Modifier.liquidGlassButtonEdgeOverlay(
-                    shape = shape,
-                    isAmoled = resolvedAmoled
-                )
+                if (isDialogRole) {
+                    Modifier.liquidGlassDialogEdgeOverlay(
+                        shape = shape,
+                        isAmoled = resolvedAmoled,
+                        lightState = LocalLiquidLightState.current,
+                        isSeparateWindow = inSeparateWindow
+                    )
+                } else {
+                    Modifier.liquidGlassButtonEdgeOverlay(
+                        shape = shape,
+                        isAmoled = resolvedAmoled,
+                        pressProgress = pressProgress,
+                        lightState = LocalLiquidLightState.current
+                    )
+                }
             } else {
                 Modifier.appleFrostedEdgeIllumination(
                     shape = shape,

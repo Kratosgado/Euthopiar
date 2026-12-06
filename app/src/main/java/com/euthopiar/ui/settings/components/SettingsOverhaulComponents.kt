@@ -60,8 +60,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.euthopiar.ui.components.EuthopiarStickyHeaderBar
 import com.euthopiar.ui.components.HeaderGlassActionButton
-import com.euthopiar.ui.components.LocalGlassOverlayHost
+import com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals
 import com.euthopiar.ui.components.RegisterInWindowGlassOverlay
+import com.euthopiar.ui.components.rememberWindowSafeGlassOverlayHost
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
@@ -999,7 +1000,7 @@ fun <T> FrostedGlassDropdown(
     }
 
     // Origin-Aware Floating Popover Menu (renders in-window over real Haze when overlay host is present)
-    val overlayHost = LocalGlassOverlayHost.current
+    val overlayHost = rememberWindowSafeGlassOverlayHost()
     val popoverKey = remember { Any() }
 
     LaunchedEffect(expanded) {
@@ -1177,8 +1178,14 @@ fun <T> FrostedGlassDropdown(
                 usePlatformDefaultWidth = false
             )
         ) {
-            ApplyWindowBlurEffect(enabled = uiBlurEnabled, blurRadiusPx = 76)
-            renderPopoverContent(hazeState)
+            IsolateSeparateWindowOverlayLocals {
+                ApplyWindowBlurEffect(
+                    enabled = uiBlurEnabled,
+                    blurRadiusPx = 76,
+                    dismissing = !dialogVisible
+                )
+                renderPopoverContent(null)
+            }
         }
     }
 }

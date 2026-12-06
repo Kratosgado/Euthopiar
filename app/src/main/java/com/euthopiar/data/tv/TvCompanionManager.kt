@@ -205,18 +205,26 @@ class TvCompanionManager private constructor(private val context: Context) {
                 .build()
             val cb = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (isAppInForeground && _savedTv.value != null && !manualDisconnect.get()) {
-                        if (_connectionState.value != TvConnectionState.CONNECTED) {
-                            ensureConnectedSilently()
-                        }
+                    if (
+                        TvCompanionStateHelper.shouldAllowAutoConnect(
+                            hasSavedTv = _savedTv.value != null,
+                            manualDisconnected = manualDisconnect.get(),
+                            isAppInForeground = isAppInForeground
+                        ) && _connectionState.value != TvConnectionState.CONNECTED
+                    ) {
+                        ensureConnectedSilently()
                     }
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    if (isAppInForeground && _savedTv.value != null && !manualDisconnect.get()) {
-                        if (_connectionState.value != TvConnectionState.CONNECTED) {
-                            ensureConnectedSilently()
-                        }
+                    if (
+                        TvCompanionStateHelper.shouldAllowAutoConnect(
+                            hasSavedTv = _savedTv.value != null,
+                            manualDisconnected = manualDisconnect.get(),
+                            isAppInForeground = isAppInForeground
+                        ) && _connectionState.value != TvConnectionState.CONNECTED
+                    ) {
+                        ensureConnectedSilently()
                     }
                 }
 
@@ -236,14 +244,15 @@ class TvCompanionManager private constructor(private val context: Context) {
     fun onAppForegrounded() {
         isAppInForeground = true
         val tv = _savedTv.value ?: return
-        if (activeToken.isNullOrBlank() || manualDisconnect.get()) return
+        val token = activeToken?.takeIf { it.isNotBlank() } ?: return
+        if (!TvCompanionStateHelper.shouldAllowAutoConnect(true, manualDisconnect.get(), isAppInForeground)) return
         if (_connectionState.value != TvConnectionState.CONNECTED) {
             ensureConnectedSilently()
         } else {
             // Confirm socket liveness quietly; if stale, reconnect immediately
             val ws = activeWebSocket
             if (ws == null) {
-                openWebSocket(tv, activeToken!!)
+                openWebSocket(tv, token)
             }
         }
     }
@@ -769,10 +778,14 @@ class TvCompanionManager private constructor(private val context: Context) {
 
         manualDisconnect.set(false)
         savePairedTv(tv, token, markConnected = true)
+        val attemptGen = socketGeneration.get()
         _connectionState.value = TvConnectionState.CONNECTING
         _lastError.value = null
 
         val reachable = checkTvEndpointAndHealIfNeeded(tv, token)
+        if (manualDisconnect.get() || activeToken != token || socketGeneration.get() != attemptGen) {
+            return@withContext Result.failure(IOException("Disconnected"))
+        }
         if (reachable != null) {
             openWebSocket(reachable, token, attempt = 0)
             Result.success(reachable)
@@ -789,6 +802,7 @@ class TvCompanionManager private constructor(private val context: Context) {
     }
 
     private fun openWebSocket(device: TvDevice, token: String, attempt: Int = 0) {
+        if (manualDisconnect.get() || activeToken != token) return
         reconnectJob?.cancel()
         val myGen = socketGeneration.incrementAndGet()
         val previousSocket = activeWebSocket
@@ -957,7 +971,7 @@ class TvCompanionManager private constructor(private val context: Context) {
                         return@withContext Result.failure(IOException("TV rejected playback handoff (HTTP ${resp.code})"))
                     }
                 }
-                if (_connectionState.value != TvConnectionState.CONNECTED) {
+                if (_connectionState.value != TvConnectionState.CONNECTED && !manualDisconnect.get() && activeToken == token) {
                     openWebSocket(targetTv, token, attempt = 0)
                 }
                 return@withContext Result.success(Unit)
@@ -1115,6 +1129,12 @@ internal object TvCompanionStateHelper {
 
     fun shouldAcceptSocketEvent(activeGeneration: Long, eventGeneration: Long): Boolean =
         activeGeneration == eventGeneration
+
+    fun shouldAllowAutoConnect(
+        hasSavedTv: Boolean,
+        manualDisconnected: Boolean,
+        isAppInForeground: Boolean
+    ): Boolean = hasSavedTv && !manualDisconnected && isAppInForeground
 
     /**
      * Matches discovered LAN TV against the currently saved paired TV so DHCP IP shifts update

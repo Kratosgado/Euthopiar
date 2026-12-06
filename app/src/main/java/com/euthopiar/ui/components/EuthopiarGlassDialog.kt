@@ -38,18 +38,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.ui.icons.LucideIcons
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
@@ -57,9 +60,12 @@ import com.euthopiar.ui.theme.ApplyWindowBlurEffect
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.HudExitEasing
 import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.LocalGlassStyle
+import com.euthopiar.ui.theme.LocalLiquidLightState
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.Motion
@@ -68,9 +74,14 @@ import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
+import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.isLowEndHardware
+import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
+import com.euthopiar.ui.theme.liquidGlassPressable
 import com.euthopiar.ui.theme.pressable
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.rememberWindowDimensions
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
@@ -105,6 +116,7 @@ fun EuthopiarGlassDialog(
     itemPreview: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
+    useInWindowHost: Boolean = true,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit = {},
     onDismissRequest: () -> Unit = onDismiss,
@@ -116,6 +128,8 @@ fun EuthopiarGlassDialog(
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val reduceMotion = LocalReduceMotion.current
+    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val density = LocalDensity.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
 
     val dialogProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
@@ -127,7 +141,11 @@ fun EuthopiarGlassDialog(
         } else {
             dialogProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = EuthopiarMotionTokens.SpringDialogScale
+                animationSpec = if (isLiquidGlass) {
+                    EuthopiarMotionTokens.SpringLiquidDialogEnter
+                } else {
+                    EuthopiarMotionTokens.SpringDialogScale
+                }
             )
         }
         try {
@@ -153,12 +171,24 @@ fun EuthopiarGlassDialog(
     }
 
     val animValue = dialogProgress.value.coerceIn(0f, 1.05f)
-    val cardScale = if (reduceMotion) 1f else {
-        EuthopiarMotionTokens.DialogInitialScale + (1f - EuthopiarMotionTokens.DialogInitialScale) * animValue
+    val initialScale = if (isLiquidGlass) {
+        EuthopiarMotionTokens.LiquidDialogInitialScale
+    } else {
+        EuthopiarMotionTokens.DialogInitialScale
+    }
+    val cardScale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animValue
+    val cardTranslationY = if (reduceMotion || !isLiquidGlass) 0f else {
+        (1f - animValue).coerceIn(0f, 1f) * with(density) { 12.dp.toPx() }
     }
     val cardAlpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f)
-    val scrimAlpha = if (reduceMotion) EuthopiarGlassTokens.ScrimAlpha else {
-        (EuthopiarGlassTokens.ScrimAlpha * animValue).coerceIn(0f, EuthopiarGlassTokens.ScrimAlpha)
+    val targetScrimAlpha = if (isLiquidGlass) {
+        EuthopiarLiquidGlassTokens.DialogScrimAlpha
+    } else {
+        EuthopiarGlassTokens.ScrimAlpha
+    }
+    val scrimColor = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimTint else Color.Black
+    val scrimAlpha = if (reduceMotion) targetScrimAlpha else {
+        (targetScrimAlpha * animValue).coerceIn(0f, targetScrimAlpha)
     }
 
     val renderModalBody: @Composable (HazeState?) -> Unit = { activeHazeState ->
@@ -166,7 +196,7 @@ fun EuthopiarGlassDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
+                .background(scrimColor.copy(alpha = scrimAlpha))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -184,12 +214,19 @@ fun EuthopiarGlassDialog(
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
+                        translationY = cardTranslationY
                         alpha = cardAlpha
                     }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {} // Intercept clicks inside card
+                    )
+                    .glassElevationShadow(
+                        cornerRadius = EuthopiarGlassTokens.RadiusDialog,
+                        elevationAlpha = if (isLiquidGlass) 0.36f else 0.24f,
+                        ambientBlur = 20.dp,
+                        ambientDrop = 10.dp
                     )
                     .euthopiarGlassCard(
                         shape = cardShape,
@@ -207,16 +244,33 @@ fun EuthopiarGlassDialog(
                 ) {
                     // Optional Icon Tile: 44x44dp, ShapeM, 20dp icon
                     if (icon != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(ShapeM)
+                        val iconBorderModifier = if (isLiquidGlass) {
+                            Modifier
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(
+                                    0.75.dp,
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.28f),
+                                            Color.White.copy(alpha = 0.08f)
+                                        )
+                                    ),
+                                    ShapeM
+                                )
+                        } else {
+                            Modifier
                                 .background(EuthopiarColors.SurfaceSubtle)
                                 .border(
                                     Dimens.HairlineWidth,
                                     EuthopiarColors.HairlineBorder,
                                     ShapeM
-                                ),
+                                )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(ShapeM)
+                                .then(iconBorderModifier),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -254,29 +308,59 @@ fun EuthopiarGlassDialog(
 
                     // Action Buttons: 48dp height pills, 12dp gap
                     val hasDismiss = !dismissText.isNullOrBlank()
+                    val lightState = LocalLiquidLightState.current
                     if (hasDismiss) {
+                        val cancelPressState = rememberLiquidPressState()
+                        val confirmPressState = rememberLiquidPressState()
+                        val confirmPressProgress = animateLiquidPressProgress(
+                            confirmPressState.isPressed,
+                            enabled = isLiquidGlass
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                         ) {
                             // Safe Solid White Cancel Pill on the LEFT (initial D-pad focus)
+                            val cancelPressModifier = if (isLiquidGlass) {
+                                Modifier.liquidGlassPressable(
+                                    pressState = cancelPressState,
+                                    swellScale = 1.03f,
+                                    onClickLabel = dismissText,
+                                    onClick = { dismissWithAnim(onDismiss) }
+                                )
+                            } else {
+                                Modifier.pressable(
+                                    scaleDown = 0.98f,
+                                    onClickLabel = dismissText,
+                                    onClick = {
+                                        try {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        } catch (_: Exception) {}
+                                        dismissWithAnim(onDismiss)
+                                    }
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(Dimens.buttonHeight)
                                     .focusRequester(cancelFocusRequester)
                                     .clip(ShapeFull)
-                                    .background(Color.White)
-                                    .pressable(
-                                        scaleDown = 0.98f,
-                                        onClickLabel = dismissText,
-                                        onClick = {
-                                            try {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            } catch (_: Exception) {}
-                                            dismissWithAnim(onDismiss)
+                                    .background(if (isLiquidGlass) Color.White.copy(alpha = 0.95f) else Color.White)
+                                    .then(
+                                        if (isLiquidGlass) {
+                                            Modifier.border(
+                                                0.5.dp,
+                                                Brush.verticalGradient(
+                                                    listOf(Color.White, Color.White.copy(alpha = 0.72f))
+                                                ),
+                                                ShapeFull
+                                            )
+                                        } else {
+                                            Modifier
                                         }
                                     )
+                                    .then(cancelPressModifier)
                                     .tvFocusable(shape = ShapeFull, focusedScale = 1.02f)
                                     .padding(horizontal = Dimens.spacing12),
                                 contentAlignment = Alignment.Center
@@ -290,28 +374,52 @@ fun EuthopiarGlassDialog(
                                 )
                             }
 
-                            // Frosted Glass Action Pill on the RIGHT (strictly NEVER red)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(Dimens.buttonHeight)
-                                    .clip(ShapeFull)
+                            // Frosted / Liquid Crystal Action Pill on the RIGHT (strictly NEVER red)
+                            val confirmPressModifier = if (isLiquidGlass) {
+                                Modifier.liquidGlassPressable(
+                                    pressState = confirmPressState,
+                                    swellScale = 1.03f,
+                                    onClickLabel = confirmText,
+                                    onClick = { dismissWithAnim(onConfirm) }
+                                )
+                            } else {
+                                Modifier.pressable(
+                                    scaleDown = 0.98f,
+                                    onClickLabel = confirmText,
+                                    onClick = {
+                                        try {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        } catch (_: Exception) {}
+                                        dismissWithAnim(onConfirm)
+                                    }
+                                )
+                            }
+                            val confirmSurfaceModifier = if (isLiquidGlass) {
+                                Modifier
+                                    .background(Color.White.copy(alpha = 0.11f))
+                                    .liquidGlassButtonEdgeOverlay(
+                                        shape = ShapeFull,
+                                        isAmoled = isAmoled,
+                                        pressProgress = confirmPressProgress,
+                                        touchNormalized = confirmPressState.touchNormalized,
+                                        lightState = lightState
+                                    )
+                            } else {
+                                Modifier
                                     .background(EuthopiarColors.SurfaceSubtle)
                                     .border(
                                         Dimens.HairlineWidth,
                                         EuthopiarColors.HairlineBorder,
                                         ShapeFull
                                     )
-                                    .pressable(
-                                        scaleDown = 0.98f,
-                                        onClickLabel = confirmText,
-                                        onClick = {
-                                            try {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            } catch (_: Exception) {}
-                                            dismissWithAnim(onConfirm)
-                                        }
-                                    )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(Dimens.buttonHeight)
+                                    .clip(ShapeFull)
+                                    .then(confirmSurfaceModifier)
+                                    .then(confirmPressModifier)
                                     .tvFocusable(shape = ShapeFull, focusedScale = 1.02f)
                                     .padding(horizontal = Dimens.spacing12),
                                 contentAlignment = Alignment.Center
@@ -329,23 +437,47 @@ fun EuthopiarGlassDialog(
                         }
                     } else {
                         // Single-button information-only mode: full-width solid white pill
+                        val singlePressState = rememberLiquidPressState()
+                        val singlePressModifier = if (isLiquidGlass) {
+                            Modifier.liquidGlassPressable(
+                                pressState = singlePressState,
+                                swellScale = 1.03f,
+                                onClickLabel = confirmText,
+                                onClick = { dismissWithAnim(onConfirm) }
+                            )
+                        } else {
+                            Modifier.pressable(
+                                scaleDown = 0.98f,
+                                onClickLabel = confirmText,
+                                onClick = {
+                                    try {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } catch (_: Exception) {}
+                                    dismissWithAnim(onConfirm)
+                                }
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(Dimens.buttonHeight)
                                 .focusRequester(cancelFocusRequester)
                                 .clip(ShapeFull)
-                                .background(Color.White)
-                                .pressable(
-                                    scaleDown = 0.98f,
-                                    onClickLabel = confirmText,
-                                    onClick = {
-                                        try {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        } catch (_: Exception) {}
-                                        dismissWithAnim(onConfirm)
+                                .background(if (isLiquidGlass) Color.White.copy(alpha = 0.95f) else Color.White)
+                                .then(
+                                    if (isLiquidGlass) {
+                                        Modifier.border(
+                                            0.5.dp,
+                                            Brush.verticalGradient(
+                                                listOf(Color.White, Color.White.copy(alpha = 0.72f))
+                                            ),
+                                            ShapeFull
+                                        )
+                                    } else {
+                                        Modifier
                                     }
                                 )
+                                .then(singlePressModifier)
                                 .tvFocusable(shape = ShapeFull, focusedScale = 1.02f)
                                 .padding(horizontal = Dimens.spacing16),
                             contentAlignment = Alignment.Center
@@ -364,7 +496,7 @@ fun EuthopiarGlassDialog(
         }
     }
 
-    val overlayHost = LocalGlassOverlayHost.current
+    val overlayHost = if (useInWindowHost) rememberWindowSafeGlassOverlayHost() else null
     val overlayKey = remember { Any() }
 
     if (overlayHost != null) {
@@ -385,8 +517,14 @@ fun EuthopiarGlassDialog(
                 usePlatformDefaultWidth = false
             )
         ) {
-            ApplyWindowBlurEffect(enabled = uiBlurEnabled && !isLowEnd, blurRadiusPx = 76)
-            renderModalBody(hazeState)
+            IsolateSeparateWindowOverlayLocals {
+                ApplyWindowBlurEffect(
+                    enabled = uiBlurEnabled && !isLowEnd,
+                    blurRadiusPx = 76,
+                    dismissing = isDismissing
+                )
+                renderModalBody(null)
+            }
         }
     }
 }

@@ -135,12 +135,20 @@ class MainActivity : ComponentActivity() {
         val isWarmStart = savedInstanceState != null || hasShownSplashInProcess
         if (!isWarmStart) {
             com.euthopiar.ui.splash.AppLaunchCoordinator.reset()
+        } else {
+            // Guarantees Home/PIN/Onboarding are immediately visible after process-restored starts
+            // where savedInstanceState != null skips AppIgnitionSequence.
+            hasShownSplashInProcess = true
+            com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
         }
 
         // Ordered startup reconciliation: wait until Home hydrates (or max 5s) so startup network &
         // Room bandwidth stay dedicated to Home catalog & posters, then pull cloud tombstones first,
         // followed by Trakt & Simkl sync.
         lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                PreferencesRepository.getInstance(applicationContext).ensureLiquidGlassDefaultV170()
+            } catch (_: Exception) {}
             withTimeoutOrNull(5_000L) {
                 com.euthopiar.ui.splash.AppLaunchCoordinator.isHomeDataReady.first { it }
             }
@@ -155,6 +163,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             EuthopiarTheme {
                 var showSplash by rememberSaveable { mutableStateOf(!isWarmStart) }
+
+                androidx.compose.runtime.LaunchedEffect(showSplash) {
+                    if (!showSplash) {
+                        hasShownSplashInProcess = true
+                        com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
+                    } else {
+                        // Safety watchdog prevents any OS frame/animator stall from holding a black splash curtain.
+                        delay(com.euthopiar.ui.splash.AppIgnitionTokens.OpticalHoldSafetyCeilingMs + 2_500L)
+                        hasShownSplashInProcess = true
+                        com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
+                        showSplash = false
+                    }
+                }
 
                 Box(
                     modifier = Modifier
@@ -181,6 +202,10 @@ class MainActivity : ComponentActivity() {
         PipController.onRequestPip = { enterPipMode() }
         com.euthopiar.data.tv.TvCompanionManager.getInstance(applicationContext).onAppForegrounded()
         lifecycleScope.launch(Dispatchers.IO) {
+            if (com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.value) {
+                com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.first { !it }
+                delay(250L)
+            }
             com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(applicationContext).syncAll()
         }
     }
@@ -327,6 +352,32 @@ class MainActivity : ComponentActivity() {
             intent.data = null
             com.euthopiar.data.tv.TvCompanionManager.getInstance(applicationContext)
                 .handleIncomingPairUri(pairData)
+            return
+        }
+        val isCustomGiftUri = uri.scheme?.equals("euthopiar", ignoreCase = true) == true &&
+            uri.host.equals("gift", ignoreCase = true)
+        val isWebGiftUri = uri.scheme?.equals("https", ignoreCase = true) == true &&
+            uri.host?.endsWith("workers.dev", ignoreCase = true) == true &&
+            (uri.path == "/gift" || uri.path?.startsWith("/gift/") == true)
+        if (isCustomGiftUri || isWebGiftUri) {
+            val rawSeg = uri.pathSegments
+                ?.lastOrNull { !it.equals("gift", ignoreCase = true) && it.isNotBlank() }
+                ?: uri.getQueryParameter("code")
+                ?: ""
+            val normalizedCode = com.euthopiar.core.gifts.CosmeticSanitizer.normalizeGiftCode(rawSeg)
+            intent.data = null
+            val gm = com.euthopiar.data.gifts.GiftManager.getInstance(applicationContext)
+            lifecycleScope.launch(Dispatchers.IO) {
+                if (normalizedCode.isNotBlank()) {
+                    gm.stashPendingGiftCode(normalizedCode)
+                    val syncMgr = com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(applicationContext)
+                    val uid = syncMgr.sessionFlow.value?.userId
+                    if (!uid.isNullOrBlank()) {
+                        gm.redeemCodeOrStash(syncMgr.giftClient, normalizedCode, uid)
+                    }
+                }
+                gm.requestOpenGiftBox(normalizedCode.ifBlank { null })
+            }
             return
         }
         if (uri.scheme?.equals("Euthopiar", ignoreCase = true) == true &&

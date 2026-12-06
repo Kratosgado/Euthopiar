@@ -61,12 +61,40 @@ import kotlin.math.ceil
 /**
  * Active user-selected glass material style (Frosted Glass vs Apple Liquid Glass).
  */
-val LocalGlassStyle = staticCompositionLocalOf { GlassStyle.FROSTED }
+val LocalGlassStyle = staticCompositionLocalOf { GlassStyle.LIQUID }
+
+/**
+ * Pure LIFO source registry ensuring the most recently attached active screen owns backdrop
+ * recording and cleanly falls back to any surviving source upon detach.
+ */
+internal class BackdropSourceRegistry<T : Any> {
+    private val orderedSources = LinkedHashSet<T>()
+
+    val activeSource: T?
+        get() = orderedSources.lastOrNull()
+
+    fun register(source: T): Boolean {
+        val prev = activeSource
+        orderedSources.remove(source)
+        orderedSources.add(source)
+        return activeSource !== prev
+    }
+
+    fun unregister(source: T): Boolean {
+        val wasActive = activeSource === source
+        orderedSources.remove(source)
+        return wasActive
+    }
+
+    fun isActive(source: T): Boolean = activeSource === source
+
+    fun size(): Int = orderedSources.size
+}
 
 /**
  * Coordinates GPU backdrop capture between underlying screen content and floating Liquid Glass chrome.
- * Recording on [layer] automatically bypasses zero-cost pass-through whenever no observers are attached
- * (e.g., while floating chrome is hidden on scroll or on fullscreen routes like Details/Player).
+ * Supports LIFO source ownership during tab crossfades and monotonic [backdropVersion] tracking so
+ * static frames skip redundant GPU layer re-recording.
  */
 class LiquidBackdropController(
     val layer: GraphicsLayer
@@ -74,25 +102,42 @@ class LiquidBackdropController(
     var backdropCoordinates: LayoutCoordinates? = null
     var hasRecordedFrame: Boolean = false
         internal set
+    var backdropVersion: Long = 0L
+        internal set
+    internal var isRecording: Boolean = false
 
-    private var sourceNode: DrawModifierNode? = null
+    private val sourceRegistry = BackdropSourceRegistry<DrawModifierNode>()
     private val observers = LinkedHashSet<DrawModifierNode>()
 
+    internal fun isActiveSource(node: DrawModifierNode): Boolean = sourceRegistry.isActive(node)
+
     internal fun registerSource(node: DrawModifierNode) {
-        sourceNode = node
+        val changed = sourceRegistry.register(node)
+        if (changed) {
+            hasRecordedFrame = false
+            backdropCoordinates = null
+            backdropVersion++
+        }
+        node.invalidateDraw()
+        notifyBackdropUpdated()
     }
 
     internal fun updateSourceCoordinates(node: DrawModifierNode, coordinates: LayoutCoordinates) {
-        if (sourceNode == null || sourceNode === node) {
+        if (sourceRegistry.isActive(node)) {
             backdropCoordinates = coordinates
+            backdropVersion++
+            notifyBackdropUpdated()
         }
     }
 
     internal fun unregisterSource(node: DrawModifierNode) {
-        if (sourceNode === node) {
-            sourceNode = null
+        val wasActive = sourceRegistry.unregister(node)
+        if (wasActive) {
             hasRecordedFrame = false
             backdropCoordinates = null
+            backdropVersion++
+            sourceRegistry.activeSource?.invalidateDraw()
+            notifyBackdropUpdated()
         }
     }
 
@@ -101,8 +146,8 @@ class LiquidBackdropController(
     fun registerObserver(node: DrawModifierNode) {
         val wasEmpty = observers.isEmpty()
         observers.add(node)
-        if (wasEmpty) {
-            sourceNode?.invalidateDraw()
+        if (wasEmpty || !hasRecordedFrame) {
+            sourceRegistry.activeSource?.invalidateDraw()
         }
     }
 
@@ -111,6 +156,18 @@ class LiquidBackdropController(
         if (observers.isEmpty()) {
             hasRecordedFrame = false
         }
+    }
+
+    fun forceRefresh() {
+        backdropVersion++
+        sourceRegistry.activeSource?.invalidateDraw()
+        notifyBackdropUpdated()
+    }
+
+    internal fun markFrameCaptured() {
+        hasRecordedFrame = true
+        backdropVersion++
+        notifyBackdropUpdated()
     }
 
     fun notifyBackdropUpdated() {
@@ -165,8 +222,6 @@ private data class LiquidBackdropSourceElement(
     }
 }
 
-private var activeBackdropRecordingDepth: Int = 0
-
 private class LiquidBackdropSourceNode(
     private var controller: LiquidBackdropController
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
@@ -193,24 +248,24 @@ private class LiquidBackdropSourceNode(
     }
 
     override fun ContentDrawScope.draw() {
-        if (activeBackdropRecordingDepth > 0 || !controller.hasActiveObservers()) {
-            if (activeBackdropRecordingDepth == 0) {
+        val selfNode: DrawModifierNode = this@LiquidBackdropSourceNode
+        if (!controller.isActiveSource(selfNode) || controller.isRecording || !controller.hasActiveObservers()) {
+            if (controller.isActiveSource(selfNode) && !controller.isRecording) {
                 controller.hasRecordedFrame = false
             }
             drawContent()
             return
         }
-        activeBackdropRecordingDepth++
+        controller.isRecording = true
         try {
             controller.layer.record {
                 this@draw.drawContent()
             }
         } finally {
-            activeBackdropRecordingDepth--
+            controller.isRecording = false
         }
-        controller.hasRecordedFrame = true
         drawLayer(controller.layer)
-        controller.notifyBackdropUpdated()
+        controller.markFrameCaptured()
     }
 }
 
@@ -257,14 +312,11 @@ private const val ROUNDED_RECT_SDF_AGSL = """
 """
 
 /**
- * Non-linear Apple Liquid Glass optical refraction shader:
- * - Pre-softened hardware Gaussian blur (`2.2..3.0dp`) keeps glass crystal clear without sparse dot
- *   patterns or Frosted Haze fog.
- * - Full-radius bounded-slope spherical Snell meniscus (`snellCurve`, maxSlope <= 0.82 < 1.0 -> zero
- *   fold-back AND zero edge-compression barcode squishing!) bends smoothly into the outer bevel.
- * - Asymmetric macro surface-tension curvature, smooth 2D tangential/elliptical dome bending, and
- *   selected-tab droplet lens coupling (`lensCenter`) warp background edges organically & unevenly
- *   around the curved glass rather than sliding in a uniform linear band.
+ * Apple iOS/iPadOS 26 Optical Liquid Glass v2 refraction shader:
+ * - Pure SDF superellipse/capsule rim geometry (zero artificial body wobble or static sine ripples).
+ * - Deep quarter-ellipse Fresnel/Snell rim meniscus (`k = 0.92`) bends background lines cleanly along the glass bezel.
+ * - Velocity-coupled sliding droplet optical lens (`lensCenter`, `lensVelocity`, `pressEnergy`).
+ * - Grazing-angle chromatic dispersion (`R/B` channel split) + backdrop-adaptive contrast + Fresnel rim color bleed.
  */
 private const val LIQUID_REFRACTION_AGSL = """
     uniform shader content;
@@ -276,8 +328,14 @@ private const val LIQUID_REFRACTION_AGSL = """
     uniform float depthEffect;
     uniform float chromaticAberration;
     uniform float2 lensCenter;
+    uniform float lensVelocity;
+    uniform float pressEnergy;
     uniform float isHeader;
-    uniform float interiorBlurPx;
+    uniform float adaptiveDarken;
+    uniform float adaptiveLift;
+    uniform float innerRimBleed;
+    uniform float2 rippleCenter;
+    uniform float rippleProgress;
 
     $ROUNDED_RECT_SDF_AGSL
 
@@ -314,51 +372,60 @@ private const val LIQUID_REFRACTION_AGSL = """
 
         float2 normPos = centeredCoord / max(halfSize, float2(1.0));
         float2 pillGrad = gradSdSmooth(centeredCoord, halfSize, radius);
-        float2 pillTangent = float2(-pillGrad.y, pillGrad.x);
 
-        // Broad low-frequency asymmetric surface-tension field across normalized pill coords
-        // (wavelength ~ full pill width -> organic uneven lens bending without ripple patterns)
-        float macroWaveA = sin(normPos.x * 2.55 + normPos.y * 1.10 + 0.35);
-        float macroWaveB = cos(normPos.x * 4.10 - normPos.y * 1.55 - 0.70);
-        float unevenWeight = clamp(1.0 + 0.26 * macroWaveA + 0.16 * macroWaveB, 0.58, 1.28);
-
-        // Bounded non-linear spherical-arc Snell meniscus (k=0.865 -> C1 at center, accelerates to rim,
-        // derivative at u=1 is ~2.99 so normal pull <= 0.275 * rHeight keeps Jacobian >= 0.18 > 0)
-        float k = 0.865;
+        // Clean quarter-ellipse Fresnel/Snell meniscus curve (k = 0.92 -> crisp optical rim acceleration)
+        float k = 0.92;
         float kDenom = 1.0 - sqrt(1.0 - k * k);
         float snellCurve = (1.0 - sqrt(max(0.0, 1.0 - (k * k) * (pillBevelT * pillBevelT)))) / kDenom;
-        float baseNormalPull = min(refractionAmount * 0.36, rHeight * 0.215);
-        float pillMaxPull = min(baseNormalPull * unevenWeight, rHeight * 0.275);
+        float pillMaxPull = min(refractionAmount * 0.72, rHeight * 0.58);
         float2 pillBevelOffset = -pillGrad * (snellCurve * pillMaxPull);
 
-        // 2D dome convexity + tangential lateral curve so vertical poster edges bow unevenly
-        float bodyMask = 1.0 - smoothstep(0.72, 0.99, pillBevelT);
-        float meniscusMidBand = smoothstep(0.08, 0.72, pillBevelT) * (1.0 - smoothstep(0.84, 1.0, pillBevelT));
+        // Smooth center convex lens magnification (zero wobble)
+        float bodyMask = 1.0 - smoothstep(0.68, 0.98, pillBevelT);
         float2 pillDomeOffset = -centeredCoord * float2(
-            depthEffect * 0.16 * (1.0 - normPos.y * normPos.y * 0.35),
-            depthEffect * 0.22 * (1.0 - normPos.x * normPos.x * 0.25)
+            depthEffect * 0.095,
+            depthEffect * 0.125
         ) * bodyMask;
-        float lateralSwirl = (macroWaveA * 0.55 + macroWaveB * 0.45) * 0.22 + normPos.x * normPos.y * 0.18;
-        float2 pillLateralOffset = -pillTangent * (minHalf * lateralSwirl * meniscusMidBand);
 
-        // Active selected-tab droplet optical bulge following lensCenter
+        // Velocity-coupled active droplet optical bulge tracking lensCenter
         float2 lensCenterPx = lensCenter * safeSize;
         float2 deltaLens = localPos - lensCenterPx;
+        float stretchX = 1.0 + clamp(abs(lensVelocity), 0.0, 1.0) * 0.48;
         float lensRadius = max(minHalf * 1.65, 24.0);
-        float lensDistSq = dot(deltaLens, deltaLens) / (lensRadius * lensRadius);
-        float lensFalloff = exp(-lensDistSq * 2.0);
-        float2 dropletOffset = -deltaLens * (0.22 * lensFalloff * smoothstep(0.96, 0.22, pillBevelT));
+        float2 scaledDelta = float2(deltaLens.x / stretchX, deltaLens.y);
+        float lensDistSq = dot(scaledDelta, scaledDelta) / (lensRadius * lensRadius);
+        float lensFalloff = exp(-lensDistSq * 1.85);
+        float dropletStrength = (0.22 + 0.10 * clamp(pressEnergy, 0.0, 1.0)) * lensFalloff * smoothstep(0.96, 0.20, pillBevelT);
+        float2 dropletOffset = -deltaLens * dropletStrength;
 
-        float2 pillTotalOffset = pillBevelOffset + pillDomeOffset + pillLateralOffset + dropletOffset;
+        // Subtle expanding tap refractive shockwave (skipped completely when idle)
+        float2 rippleOffset = float2(0.0);
+        float rippleCrest = 0.0;
+        if (rippleProgress > 0.001 && rippleProgress < 0.999 && isHeader < 0.5) {
+            float2 rCenterPx = rippleCenter * safeSize;
+            float2 rDelta = localPos - rCenterPx;
+            float rDist = length(rDelta);
+            float maxR = max(safeSize.x, safeSize.y) * 0.72;
+            float waveR = rippleProgress * maxR;
+            float bandW = max(minHalf * 0.42, 14.0);
+            float bandDelta = (rDist - waveR) / bandW;
+            float ring = exp(-bandDelta * bandDelta);
+            float fade = (1.0 - rippleProgress) * (1.0 - rippleProgress);
+            float2 rDir = rDist > 0.5 ? (rDelta / rDist) : float2(0.0);
+            float pull = min(refractionAmount * 0.22, 5.5) * ring * fade;
+            rippleOffset = -rDir * pull * smoothstep(0.98, 0.22, pillBevelT);
+            rippleCrest = ring * fade * 0.055;
+        }
 
-        // Top-header mode: non-linear uneven bottom-meniscus lip without disturbing status icons/title
+        float2 pillTotalOffset = pillBevelOffset + pillDomeOffset + dropletOffset + rippleOffset;
+
+        // Top-header mode: clean bottom-meniscus optical curl without horizontal wave wobble
         float distFromBottom = max(0.0, safeSize.y - localPos.y);
         float headerBottomT = clamp(1.0 - (distFromBottom / rHeaderHeight), 0.0, 1.0);
-        float hK = 0.82;
+        float hK = 0.90;
         float headerSnell = (1.0 - sqrt(max(0.0, 1.0 - (hK * hK) * (headerBottomT * headerBottomT)))) / (1.0 - sqrt(1.0 - hK * hK));
-        float headerWave = clamp(1.0 + 0.24 * sin(normPos.x * 2.9 + 0.55) + 0.12 * cos(normPos.x * 4.4 - 0.9), 0.62, 1.32);
-        float headerMaxPull = min(min(refractionAmount * 0.36, rHeaderHeight * 0.24) * headerWave, rHeaderHeight * 0.34);
-        float2 headerDir = normalize(float2((normPos.x * 0.34 + 0.18 * cos(normPos.x * 2.9 + 0.55)) * headerBottomT, 1.0));
+        float headerMaxPull = min(refractionAmount * 0.62, rHeaderHeight * 0.52);
+        float2 headerDir = normalize(float2(normPos.x * 0.22 * headerBottomT, 1.0));
         float2 headerTotalOffset = -headerDir * (headerSnell * headerMaxPull);
 
         float2 totalOffset = mix(pillTotalOffset, headerTotalOffset, isHeader);
@@ -369,26 +436,34 @@ private const val LIQUID_REFRACTION_AGSL = """
         if (chromaticAberration <= 0.001) {
             sampleColor = content.eval(refractedCoord);
         } else {
-            float chromaMask = smoothstep(0.32, 0.96, activeBevel);
-            float2 disp = totalOffset * (chromaticAberration * chromaMask);
+            float chromaMask = smoothstep(0.38, 0.98, activeBevel);
+            float dynamicChroma = chromaticAberration * (1.0 + 0.35 * clamp(abs(lensVelocity), 0.0, 1.0) + 0.25 * clamp(pressEnergy, 0.0, 1.0));
+            float2 disp = totalOffset * (dynamicChroma * chromaMask);
             half4 baseColor = content.eval(refractedCoord);
             half r = content.eval(refractedCoord + disp).r;
             half b = content.eval(refractedCoord - disp).b;
             sampleColor = half4(r, baseColor.g, b, baseColor.a);
         }
 
-        // Crisp subtle bezel edge contrast right inside the specular perimeter rim
-        float tirDist = (activeBevel - 0.92) / 0.075;
+        // Backdrop-adaptive luminance balance + Fresnel inner rim color bleed
+        half luma = dot(sampleColor.rgb, half3(0.2126, 0.7152, 0.0722));
+        float brightAtten = smoothstep(0.52, 0.92, luma) * adaptiveDarken;
+        float darkLift = (1.0 - smoothstep(0.02, 0.18, luma)) * adaptiveLift;
+        float fresnel = pow(activeBevel, 3.0);
+        half3 rimGlow = sampleColor.rgb * (innerRimBleed * fresnel);
+
+        float tirDist = (activeBevel - 0.925) / 0.070;
         float tirBand = exp(-tirDist * tirDist);
-        return half4(sampleColor.rgb * (1.0 - 0.10 * tirBand), sampleColor.a);
+        half3 balanced = sampleColor.rgb * (1.0 - brightAtten - 0.11 * tirBand) + half3(darkLift + rippleCrest) + rimGlow;
+        return half4(clamp(balanced, half3(0.0), half3(1.0)), sampleColor.a);
     }
 """
 
 /**
- * 360-degree dual-caustic SDF perimeter highlight shader:
- * - Capsules/pills: primary key light (~10:30), opposite counter TIR bounce (~4:30), plus subtle
- *   perimeter ambient so the entire curved glass boundary stays sculpted and cohesive.
- * - Top headers: [counterScale] = 0 and [ambientRim] = 0 with bottom light `(0, +1)` so top edges stay clean.
+ * 360-degree dual-caustic & corner-concentrated SDF perimeter highlight shader:
+ * - Reacts to tilt-driven [lightDir] and interactive [touchPos] / [pressEnergy] proximity surge.
+ * - Concentrates optical specular glints along curved SDF corners via [cornerBoost] and delicate
+ *   grazing-angle borosilicate prismatic dispersion via [prismStrength].
  */
 private const val SINGLE_DIRECTION_HIGHLIGHT_AGSL = """
     uniform float2 size;
@@ -399,12 +474,17 @@ private const val SINGLE_DIRECTION_HIGHLIGHT_AGSL = """
     uniform float counterScale;
     uniform float counterFalloff;
     uniform float ambientRim;
+    uniform float2 touchPos;
+    uniform float pressEnergy;
+    uniform float cornerBoost;
     uniform float alphaScale;
+    uniform float prismStrength;
 
     $ROUNDED_RECT_SDF_AGSL
 
     half4 main(float2 coord) {
-        float2 halfSize = max(size * 0.5, float2(1.0));
+        float2 safeSize = max(size, float2(2.0));
+        float2 halfSize = safeSize * 0.5;
         float2 centeredCoord = coord - halfSize;
         float radius = radiusAt(centeredCoord, cornerRadii);
         float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
@@ -412,9 +492,29 @@ private const val SINGLE_DIRECTION_HIGHLIGHT_AGSL = """
 
         float primary = pow(max(0.0, dot(grad, lightDir)), falloff);
         float counter = pow(max(0.0, dot(grad, -lightDir)), max(counterFalloff, 0.5)) * counterScale;
-        float rimWeight = max(ambientRim, max(primary, counter));
-        float intensity = rimWeight * alphaScale;
-        return half4(color.rgb * intensity, intensity);
+
+        float2 cornerCoord = abs(centeredCoord) - (halfSize - float2(gradRadius));
+        float inCorner = smoothstep(-gradRadius * 0.35, gradRadius * 0.25, min(cornerCoord.x, cornerCoord.y));
+        float cornerMultiplier = 1.0 + cornerBoost * inCorner;
+
+        float2 touchPx = touchPos * safeSize;
+        float touchRadius = max(min(halfSize.x, halfSize.y) * 1.9, 28.0);
+        float touchDist = length(coord - touchPx) / touchRadius;
+        float touchSurge = exp(-touchDist * touchDist * 2.2) * clamp(pressEnergy, 0.0, 1.0) * 0.55;
+
+        float rimWeight = max(ambientRim, max(primary, counter) * cornerMultiplier) + touchSurge;
+        float intensity = clamp(rimWeight * alphaScale, 0.0, 1.0);
+        half3 finalRgb = color.rgb;
+        if (prismStrength > 0.001) {
+            float2 tangent = float2(-lightDir.y, lightDir.x);
+            float spectralPhase = clamp(dot(grad, tangent), -1.0, 1.0);
+            float prismMask = clamp(inCorner * max(primary, counter) * prismStrength, 0.0, 0.35);
+            half3 coolIce = half3(0.84, 0.94, 1.00);
+            half3 warmPearl = half3(1.00, 0.91, 0.87);
+            half3 tintColor = mix(coolIce, warmPearl, spectralPhase * 0.5 + 0.5);
+            finalRgb = mix(color.rgb, color.rgb * tintColor, prismMask);
+        }
+        return half4(finalRgb * intensity, intensity);
     }
 """
 
@@ -483,11 +583,14 @@ private fun buildLiquidBackdropRenderEffect(
     refractionHeightPx: Float,
     refractionAmountPx: Float,
     preBlurPx: Float,
-    interiorBlurPx: Float,
     depthEffect: Float,
     chromaticAberration: Float,
     lensCenter: Offset,
-    isHeaderBar: Boolean
+    lensVelocity: Float,
+    pressEnergy: Float,
+    isHeaderBar: Boolean,
+    rippleCenter: Offset = Offset(0.5f, 0.5f),
+    rippleProgress: Float = 0f
 ): RenderEffect {
     refractionShader.setFloatUniform("size", widthPx, heightPx)
     refractionShader.setFloatUniform("offset", -paddingPx, -paddingPx)
@@ -503,8 +606,14 @@ private fun buildLiquidBackdropRenderEffect(
     refractionShader.setFloatUniform("depthEffect", depthEffect)
     refractionShader.setFloatUniform("chromaticAberration", chromaticAberration)
     refractionShader.setFloatUniform("lensCenter", lensCenter.x, lensCenter.y)
+    refractionShader.setFloatUniform("lensVelocity", lensVelocity)
+    refractionShader.setFloatUniform("pressEnergy", pressEnergy)
     refractionShader.setFloatUniform("isHeader", if (isHeaderBar) 1f else 0f)
-    refractionShader.setFloatUniform("interiorBlurPx", interiorBlurPx)
+    refractionShader.setFloatUniform("adaptiveDarken", EuthopiarLiquidGlassTokens.AdaptiveBrightDarken)
+    refractionShader.setFloatUniform("adaptiveLift", EuthopiarLiquidGlassTokens.AdaptiveDarkLift)
+    refractionShader.setFloatUniform("innerRimBleed", EuthopiarLiquidGlassTokens.InnerRimColorBleed)
+    refractionShader.setFloatUniform("rippleCenter", rippleCenter.x, rippleCenter.y)
+    refractionShader.setFloatUniform("rippleProgress", rippleProgress)
 
     val vibrancy = getVibrancyEffect()
     val softenedBackdrop = if (preBlurPx >= 0.5f) {
@@ -525,17 +634,22 @@ private data class PaddedLiquidBackdropElement(
     val refractionHeightPx: Float,
     val refractionAmountPx: Float,
     val preBlurPx: Float,
-    val interiorBlurPx: Float,
     val chromaticAberration: Float,
     val depthEffect: Float,
     val lensCenter: Offset,
+    val lensVelocity: Float,
+    val pressEnergy: Float,
+    val lightState: LiquidLightState,
     val surfaceTint: Color,
     val highlightAlpha: Float,
     val strokeWidthPx: Float,
     val strokeBlurPx: Float,
     val backgroundFill: Color,
     val isHeaderBar: Boolean = false,
-    val headerRimColor: Color = EuthopiarHeaderLiquidTokens.RimColor
+    val headerRimColor: Color = EuthopiarHeaderLiquidTokens.RimColor,
+    val rippleCenter: Offset = Offset(0.5f, 0.5f),
+    val rippleProgress: Float = 0f,
+    val prismStrength: Float = EuthopiarLiquidGlassTokens.PrismaticCausticChrome
 ) : ModifierNodeElement<PaddedLiquidBackdropNode>() {
     override fun create(): PaddedLiquidBackdropNode = PaddedLiquidBackdropNode(
         controller = controller,
@@ -545,17 +659,22 @@ private data class PaddedLiquidBackdropElement(
         refractionHeightPx = refractionHeightPx,
         refractionAmountPx = refractionAmountPx,
         preBlurPx = preBlurPx,
-        interiorBlurPx = interiorBlurPx,
         chromaticAberration = chromaticAberration,
         depthEffect = depthEffect,
         lensCenter = lensCenter,
+        lensVelocity = lensVelocity,
+        pressEnergy = pressEnergy,
+        lightState = lightState,
         surfaceTint = surfaceTint,
         highlightAlpha = highlightAlpha,
         strokeWidthPx = strokeWidthPx,
         strokeBlurPx = strokeBlurPx,
         backgroundFill = backgroundFill,
         isHeaderBar = isHeaderBar,
-        headerRimColor = headerRimColor
+        headerRimColor = headerRimColor,
+        rippleCenter = rippleCenter,
+        rippleProgress = rippleProgress,
+        prismStrength = prismStrength
     )
 
     override fun update(node: PaddedLiquidBackdropNode) {
@@ -567,17 +686,22 @@ private data class PaddedLiquidBackdropElement(
             nextRefractionHeightPx = refractionHeightPx,
             nextRefractionAmountPx = refractionAmountPx,
             nextPreBlurPx = preBlurPx,
-            nextInteriorBlurPx = interiorBlurPx,
             nextChromaticAberration = chromaticAberration,
             nextDepthEffect = depthEffect,
             nextLensCenter = lensCenter,
+            nextLensVelocity = lensVelocity,
+            nextPressEnergy = pressEnergy,
+            nextLightState = lightState,
             nextSurfaceTint = surfaceTint,
             nextHighlightAlpha = highlightAlpha,
             nextStrokeWidthPx = strokeWidthPx,
             nextStrokeBlurPx = strokeBlurPx,
             nextBackgroundFill = backgroundFill,
             nextIsHeaderBar = isHeaderBar,
-            nextHeaderRimColor = headerRimColor
+            nextHeaderRimColor = headerRimColor,
+            nextRippleCenter = rippleCenter,
+            nextRippleProgress = rippleProgress,
+            nextPrismStrength = prismStrength
         )
     }
 }
@@ -591,17 +715,22 @@ private class PaddedLiquidBackdropNode(
     private var refractionHeightPx: Float,
     private var refractionAmountPx: Float,
     private var preBlurPx: Float,
-    private var interiorBlurPx: Float,
     private var chromaticAberration: Float,
     private var depthEffect: Float,
     private var lensCenter: Offset,
+    private var lensVelocity: Float,
+    private var pressEnergy: Float,
+    private var lightState: LiquidLightState,
     private var surfaceTint: Color,
     private var highlightAlpha: Float,
     private var strokeWidthPx: Float,
     private var strokeBlurPx: Float,
     private var backgroundFill: Color,
     private var isHeaderBar: Boolean,
-    private var headerRimColor: Color
+    private var headerRimColor: Color,
+    private var rippleCenter: Offset,
+    private var rippleProgress: Float,
+    private var prismStrength: Float
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
 
     private var selfCoords: LayoutCoordinates? = null
@@ -616,6 +745,22 @@ private class PaddedLiquidBackdropNode(
     }
     private val clipPath = Path()
 
+    // Cached Outline + ClipPath so draw pass allocates zero paths when geometry is static
+    private var cachedOutline: Outline? = null
+    private var cachedOutlineW = -1f
+    private var cachedOutlineH = -1f
+    private var cachedOutlineShape: Shape? = null
+    private var cachedOutlineDir: LayoutDirection? = null
+
+    // Cached backdrop record keys so animation of lens/ripple/tilt skips redundant Layer re-record
+    private var lastRecordedVersion = Long.MIN_VALUE
+    private var lastRecordedRelX = Float.NaN
+    private var lastRecordedRelY = Float.NaN
+    private var lastRecordedPaddedW = -1
+    private var lastRecordedPaddedH = -1
+    private var lastRecordedBgFill = Color.Unspecified
+    private var lastRecordedHasFrame = false
+
     // Cached RenderEffect & BlurMaskFilter keys so steady-state scrolling allocates zero GPU pipeline objects
     private var cachedWidth = -1f
     private var cachedHeight = -1f
@@ -627,13 +772,34 @@ private class PaddedLiquidBackdropNode(
     private var cachedRefractionHeight = -1f
     private var cachedRefractionAmount = -1f
     private var cachedPreBlurPx = -1f
-    private var cachedInteriorBlurPx = -1f
     private var cachedDispersion = -1f
     private var cachedDepthEffect = -1f
     private var cachedLensX = -1f
     private var cachedLensY = -1f
+    private var cachedLensVelocity = -1f
+    private var cachedPressEnergy = -1f
     private var cachedIsHeader = -1f
+    private var cachedRippleX = -1f
+    private var cachedRippleY = -1f
+    private var cachedRippleProgress = -1f
     private var cachedStrokeBlurPx = -1f
+
+    // Cached highlight uniform keys
+    private var cachedHlWidth = -1f
+    private var cachedHlHeight = -1f
+    private var cachedHlCornerTL = -1f
+    private var cachedHlCornerTR = -1f
+    private var cachedHlCornerBR = -1f
+    private var cachedHlCornerBL = -1f
+    private var cachedHlLightX = -1f
+    private var cachedHlLightY = -1f
+    private var cachedHlLensX = -1f
+    private var cachedHlLensY = -1f
+    private var cachedHlPress = -1f
+    private var cachedHlIsHeader = -1f
+    private var cachedHlPrism = -1f
+    private var cachedHlHeaderColor = Color.Unspecified
+
     private val innerBevelPaint = Paint().apply {
         style = PaintingStyle.Stroke
         color = Color.White
@@ -641,10 +807,18 @@ private class PaddedLiquidBackdropNode(
     }
     private var cachedInnerStrokeBlurPx = -1f
 
-    override fun onAttach() {
-        backdropLayer = requireGraphicsContext().createGraphicsLayer()
+    private fun resetRenderCaches() {
         cachedWidth = -1f
         cachedInnerStrokeBlurPx = -1f
+        cachedStrokeBlurPx = -1f
+        cachedHlWidth = -1f
+        cachedOutline = null
+        lastRecordedVersion = Long.MIN_VALUE
+    }
+
+    override fun onAttach() {
+        backdropLayer = requireGraphicsContext().createGraphicsLayer()
+        resetRenderCaches()
         updateHighlightPaintMask()
         controller.registerObserver(this)
     }
@@ -655,7 +829,7 @@ private class PaddedLiquidBackdropNode(
             requireGraphicsContext().releaseGraphicsLayer(layer)
             backdropLayer = null
         }
-        cachedWidth = -1f
+        resetRenderCaches()
     }
 
     private fun updateHighlightPaintMask() {
@@ -695,21 +869,27 @@ private class PaddedLiquidBackdropNode(
         nextRefractionHeightPx: Float,
         nextRefractionAmountPx: Float,
         nextPreBlurPx: Float,
-        nextInteriorBlurPx: Float,
         nextChromaticAberration: Float,
         nextDepthEffect: Float,
         nextLensCenter: Offset,
+        nextLensVelocity: Float,
+        nextPressEnergy: Float,
+        nextLightState: LiquidLightState,
         nextSurfaceTint: Color,
         nextHighlightAlpha: Float,
         nextStrokeWidthPx: Float,
         nextStrokeBlurPx: Float,
         nextBackgroundFill: Color,
         nextIsHeaderBar: Boolean,
-        nextHeaderRimColor: Color
+        nextHeaderRimColor: Color,
+        nextRippleCenter: Offset,
+        nextRippleProgress: Float,
+        nextPrismStrength: Float
     ) {
         if (controller !== nextController) {
             controller.unregisterObserver(this)
             controller = nextController
+            lastRecordedVersion = Long.MIN_VALUE
             if (isAttached) controller.registerObserver(this)
         }
         shape = nextShape
@@ -718,10 +898,12 @@ private class PaddedLiquidBackdropNode(
         refractionHeightPx = nextRefractionHeightPx
         refractionAmountPx = nextRefractionAmountPx
         preBlurPx = nextPreBlurPx
-        interiorBlurPx = nextInteriorBlurPx
         chromaticAberration = nextChromaticAberration
         depthEffect = nextDepthEffect
         lensCenter = nextLensCenter
+        lensVelocity = nextLensVelocity
+        pressEnergy = nextPressEnergy
+        lightState = nextLightState
         surfaceTint = nextSurfaceTint
         highlightAlpha = nextHighlightAlpha
         strokeWidthPx = nextStrokeWidthPx
@@ -729,6 +911,9 @@ private class PaddedLiquidBackdropNode(
         backgroundFill = nextBackgroundFill
         isHeaderBar = nextIsHeaderBar
         headerRimColor = nextHeaderRimColor
+        rippleCenter = nextRippleCenter
+        rippleProgress = nextRippleProgress
+        prismStrength = nextPrismStrength
         updateHighlightPaintMask()
         invalidateDraw()
     }
@@ -737,7 +922,7 @@ private class PaddedLiquidBackdropNode(
         val w = size.width
         val h = size.height
         val layer = backdropLayer
-        if (w < 2f || h < 2f || layer == null || activeBackdropRecordingDepth > 0) {
+        if (w < 2f || h < 2f || layer == null || controller.isRecording) {
             drawContent()
             return
         }
@@ -757,12 +942,16 @@ private class PaddedLiquidBackdropNode(
             cachedRefractionHeight != refractionHeightPx ||
             cachedRefractionAmount != refractionAmountPx ||
             cachedPreBlurPx != preBlurPx ||
-            cachedInteriorBlurPx != interiorBlurPx ||
             cachedDispersion != chromaticAberration ||
             cachedDepthEffect != depthEffect ||
             kotlin.math.abs(cachedLensX - lensCenter.x) > 0.002f ||
             kotlin.math.abs(cachedLensY - lensCenter.y) > 0.002f ||
-            cachedIsHeader != nextHeaderFlag
+            kotlin.math.abs(cachedLensVelocity - lensVelocity) > 0.01f ||
+            kotlin.math.abs(cachedPressEnergy - pressEnergy) > 0.005f ||
+            cachedIsHeader != nextHeaderFlag ||
+            kotlin.math.abs(cachedRippleX - rippleCenter.x) > 0.002f ||
+            kotlin.math.abs(cachedRippleY - rippleCenter.y) > 0.002f ||
+            kotlin.math.abs(cachedRippleProgress - rippleProgress) > 0.004f
         ) {
             cachedWidth = w
             cachedHeight = h
@@ -774,12 +963,16 @@ private class PaddedLiquidBackdropNode(
             cachedRefractionHeight = refractionHeightPx
             cachedRefractionAmount = refractionAmountPx
             cachedPreBlurPx = preBlurPx
-            cachedInteriorBlurPx = interiorBlurPx
             cachedDispersion = chromaticAberration
             cachedDepthEffect = depthEffect
             cachedLensX = lensCenter.x
             cachedLensY = lensCenter.y
+            cachedLensVelocity = lensVelocity
+            cachedPressEnergy = pressEnergy
             cachedIsHeader = nextHeaderFlag
+            cachedRippleX = rippleCenter.x
+            cachedRippleY = rippleCenter.y
+            cachedRippleProgress = rippleProgress
 
             layer.renderEffect = buildLiquidBackdropRenderEffect(
                 refractionShader = refractionShader,
@@ -790,11 +983,14 @@ private class PaddedLiquidBackdropNode(
                 refractionHeightPx = refractionHeightPx,
                 refractionAmountPx = refractionAmountPx,
                 preBlurPx = preBlurPx,
-                interiorBlurPx = interiorBlurPx,
                 depthEffect = depthEffect,
                 chromaticAberration = chromaticAberration,
                 lensCenter = lensCenter,
-                isHeaderBar = isHeaderBar
+                lensVelocity = lensVelocity,
+                pressEnergy = pressEnergy,
+                isHeaderBar = isHeaderBar,
+                rippleCenter = rippleCenter,
+                rippleProgress = rippleProgress
             ).asComposeRenderEffect()
         }
 
@@ -802,37 +998,83 @@ private class PaddedLiquidBackdropNode(
             width = ceil(w).toInt() + pad * 2,
             height = ceil(h).toInt() + pad * 2
         )
-        activeBackdropRecordingDepth++
-        try {
-            layer.record(size = paddedSize) {
-                drawRect(backgroundFill)
-                val bgCoords = controller.backdropCoordinates
-                val coords = selfCoords
-                if (controller.hasRecordedFrame && bgCoords != null && coords != null && bgCoords.isAttached && coords.isAttached) {
-                    var cursor: LayoutCoordinates? = coords
-                    var isInsideSource = false
-                    while (cursor != null) {
-                        if (cursor === bgCoords || cursor == bgCoords) {
-                            isInsideSource = true
-                            break
-                        }
-                        cursor = cursor.parentLayoutCoordinates
-                    }
-                    if (!isInsideSource) {
-                        val rel = bgCoords.localPositionOf(coords, Offset.Zero)
+
+        val bgCoords = controller.backdropCoordinates
+        val coords = selfCoords
+        var rel = Offset.Zero
+        var canSampleSource = false
+        if (controller.hasRecordedFrame && bgCoords != null && coords != null && bgCoords.isAttached && coords.isAttached) {
+            var cursor: LayoutCoordinates? = coords
+            var isInsideSource = false
+            while (cursor != null) {
+                if (cursor === bgCoords || cursor == bgCoords) {
+                    isInsideSource = true
+                    break
+                }
+                cursor = cursor.parentLayoutCoordinates
+            }
+            if (!isInsideSource) {
+                rel = bgCoords.localPositionOf(coords, Offset.Zero)
+                canSampleSource = true
+            }
+        }
+
+        val currentVersion = controller.backdropVersion
+        val relMoved = canSampleSource && (
+            lastRecordedRelX.isNaN() ||
+                kotlin.math.abs(lastRecordedRelX - rel.x) > 0.25f ||
+                kotlin.math.abs(lastRecordedRelY - rel.y) > 0.25f
+            )
+        val needsRecord = lastRecordedVersion != currentVersion ||
+            lastRecordedHasFrame != canSampleSource ||
+            lastRecordedPaddedW != paddedSize.width ||
+            lastRecordedPaddedH != paddedSize.height ||
+            lastRecordedBgFill != backgroundFill ||
+            relMoved
+
+        if (needsRecord) {
+            lastRecordedVersion = currentVersion
+            lastRecordedHasFrame = canSampleSource
+            lastRecordedPaddedW = paddedSize.width
+            lastRecordedPaddedH = paddedSize.height
+            lastRecordedBgFill = backgroundFill
+            lastRecordedRelX = if (canSampleSource) rel.x else Float.NaN
+            lastRecordedRelY = if (canSampleSource) rel.y else Float.NaN
+
+            controller.isRecording = true
+            try {
+                layer.record(size = paddedSize) {
+                    drawRect(backgroundFill)
+                    if (canSampleSource) {
                         translate(left = padF - rel.x, top = padF - rel.y) {
                             drawLayer(controller.layer)
                         }
                     }
                 }
+            } finally {
+                controller.isRecording = false
             }
-        } finally {
-            activeBackdropRecordingDepth--
         }
 
-        val outline: Outline = shape.createOutline(size, layoutDirection, this)
-        clipPath.reset()
-        clipPath.addOutline(outline)
+        val outline: Outline = if (
+            cachedOutline != null &&
+            cachedOutlineW == w &&
+            cachedOutlineH == h &&
+            cachedOutlineShape == shape &&
+            cachedOutlineDir == layoutDirection
+        ) {
+            cachedOutline!!
+        } else {
+            shape.createOutline(size, layoutDirection, this).also { created ->
+                cachedOutline = created
+                cachedOutlineW = w
+                cachedOutlineH = h
+                cachedOutlineShape = shape
+                cachedOutlineDir = layoutDirection
+                clipPath.reset()
+                clipPath.addOutline(created)
+            }
+        }
 
         clipPath(clipPath) {
             // 1. Live optically refracted + brightened background
@@ -875,22 +1117,74 @@ private class PaddedLiquidBackdropNode(
                 )
             }
 
-            // 3. Perimeter specular catchlights (360° dual-caustic for pills/navbar; bottom-only grey for top header)
-            highlightShader.setFloatUniform("size", w, h)
-            highlightShader.setFloatUniform(
-                "cornerRadii",
-                cornerRadii[0],
-                cornerRadii[1],
-                cornerRadii[2],
-                cornerRadii[3]
-            )
+            // 3. Perimeter specular catchlights (360° dual-caustic + prismatic corners; bottom-only grey for top header)
+            val activeLightDir = lightState.direction
+            val effectivePrism = if (isHeaderBar) 0f else prismStrength
+            val hlDirty = cachedHlWidth != w ||
+                cachedHlHeight != h ||
+                cachedHlCornerTL != cornerRadii[0] ||
+                cachedHlCornerTR != cornerRadii[1] ||
+                cachedHlCornerBR != cornerRadii[2] ||
+                cachedHlCornerBL != cornerRadii[3] ||
+                cachedHlLightX != activeLightDir.x ||
+                cachedHlLightY != activeLightDir.y ||
+                cachedHlLensX != lensCenter.x ||
+                cachedHlLensY != lensCenter.y ||
+                cachedHlPress != pressEnergy ||
+                cachedHlIsHeader != nextHeaderFlag ||
+                cachedHlPrism != effectivePrism ||
+                (isHeaderBar && cachedHlHeaderColor != headerRimColor)
+
+            if (hlDirty) {
+                cachedHlWidth = w
+                cachedHlHeight = h
+                cachedHlCornerTL = cornerRadii[0]
+                cachedHlCornerTR = cornerRadii[1]
+                cachedHlCornerBR = cornerRadii[2]
+                cachedHlCornerBL = cornerRadii[3]
+                cachedHlLightX = activeLightDir.x
+                cachedHlLightY = activeLightDir.y
+                cachedHlLensX = lensCenter.x
+                cachedHlLensY = lensCenter.y
+                cachedHlPress = pressEnergy
+                cachedHlIsHeader = nextHeaderFlag
+                cachedHlPrism = effectivePrism
+                cachedHlHeaderColor = headerRimColor
+
+                highlightShader.setFloatUniform("size", w, h)
+                highlightShader.setFloatUniform(
+                    "cornerRadii",
+                    cornerRadii[0],
+                    cornerRadii[1],
+                    cornerRadii[2],
+                    cornerRadii[3]
+                )
+                if (isHeaderBar) {
+                    highlightShader.setColorUniform("color", headerRimColor.toArgb())
+                    highlightShader.setFloatUniform("lightDir", 0.0f, 1.0f)
+                    highlightShader.setFloatUniform("falloff", EuthopiarHeaderLiquidTokens.BottomRimFalloff)
+                    highlightShader.setFloatUniform("counterScale", 0.0f)
+                    highlightShader.setFloatUniform("counterFalloff", 2.0f)
+                    highlightShader.setFloatUniform("ambientRim", 0.0f)
+                    highlightShader.setFloatUniform("touchPos", 0.5f, 0.5f)
+                    highlightShader.setFloatUniform("pressEnergy", 0.0f)
+                    highlightShader.setFloatUniform("cornerBoost", 0.0f)
+                    highlightShader.setFloatUniform("prismStrength", 0.0f)
+                } else {
+                    highlightShader.setColorUniform("color", Color.White.toArgb())
+                    highlightShader.setFloatUniform("lightDir", activeLightDir.x, activeLightDir.y)
+                    highlightShader.setFloatUniform("falloff", EuthopiarLiquidGlassTokens.KeyLightFalloff)
+                    highlightShader.setFloatUniform("counterScale", EuthopiarLiquidGlassTokens.CounterLightScale)
+                    highlightShader.setFloatUniform("counterFalloff", EuthopiarLiquidGlassTokens.CounterLightFalloff)
+                    highlightShader.setFloatUniform("ambientRim", EuthopiarLiquidGlassTokens.AmbientPerimeterRim)
+                    highlightShader.setFloatUniform("touchPos", lensCenter.x, lensCenter.y)
+                    highlightShader.setFloatUniform("pressEnergy", pressEnergy)
+                    highlightShader.setFloatUniform("cornerBoost", EuthopiarLiquidGlassTokens.CornerSpecularBoost)
+                    highlightShader.setFloatUniform("prismStrength", effectivePrism)
+                }
+            }
+
             if (isHeaderBar) {
-                highlightShader.setColorUniform("color", headerRimColor.toArgb())
-                highlightShader.setFloatUniform("lightDir", 0.0f, 1.0f)
-                highlightShader.setFloatUniform("falloff", EuthopiarHeaderLiquidTokens.BottomRimFalloff)
-                highlightShader.setFloatUniform("counterScale", 0.0f)
-                highlightShader.setFloatUniform("counterFalloff", 2.0f)
-                highlightShader.setFloatUniform("ambientRim", 0.0f)
                 highlightShader.setFloatUniform("alphaScale", highlightAlpha * 0.18f)
                 drawIntoCanvas { canvas ->
                     canvas.drawOutline(outline, innerBevelPaint)
@@ -900,18 +1194,6 @@ private class PaddedLiquidBackdropNode(
                     canvas.drawOutline(outline, highlightPaint)
                 }
             } else {
-                highlightShader.setColorUniform("color", Color.White.toArgb())
-                highlightShader.setFloatUniform(
-                    "lightDir",
-                    EuthopiarLiquidGlassTokens.KeyLightDirX,
-                    EuthopiarLiquidGlassTokens.KeyLightDirY
-                )
-                highlightShader.setFloatUniform("falloff", EuthopiarLiquidGlassTokens.KeyLightFalloff)
-                highlightShader.setFloatUniform("counterScale", EuthopiarLiquidGlassTokens.CounterLightScale)
-                highlightShader.setFloatUniform("counterFalloff", EuthopiarLiquidGlassTokens.CounterLightFalloff)
-                highlightShader.setFloatUniform("ambientRim", EuthopiarLiquidGlassTokens.AmbientPerimeterRim)
-
-                // Soft interior curved bevel thickness glow + crisp 360° outer crystal rim
                 highlightShader.setFloatUniform("alphaScale", highlightAlpha * 0.14f)
                 drawIntoCanvas { canvas ->
                     canvas.drawOutline(outline, innerBevelPaint)
@@ -937,10 +1219,13 @@ fun LiquidGlassBackdropLayer(
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
     lensCenterNormalized: Offset = Offset(0.5f, 0.5f),
+    lensVelocity: Float = 0f,
     pressProgress: Float = 0f,
     preset: LiquidGlassPreset = LiquidGlassPreset.FLOATING_CHROME,
     opticalBlurRadius: Dp = EuthopiarLiquidGlassTokens.specFor(preset).opticalBlurRadius,
-    backdropControllerOverride: LiquidBackdropController? = null
+    backdropControllerOverride: LiquidBackdropController? = null,
+    rippleCenterNormalized: Offset = Offset(0.5f, 0.5f),
+    rippleProgress: Float = 0f
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -948,6 +1233,7 @@ fun LiquidGlassBackdropLayer(
     val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
     val backdropController = backdropControllerOverride ?: LocalLiquidBackdropController.current
+    val lightState = LocalLiquidLightState.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
     val spec = remember(preset) { EuthopiarLiquidGlassTokens.specFor(preset) }
     val isHeaderBar = preset == LiquidGlassPreset.HEADER_BAR
@@ -961,6 +1247,8 @@ fun LiquidGlassBackdropLayer(
 
     if (canUseAgslLiquid) {
         val activePress = if (reduceMotion) 0f else pressProgress.coerceIn(0f, 1f)
+        val activeVel = if (reduceMotion) 0f else lensVelocity.coerceIn(-1f, 1f)
+        val activeRipple = if (reduceMotion) 0f else rippleProgress.coerceIn(0f, 1f)
         val refractionHeightPx = with(density) { spec.refractionHeight.toPx() }
         val refractionAmountPx = with(density) { (spec.refractionAmount + spec.pressRefractionBoost * activePress).toPx() }
         val preBlurPx = with(density) { spec.hardwarePreBlurRadius.toPx() }
@@ -968,6 +1256,11 @@ fun LiquidGlassBackdropLayer(
         val paddingPx = maxOf(interiorBlurPx, refractionHeightPx, refractionAmountPx) + preBlurPx + with(density) { 6.dp.toPx() }
         val cornerPx = with(density) { cornerRadius.toPx() }
         val dispersion = if (reduceMotion) 0f else spec.dispersion
+        val prismStrength = when (preset) {
+            LiquidGlassPreset.HEADER_BAR -> 0f
+            LiquidGlassPreset.COMPACT_PILL -> EuthopiarLiquidGlassTokens.PrismaticCausticPill
+            else -> EuthopiarLiquidGlassTokens.PrismaticCausticChrome
+        }
         val surfaceTint = if (isHeaderBar) {
             EuthopiarHeaderLiquidTokens.glazeFill(isAmoled)
         } else {
@@ -998,16 +1291,21 @@ fun LiquidGlassBackdropLayer(
                         refractionHeightPx = refractionHeightPx,
                         refractionAmountPx = refractionAmountPx,
                         preBlurPx = preBlurPx,
-                        interiorBlurPx = interiorBlurPx,
                         chromaticAberration = dispersion,
                         depthEffect = spec.depthEffect,
                         lensCenter = lensCenterNormalized,
+                        lensVelocity = activeVel,
+                        pressEnergy = activePress,
+                        lightState = lightState,
                         surfaceTint = surfaceTint,
                         highlightAlpha = highlightAlpha,
                         strokeWidthPx = strokeWidthPx,
                         strokeBlurPx = strokeBlurPx,
                         backgroundFill = backgroundFill,
-                        isHeaderBar = isHeaderBar
+                        isHeaderBar = isHeaderBar,
+                        rippleCenter = rippleCenterNormalized,
+                        rippleProgress = activeRipple,
+                        prismStrength = prismStrength
                     )
                 )
         )
@@ -1052,12 +1350,89 @@ fun LiquidGlassBackdropLayer(
                     } else {
                         Modifier.liquidGlassButtonEdgeOverlay(
                             shape = shape,
-                            isAmoled = isAmoled
+                            isAmoled = isAmoled,
+                            lightState = lightState
                         )
                     }
                 )
         )
     }
+}
+
+/**
+ * Reusable live AGSL Liquid Glass backdrop modifier for floating pills, snackbars, and cards.
+ * Draws the refracted backdrop, meniscus highlights, and specular rim directly behind the composable's content.
+ */
+@Composable
+fun Modifier.liquidGlassBackdrop(
+    shape: Shape,
+    cornerRadius: Dp,
+    preset: LiquidGlassPreset = LiquidGlassPreset.COMPACT_PILL,
+    lensCenterNormalized: Offset = Offset(0.5f, 0.5f),
+    lensVelocity: Float = 0f,
+    pressProgress: Float = 0f,
+    backdropControllerOverride: LiquidBackdropController? = null,
+    rippleCenterNormalized: Offset = Offset(0.5f, 0.5f),
+    rippleProgress: Float = 0f
+): Modifier {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val uiBlurEnabled = LocalUiBlurEnabled.current
+    val isAmoled = LocalAmoledMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val backdropController = backdropControllerOverride ?: LocalLiquidBackdropController.current
+    val lightState = LocalLiquidLightState.current
+    val isLowEnd = remember(context) { context.isLowEndHardware() }
+
+    if (!uiBlurEnabled || isLowEnd || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdropController == null) {
+        return this
+    }
+
+    val spec = remember(preset) { EuthopiarLiquidGlassTokens.specFor(preset) }
+    val activePress = if (reduceMotion) 0f else pressProgress.coerceIn(0f, 1f)
+    val activeVel = if (reduceMotion) 0f else lensVelocity.coerceIn(-1f, 1f)
+    val activeRipple = if (reduceMotion) 0f else rippleProgress.coerceIn(0f, 1f)
+    val refractionHeightPx = with(density) { spec.refractionHeight.toPx() }
+    val refractionAmountPx = with(density) { (spec.refractionAmount + spec.pressRefractionBoost * activePress).toPx() }
+    val preBlurPx = with(density) { spec.hardwarePreBlurRadius.toPx() }
+    val interiorBlurPx = with(density) { spec.opticalBlurRadius.toPx() }
+    val paddingPx = maxOf(interiorBlurPx, refractionHeightPx, refractionAmountPx) + preBlurPx + with(density) { 6.dp.toPx() }
+    val cornerPx = with(density) { cornerRadius.toPx() }
+    val dispersion = if (reduceMotion) 0f else spec.dispersion
+    val prismStrength = when (preset) {
+        LiquidGlassPreset.HEADER_BAR -> 0f
+        LiquidGlassPreset.COMPACT_PILL -> EuthopiarLiquidGlassTokens.PrismaticCausticPill
+        else -> EuthopiarLiquidGlassTokens.PrismaticCausticChrome
+    }
+
+    return this
+        .clip(shape)
+        .then(
+            PaddedLiquidBackdropElement(
+                controller = backdropController,
+                shape = shape,
+                cornerRadiusPx = cornerPx,
+                paddingPx = paddingPx,
+                refractionHeightPx = refractionHeightPx,
+                refractionAmountPx = refractionAmountPx,
+                preBlurPx = preBlurPx,
+                chromaticAberration = dispersion,
+                depthEffect = spec.depthEffect,
+                lensCenter = lensCenterNormalized,
+                lensVelocity = activeVel,
+                pressEnergy = activePress,
+                lightState = lightState,
+                surfaceTint = EuthopiarLiquidGlassTokens.glazeFill(isAmoled),
+                highlightAlpha = EuthopiarLiquidGlassTokens.highlightAlpha(isAmoled, activePress),
+                strokeWidthPx = with(density) { spec.strokeWidth.toPx() },
+                strokeBlurPx = with(density) { spec.strokeBlurRadius.toPx() },
+                backgroundFill = EuthopiarLiquidGlassTokens.backdropBaseFill(isAmoled),
+                isHeaderBar = preset == LiquidGlassPreset.HEADER_BAR,
+                rippleCenter = rippleCenterNormalized,
+                rippleProgress = activeRipple,
+                prismStrength = prismStrength
+            )
+        )
 }
 
 /**
@@ -1114,7 +1489,8 @@ fun Modifier.adaptiveGlassSurface(
                 isAmoled = isAmoled,
                 variant = variant,
                 pressProgress = activePress,
-                touchNormalized = touchPointNormalized
+                touchNormalized = touchPointNormalized,
+                lightState = LocalLiquidLightState.current
             )
     }
 

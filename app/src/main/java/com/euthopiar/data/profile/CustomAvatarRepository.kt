@@ -81,7 +81,7 @@ object CustomAvatarRepository {
                 out.flush()
             }
         } catch (e: Exception) {
-            return "avatar_1"
+            return DEFAULT_AVATAR_ID
         }
 
         val current = _recentAvatars.value.toMutableList()

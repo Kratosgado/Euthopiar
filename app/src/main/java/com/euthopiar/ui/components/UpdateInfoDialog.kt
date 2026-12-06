@@ -50,6 +50,7 @@ import com.euthopiar.data.update.ApkDownloadState
 import com.euthopiar.data.update.AppUpdateManager
 import com.euthopiar.data.update.ReleaseInfo
 import com.euthopiar.data.update.isRemoteVersionNewer
+import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.ui.navigation.LocalNavbarVisible
 import com.euthopiar.ui.theme.Accent
 import com.euthopiar.ui.theme.AppGlassTypography
@@ -57,9 +58,11 @@ import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.HudExitEasing
 import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeCard
@@ -68,6 +71,7 @@ import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.rememberWindowDimensions
 import com.euthopiar.ui.theme.tabularNumbers
@@ -400,10 +404,14 @@ fun UpdateInfoDialog(
 
     BackHandler { dismissWithAnim() }
 
+    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     val animValue = dialogProgress.value
-    val scrimAlpha = if (reduceMotion) EuthopiarGlassTokens.ScrimAlpha else (EuthopiarGlassTokens.ScrimAlpha * animValue).coerceIn(0f, EuthopiarGlassTokens.ScrimAlpha)
-    val cardScale = if (reduceMotion) 1f else EuthopiarMotionTokens.DialogInitialScale + (1f - EuthopiarMotionTokens.DialogInitialScale) * animValue
-    val cardTranslationY = if (reduceMotion) 0f else (1f - animValue) * 24f
+    val targetScrim = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimAlpha else EuthopiarGlassTokens.ScrimAlpha
+    val scrimTint = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimTint else Color.Black
+    val scrimAlpha = if (reduceMotion) targetScrim else (targetScrim * animValue).coerceIn(0f, targetScrim)
+    val initialScale = if (isLiquidGlass) EuthopiarMotionTokens.LiquidDialogInitialScale else EuthopiarMotionTokens.DialogInitialScale
+    val cardScale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animValue
+    val cardTranslationY = if (reduceMotion) 0f else (1f - animValue) * (if (isLiquidGlass) 28f else 24f)
     val cardAlpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f)
 
     val cardFill = EuthopiarGlassTokens.cardFill(isAmoled)
@@ -425,7 +433,7 @@ fun UpdateInfoDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
+                .background(scrimTint.copy(alpha = scrimAlpha))
         )
 
         // Modal Dialog Card
@@ -445,6 +453,12 @@ fun UpdateInfoDialog(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = { /* prevent modal dismiss on card click */ }
+                )
+                .glassElevationShadow(
+                    cornerRadius = EuthopiarGlassTokens.RadiusDialog,
+                    elevationAlpha = if (isLiquidGlass) 0.36f else 0.22f,
+                    ambientBlur = 20.dp,
+                    ambientDrop = 10.dp
                 )
                 .euthopiarGlassCard(
                     shape = ShapeDialog,

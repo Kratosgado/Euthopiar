@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PlayCircle
@@ -366,6 +367,51 @@ fun CastPickerSheet(
                                     contentDescription = "Open TV Remote",
                                     tint = PlayerTokens.LabelDark,
                                     modifier = Modifier.size(Dimens.iconS)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (tvConnectionState == TvConnectionState.CONNECTED || tvConnectionState == TvConnectionState.RECONNECTING) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = Dimens.spacing4),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                                .playerPressable(
+                                    role = Role.Button,
+                                    onClickLabel = "Disconnect ${pairedTv.name}",
+                                    onClick = {
+                                        tvManager.disconnect(forgetSaved = false)
+                                        snackbarController.show("Disconnected from ${pairedTv.name}")
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
+                                    .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LinkOff,
+                                    contentDescription = null,
+                                    tint = EuthopiarColors.TextWhite88,
+                                    modifier = Modifier.size(Dimens.iconS)
+                                )
+                                Text(
+                                    text = "Disconnect",
+                                    color = EuthopiarColors.TextWhite88,
+                                    style = PlayerTokens.PillText,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

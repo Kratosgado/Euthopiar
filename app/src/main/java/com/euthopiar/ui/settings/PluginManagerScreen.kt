@@ -292,8 +292,10 @@ fun PluginManagerScreen(
             )
         }
 
+        val addSourceSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showAddSourceSheet = false },
+            sheetState = addSourceSheetState,
             sheetMaxWidth = Dimens.maxSheetWidth,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 0.dp, bottomEnd = 0.dp),
             containerColor = sheetBg,
@@ -318,8 +320,9 @@ fun PluginManagerScreen(
                 }
             }
         ) {
-            CompositionLocalProvider(LocalActiveHazeState provides null) {
-                ApplyWindowBlurEffect(enabled = effectiveBlur)
+            com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+                val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(addSourceSheetState)
+                ApplyWindowBlurEffect(enabled = effectiveBlur, dismissing = isDismissingSheet)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -415,6 +418,7 @@ fun PluginManagerScreen(
                 dismissOnClickOutside = !isAddingRepo
             )
         ) {
+            com.euthopiar.ui.components.RegisterSeparateOverlayWindow()
             ApplyWindowBlurEffect()
             Box(
                 modifier = Modifier

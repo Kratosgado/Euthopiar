@@ -195,7 +195,7 @@ fun OnboardingScreen(
 
     // Page 2: Profile Creation State
     var profileName by remember { mutableStateOf("") }
-    var profileAvatarId by remember { mutableStateOf("avatar_1") }
+    var profileAvatarId by remember { mutableStateOf(com.euthopiar.data.profile.DEFAULT_AVATAR_ID) }
     var profileRole by remember { mutableStateOf(ProfileType.STANDARD) }
     var isKidsProfile by remember { mutableStateOf(false) }
     var profilePinHash by remember { mutableStateOf<String?>(null) }

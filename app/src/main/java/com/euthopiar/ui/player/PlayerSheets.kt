@@ -1283,11 +1283,13 @@ internal fun PlayerGlassModalSheet(
         }
     ) {
         CompositionLocalProvider(
-            LocalPlayerHazeState provides null,
-            LocalActiveHazeState provides null
+            LocalPlayerHazeState provides null
         ) {
-            ApplyWindowBlurEffect(enabled = effectiveBlur)
-            content()
+            com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+                val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(sheetState)
+                ApplyWindowBlurEffect(enabled = effectiveBlur, dismissing = isDismissingSheet)
+                content()
+            }
         }
     }
 }

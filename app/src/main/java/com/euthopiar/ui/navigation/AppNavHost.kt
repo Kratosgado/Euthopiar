@@ -1,25 +1,31 @@
 package com.euthopiar.ui.navigation
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -57,6 +63,7 @@ import com.euthopiar.ui.components.GlassOverlayHostLayer
 import com.euthopiar.ui.components.GlassOverlayHostState
 import com.euthopiar.ui.components.LocalActiveHazeState
 import com.euthopiar.ui.components.LocalGlassOverlayHost
+import com.euthopiar.ui.components.LocalHazeMaxSourceZIndex
 import com.euthopiar.ui.components.LocalSnackbarController
 import com.euthopiar.ui.profile.DetroitProfileUnlockDialog
 import com.euthopiar.ui.profile.QuickProfileSwitcherDialog
@@ -167,6 +174,49 @@ internal class ScrollDirectionAccumulator(val thresholdPx: Float) {
     }
 }
 
+private data class NavbarScrollSnapshot(
+    val index: Int,
+    val offset: Int,
+    val isScrollInProgress: Boolean
+)
+
+/**
+ * Resolves navbar visibility change for a scroll-state emission:
+ * - Always reveals the navbar near the top of content (including programmatic scroll-to-top).
+ * - Ignores passive layout/data shifts while [isScrollInProgress] is false so async prepends
+ *   (such as Search recent history loading above index 0) never hide the navbar.
+ * - Accumulates genuine user drag/fling deltas when [isScrollInProgress] is true.
+ */
+internal fun resolveNavbarScrollStep(
+    currentIndex: Int,
+    currentOffset: Int,
+    previousIndex: Int,
+    previousOffset: Int,
+    isScrollInProgress: Boolean,
+    itemDimension: Int,
+    thresholdPx: Float,
+    accumulator: ScrollDirectionAccumulator
+): Boolean? {
+    val isNearTop = currentIndex == 0 && currentOffset < thresholdPx
+    if (isNearTop) {
+        accumulator.reset()
+        return true
+    }
+    if (!isScrollInProgress) {
+        accumulator.reset()
+        return null
+    }
+    val delta = computeScrollDelta(
+        currentIndex = currentIndex,
+        currentOffset = currentOffset,
+        previousIndex = previousIndex,
+        previousOffset = previousOffset,
+        itemDimension = itemDimension,
+        thresholdPx = thresholdPx
+    )
+    return accumulator.onDelta(delta)
+}
+
 @Composable
 fun ObserveScrollForNavbar(lazyListState: androidx.compose.foundation.lazy.LazyListState) {
     // Side navigation rail occupies a dedicated edge gutter and must remain accessible during scroll.
@@ -181,33 +231,29 @@ fun ObserveScrollForNavbar(lazyListState: androidx.compose.foundation.lazy.LazyL
         val accumulator = ScrollDirectionAccumulator(thresholdPx)
 
         snapshotFlow {
-            Pair(lazyListState.firstVisibleItemIndex, lazyListState.firstVisibleItemScrollOffset)
+            NavbarScrollSnapshot(
+                index = lazyListState.firstVisibleItemIndex,
+                offset = lazyListState.firstVisibleItemScrollOffset,
+                isScrollInProgress = lazyListState.isScrollInProgress
+            )
         }
             .distinctUntilChanged()
-            .collect { (currentIndex, currentOffset) ->
-                val isNearTop = currentIndex == 0 && currentOffset < thresholdPx
-                if (isNearTop) {
-                    navbarVisible.value = true
-                    accumulator.reset()
-                    previousIndex = currentIndex
-                    previousOffset = currentOffset
-                    return@collect
-                }
-
+            .collect { (currentIndex, currentOffset, isScrolling) ->
                 val itemSize = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: thresholdPx.toInt()
-                val delta = computeScrollDelta(
+                val visibilityChange = resolveNavbarScrollStep(
                     currentIndex = currentIndex,
                     currentOffset = currentOffset,
                     previousIndex = previousIndex,
                     previousOffset = previousOffset,
+                    isScrollInProgress = isScrolling,
                     itemDimension = itemSize,
-                    thresholdPx = thresholdPx
+                    thresholdPx = thresholdPx,
+                    accumulator = accumulator
                 )
 
                 previousIndex = currentIndex
                 previousOffset = currentOffset
 
-                val visibilityChange = accumulator.onDelta(delta)
                 if (visibilityChange != null) {
                     navbarVisible.value = visibilityChange
                 }
@@ -229,33 +275,29 @@ fun ObserveScrollForNavbar(gridState: androidx.compose.foundation.lazy.grid.Lazy
         val accumulator = ScrollDirectionAccumulator(thresholdPx)
 
         snapshotFlow {
-            Pair(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset)
+            NavbarScrollSnapshot(
+                index = gridState.firstVisibleItemIndex,
+                offset = gridState.firstVisibleItemScrollOffset,
+                isScrollInProgress = gridState.isScrollInProgress
+            )
         }
             .distinctUntilChanged()
-            .collect { (currentIndex, currentOffset) ->
-                val isNearTop = currentIndex == 0 && currentOffset < thresholdPx
-                if (isNearTop) {
-                    navbarVisible.value = true
-                    accumulator.reset()
-                    previousIndex = currentIndex
-                    previousOffset = currentOffset
-                    return@collect
-                }
-
+            .collect { (currentIndex, currentOffset, isScrolling) ->
                 val itemHeight = gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.height ?: thresholdPx.toInt()
-                val delta = computeScrollDelta(
+                val visibilityChange = resolveNavbarScrollStep(
                     currentIndex = currentIndex,
                     currentOffset = currentOffset,
                     previousIndex = previousIndex,
                     previousOffset = previousOffset,
+                    isScrollInProgress = isScrolling,
                     itemDimension = itemHeight,
-                    thresholdPx = thresholdPx
+                    thresholdPx = thresholdPx,
+                    accumulator = accumulator
                 )
 
                 previousIndex = currentIndex
                 previousOffset = currentOffset
 
-                val visibilityChange = accumulator.onDelta(delta)
                 if (visibilityChange != null) {
                     navbarVisible.value = visibilityChange
                 }
@@ -270,8 +312,13 @@ fun AppNavHost(
 ) {
     val reduceMotion = LocalReduceMotion.current
     val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val visibleEntries by navController.visibleEntries.collectAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: NavTab.HOME.route
-    val isFullscreen = currentRoute.startsWith("details") || currentRoute.startsWith("player") || currentRoute.startsWith("plugin_manager") || currentRoute.startsWith("settings/")
+    val isFullscreenRoute: (String?) -> Boolean = { route ->
+        route != null && (route.startsWith("details") || route.startsWith("player") || route.startsWith("plugin_manager") || route.startsWith("settings/"))
+    }
+    val isFullscreen = isFullscreenRoute(currentRoute)
+    val isAnyFullscreenVisible = isFullscreen || visibleEntries.any { isFullscreenRoute(it.destination.route) }
 
     val navbarVisible = remember { mutableStateOf(true) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -282,7 +329,10 @@ fun AppNavHost(
     val firstRunCompleted by preferencesRepository.firstRunCompleted.collectAsState(initial = null)
     val isAmoledMode by preferencesRepository.amoledMode.collectAsState(initial = true)
     val isUiBlurEnabled by preferencesRepository.uiBlurEnabled.collectAsState(initial = true)
-    val glassStyle by preferencesRepository.glassStyle.collectAsState(initial = com.euthopiar.data.preferences.GlassStyle.FROSTED)
+    val glassStyle by preferencesRepository.glassStyle.collectAsState(initial = com.euthopiar.data.preferences.GlassStyle.LIQUID)
+    val giftManager = remember(context) { com.euthopiar.data.gifts.GiftManager.getInstance(context) }
+    val giftEntitlements by giftManager.entitlements.collectAsState()
+    val pendingEquipPromptGrant by giftManager.pendingEquipPromptGrant.collectAsState()
 
     val windowDimensions = com.euthopiar.ui.theme.rememberWindowDimensions()
 
@@ -297,6 +347,9 @@ fun AppNavHost(
     val overlayHazeState = rememberHazeState()
     val glassOverlayHostState = remember { GlassOverlayHostState() }
     val liquidBackdropController = com.euthopiar.ui.theme.rememberLiquidBackdropController()
+    val tiltLightState = rememberLiquidTiltLightState(
+        enabled = glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID && !reduceMotion
+    )
 
     CompositionLocalProvider(
         LocalNavbarVisible provides navbarVisible,
@@ -304,12 +357,14 @@ fun AppNavHost(
         LocalActiveHazeState provides overlayHazeState,
         LocalGlassOverlayHost provides glassOverlayHostState,
         com.euthopiar.ui.theme.LocalLiquidBackdropController provides liquidBackdropController,
+        LocalLiquidLightState provides tiltLightState,
         com.euthopiar.ui.components.LocalCardScaleMode provides cardScaleMode,
         LocalSnackbarController provides snackbarController,
         LocalTabReselection provides tabReselectionEvents,
         com.euthopiar.ui.theme.LocalAmoledMode provides isAmoledMode,
         com.euthopiar.ui.theme.LocalUiBlurEnabled provides isUiBlurEnabled,
-        com.euthopiar.ui.theme.LocalGlassStyle provides glassStyle
+        com.euthopiar.ui.theme.LocalGlassStyle provides glassStyle,
+        com.euthopiar.data.gifts.LocalEntitlements provides giftEntitlements
     ) {
         val profileManager = remember { com.euthopiar.data.profile.ProfileManager.getInstance(context) }
         val activeProfile by profileManager.activeProfile.collectAsState()
@@ -352,7 +407,10 @@ fun AppNavHost(
         )
 
         if (firstRunCompleted == false) {
-            CompositionLocalProvider(LocalActiveHazeState provides null) {
+            CompositionLocalProvider(
+                LocalActiveHazeState provides null,
+                LocalGlassOverlayHost provides null
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -382,7 +440,12 @@ fun AppNavHost(
         }
 
         if (!isCurrentProfileUnlocked) {
-            CompositionLocalProvider(LocalActiveHazeState provides null) {
+            val isPinRevealReady by com.euthopiar.ui.splash.AppLaunchCoordinator.isHeaderRevealReady.collectAsState()
+            val isPinIgnitionActive by com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.collectAsState()
+            CompositionLocalProvider(
+                LocalActiveHazeState provides null,
+                LocalGlassOverlayHost provides null
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -398,7 +461,9 @@ fun AppNavHost(
                         },
                         onSwitchProfileClick = {
                             showColdStartSwitcher = true
-                        }
+                        },
+                        inlineHost = true,
+                        revealReady = isPinRevealReady || !isPinIgnitionActive
                     )
 
                     if (showColdStartSwitcher) {
@@ -439,6 +504,18 @@ fun AppNavHost(
                         snackbarController.show(event.message)
                     }
                 }
+            }
+        }
+
+        LaunchedEffect(giftManager) {
+            giftManager.openGiftBoxEvents.collect {
+                navController.navigateSafely("settings/gifts")
+            }
+        }
+
+        LaunchedEffect(giftManager) {
+            giftManager.openSupportersWallEvents.collect {
+                navController.navigateSafely("settings/supporters")
             }
         }
 
@@ -572,29 +649,36 @@ fun AppNavHost(
                     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                     !isLowEndDevice
                 val visibleEntries by navController.visibleEntries.collectAsState()
-                val isSelfManagedInTree = currentRoute == NavTab.HOME.route ||
-                    normalizeNavTabRoute(currentRoute) == NavTab.LIBRARY.route ||
-                    isFullscreen ||
-                    visibleEntries.any {
-                        val r = it.destination.route
-                        r == NavTab.HOME.route ||
-                            normalizeNavTabRoute(r) == NavTab.LIBRARY.route ||
-                            (r != null && (r.startsWith("details") || r.startsWith("player") || r.startsWith("plugin_manager") || r.startsWith("settings/")))
+                val isHomeActiveRoute = currentRoute == NavTab.HOME.route
+                val captureNavHostLiquid = captureLiquidBackdrop && !isFullscreen && !isHomeActiveRoute
+                LaunchedEffect(currentRoute, visibleEntries.size, captureLiquidBackdrop, isFullscreen) {
+                    if (!captureLiquidBackdrop || isFullscreen) return@LaunchedEffect
+                    liquidBackdropController.forceRefresh()
+                    var maxFrames = 45
+                    while (visibleEntries.size > 1 && maxFrames > 0) {
+                        withFrameNanos { }
+                        liquidBackdropController.forceRefresh()
+                        maxFrames--
                     }
+                    repeat(2) {
+                        withFrameNanos { }
+                        liquidBackdropController.forceRefresh()
+                    }
+                }
                 val isLiquidStyleActive = glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID
                 val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(state = overlayHazeState)
+                            .hazeSource(state = overlayHazeState, zIndex = 0f)
                     ) {
                     NavHost(
                         navController = navController,
                         startDestination = NavTab.HOME.route,
                         modifier = Modifier
                             .fillMaxSize()
-                            .liquidBackdropSource(liquidBackdropController, active = captureLiquidBackdrop && !isSelfManagedInTree),
+                            .liquidBackdropSource(liquidBackdropController, active = captureNavHostLiquid),
                         enterTransition = {
                             EuthopiarNavTransitions.tabEnter(
                                 fromRoute = initialState.destination.route,
@@ -673,7 +757,8 @@ fun AppNavHost(
             ) {
                 HomeScreen(
                     registry = registry,
-                    liquidBackdropController = if (captureLiquidBackdrop) liquidBackdropController else null,
+                    liquidBackdropController = if (captureLiquidBackdrop && isHomeActiveRoute) liquidBackdropController else null,
+                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") },
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = navbarHazeState),
@@ -1427,7 +1512,35 @@ fun AppNavHost(
             ) {
                 com.euthopiar.ui.settings.pages.AboutSettingsPage(
                     onBack = { navController.popBackStack() },
-                    onNavigateToUpdates = { navController.navigateSafely("settings/updates") }
+                    onNavigateToUpdates = { navController.navigateSafely("settings/updates") },
+                    onNavigateToSupporters = { navController.navigateSafely("settings/supporters") }
+                )
+            }
+
+            composable(
+                route = "settings/gifts",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.gifts.GiftBoxScreen(
+                    onBack = { navController.popBackStack() },
+                    onShowMessage = { snackbarController.show(it) },
+                    onOpenSupportersWall = { navController.navigateSafely("settings/supporters") }
+                )
+            }
+
+            composable(
+                route = "settings/supporters",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.gifts.SupportersWallScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
                 )
             }
 
@@ -1444,26 +1557,40 @@ fun AppNavHost(
             }
                 }
 
-            if (showNavRail) {
+            val isIgnitionActive by com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.collectAsState()
+            val ignitionNavModifier = if (isIgnitionActive && !reduceMotion) {
+                Modifier.graphicsLayer {
+                    val p = com.euthopiar.ui.splash.AppLaunchCoordinator.homeRevealFraction.floatValue
+                    alpha = if (p >= 0.999f) 1f else ((p - 0.14f) / 0.72f).coerceIn(0f, 1f)
+                }
+            } else {
+                Modifier
+            }
+
+            if (windowDimensions.useSideNavigationRail && !currentRoute.startsWith("player")) {
                 FrostedNavigationRail(
                     currentRoute = currentRoute,
                     style = navbarStyle,
                     isCompactHeight = windowDimensions.isCompactHeight,
-                    isVisible = navbarVisible.value,
+                    isVisible = navbarVisible.value && !isAnyFullscreenVisible,
                     onTabSelected = onSelectNavTab,
                     onTabReselected = onReselectNavTab,
-                    modifier = Modifier.align(Alignment.CenterStart)
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .then(ignitionNavModifier)
                 )
             }
 
-            if (showBottomNav) {
+            if (!windowDimensions.useSideNavigationRail && !currentRoute.startsWith("player")) {
                 FloatingNavbar(
                     currentRoute = currentRoute,
                     style = navbarStyle,
                     onTabSelected = onSelectNavTab,
                     onTabReselected = onReselectNavTab,
-                    isVisible = navbarVisible.value,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    isVisible = navbarVisible.value && !isAnyFullscreenVisible,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .then(ignitionNavModifier)
                 )
             }
                     }
@@ -1482,43 +1609,58 @@ fun AppNavHost(
                 (navBottomClearanceBase - Dimens.spacing16).coerceAtLeast(0.dp).toPx()
             }
 
-            AppSnackbarHost(
-                hostState = snackbarHostState,
-                bottomPadding = Dimens.spacing16,
-                modifier = Modifier
-                    .zIndex(180f)
-                    .graphicsLayer {
-                        translationY = -(snackbarLiftProgress * snackbarExtraLiftPx)
-                    }
-            )
-
             val activeConnectedTv = connectedTv
+            var lastVisibleTv by remember { mutableStateOf<com.euthopiar.data.tv.TvDevice?>(null) }
+            if (activeConnectedTv != null) {
+                lastVisibleTv = activeConnectedTv
+            }
             val showTvQuickPill = activeConnectedTv != null &&
                 tvConnState == com.euthopiar.data.tv.TvConnectionState.CONNECTED &&
                 !currentRoute.startsWith("player") &&
                 currentRoute != "settings/tv_companion" &&
                 dismissedPillForTvId != activeConnectedTv.id
 
+            val isSnackbarVisible = snackbarHostState.currentSnackbarData != null
+            val snackbarClearancePxTarget = with(LocalDensity.current) {
+                if (isSnackbarVisible) 56.dp.toPx() else 0f
+            }
+            val snackbarClearancePx by animateFloatAsState(
+                targetValue = snackbarClearancePxTarget,
+                animationSpec = if (reduceMotion) snap() else tween(Motion.DurationEnter, easing = Motion.EaseOutQuint),
+                label = "tvPillSnackbarClearance"
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(175f)
-                    .padding(horizontal = Dimens.spacing16),
-                contentAlignment = Alignment.BottomCenter
+                    .padding(end = Dimens.spacing16),
+                contentAlignment = Alignment.BottomEnd
             ) {
                 AnimatedVisibility(
                     visible = showTvQuickPill,
-                    enter = if (reduceMotion) fadeIn(tween(0)) else fadeIn(tween(Motion.DurationEnter)) + slideInVertically(tween(Motion.DurationEnter)) { it / 2 },
-                    exit = if (reduceMotion) fadeOut(tween(0)) else fadeOut(tween(Motion.DurationExit)) + slideOutVertically(tween(Motion.DurationExit)) { it / 2 },
+                    enter = if (reduceMotion) {
+                        fadeIn(tween(0))
+                    } else {
+                        fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) +
+                            slideInHorizontally(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) { it / 3 }
+                    },
+                    exit = if (reduceMotion) {
+                        fadeOut(tween(0))
+                    } else {
+                        fadeOut(tween(Motion.DurationExit, easing = Motion.EaseOutQuint)) +
+                            slideOutHorizontally(tween(Motion.DurationExit, easing = Motion.EaseOutQuint)) { it / 2 }
+                    },
                     modifier = Modifier
                         .padding(bottom = Dimens.spacing12 + navBarBottomInset)
                         .graphicsLayer {
-                            translationY = -(snackbarLiftProgress * snackbarExtraLiftPx)
+                            translationY = -(snackbarLiftProgress * snackbarExtraLiftPx + snackbarClearancePx)
                         }
                 ) {
-                    if (activeConnectedTv != null) {
+                    val pillTv = activeConnectedTv ?: lastVisibleTv
+                    if (pillTv != null) {
                         TvQuickRemotePill(
-                            tvName = activeConnectedTv.name,
+                            tvName = pillTv.name,
                             nowPlaying = tvNowPlaying,
                             hazeState = overlayHazeState,
                             isAmoled = isAmoledMode,
@@ -1528,10 +1670,29 @@ fun AppNavHost(
                                     com.euthopiar.data.tv.TvRemoteCommand(command = "play_pause")
                                 )
                             },
-                            onDismiss = { dismissedPillForTvId = activeConnectedTv.id }
+                            onDisconnect = {
+                                tvManager.disconnect(forgetSaved = false)
+                                snackbarController.show(
+                                    message = "Disconnected from ${pillTv.name}",
+                                    actionLabel = "Reconnect"
+                                ) {
+                                    coroutineScope.launch {
+                                        tvManager.reconnectSavedTv()
+                                    }
+                                }
+                            },
+                            onHide = { dismissedPillForTvId = pillTv.id }
                         )
                     }
                 }
+            }
+
+            pendingEquipPromptGrant?.let { grantToEquip ->
+                com.euthopiar.ui.gifts.PostUnboxEquipDialog(
+                    grant = grantToEquip,
+                    onDismiss = { giftManager.dismissEquipPrompt() },
+                    onEquippedFeedback = { msg -> snackbarController.show(msg) }
+                )
             }
 
             if (showGlobalTvRemoteSheet) {
@@ -1551,6 +1712,19 @@ fun AppNavHost(
                 hazeState = overlayHazeState,
                 modifier = Modifier.zIndex(200f)
             )
+
+            CompositionLocalProvider(LocalHazeMaxSourceZIndex provides 1000f) {
+                AppSnackbarHost(
+                    hostState = snackbarHostState,
+                    bottomPadding = Dimens.spacing16,
+                    hazeState = overlayHazeState,
+                    modifier = Modifier
+                        .zIndex(300f)
+                        .graphicsLayer {
+                            translationY = -(snackbarLiftProgress * snackbarExtraLiftPx)
+                        }
+                )
+            }
         }
     }
         }
@@ -1565,66 +1739,134 @@ private fun TvQuickRemotePill(
     isAmoled: Boolean,
     onOpenRemote: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onDismiss: () -> Unit
+    onDisconnect: () -> Unit,
+    onHide: () -> Unit
 ) {
-    val pillShape = RoundedCornerShape(999.dp)
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 48.dp.toPx() }
+    val dragOffsetX = remember { Animatable(0f) }
+    val isLiquidGlass = LocalGlassStyle.current == com.euthopiar.data.preferences.GlassStyle.LIQUID
+    val pillPressState = rememberLiquidPressState()
+    val pillPressProgress = animateLiquidPressProgress(pillPressState.isPressed)
+
     val npTitle = nowPlaying?.title?.takeIf { it.isNotBlank() }
     val epTag = com.euthopiar.data.tv.TvCompanionProtocol.formatEpisodeTag(
         nowPlaying?.seasonNumber,
         nowPlaying?.episodeNumber
     )
-    val subtitle = when {
+    val labelText = when {
         npTitle != null && epTag != null -> "$npTitle · $epTag"
         npTitle != null -> npTitle
-        else -> "Tap for remote"
+        else -> tvName
     }
 
-    Row(
-        modifier = Modifier
-            .widthIn(max = 340.dp)
-            .euthopiarGlassCard(
-                shape = pillShape,
-                hazeState = hazeState,
-                isAmoled = isAmoled,
-                useSpecularBrush = true
-            )
-            .border(
-                width = 0.75.dp,
-                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f),
-                shape = pillShape
-            )
-            .pressable(scaleDown = 0.98f, onClick = onOpenRemote)
-            .padding(start = Dimens.spacing16, end = Dimens.spacing8, top = Dimens.spacing8, bottom = Dimens.spacing8),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-    ) {
+    val pillInteractionModifier = if (isLiquidGlass) {
+        Modifier.liquidGlassPressable(
+            pressState = pillPressState,
+            swellScale = 1.05f,
+            role = Role.Button,
+            onClickLabel = "Open TV Remote",
+            onClick = onOpenRemote
+        )
+    } else {
+        Modifier.pressable(
+            scaleDown = 0.97f,
+            role = Role.Button,
+            onClickLabel = "Open TV Remote",
+            onClick = onOpenRemote
+        )
+    }
+
+    CompositionLocalProvider(LocalHazeMaxSourceZIndex provides 2f) {
+        Row(
+            modifier = Modifier
+                .hazeSource(state = hazeState, zIndex = 2f)
+                .height(38.dp)
+                .widthIn(max = 232.dp)
+                .graphicsLayer {
+                    translationX = dragOffsetX.value
+                    alpha = (1f - (dragOffsetX.value / (dismissThresholdPx * 2f)).coerceIn(0f, 0.45f))
+                }
+                .pointerInput(dismissThresholdPx) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            coroutineScope.launch {
+                                if (dragOffsetX.value >= dismissThresholdPx) {
+                                    onHide()
+                                } else {
+                                    dragOffsetX.animateTo(0f, EuthopiarMotionTokens.SpringPress)
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            coroutineScope.launch {
+                                dragOffsetX.animateTo(0f, EuthopiarMotionTokens.SpringPress)
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val next = (dragOffsetX.value + dragAmount).coerceAtLeast(0f)
+                            coroutineScope.launch { dragOffsetX.snapTo(next) }
+                        }
+                    )
+                }
+                .glassElevationShadow(cornerRadius = 999.dp, pressProgress = pillPressProgress)
+                .euthopiarGlassCard(
+                    shape = CircleShape,
+                    cornerRadius = 999.dp,
+                    hazeState = hazeState,
+                    isAmoled = isAmoled,
+                    useSpecularBrush = true,
+                    useLiveRefraction = false,
+                    pressProgress = pillPressProgress,
+                    surfaceRole = GlassSurfaceRole.COMPACT_PILL
+                )
+                .then(pillInteractionModifier)
+                .padding(start = 10.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
-                .background(EuthopiarColors.Success, CircleShape)
-        )
-        Column(
-            modifier = Modifier.weight(1f, fill = false)
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(EuthopiarColors.Success.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = tvName,
-                style = AppTypography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                color = androidx.compose.ui.graphics.Color.White,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = AppTypography.labelSmall,
-                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.65f),
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(EuthopiarColors.Success)
             )
         }
+
+        Text(
+            text = labelText,
+            style = AppTypography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp
+            ),
+            color = androidx.compose.ui.graphics.Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+
         if (npTitle != null && nowPlaying != null) {
-            IconButton(
-                onClick = onTogglePlayPause,
-                modifier = Modifier.size(34.dp)
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.12f))
+                    .pressable(
+                        scaleDown = 0.92f,
+                        role = Role.Button,
+                        onClickLabel = if (nowPlaying.isPlaying) "Pause TV" else "Resume TV",
+                        onClick = onTogglePlayPause
+                    ),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (nowPlaying.isPlaying) {
@@ -1634,20 +1876,37 @@ private fun TvQuickRemotePill(
                     },
                     contentDescription = if (nowPlaying.isPlaying) "Pause TV" else "Resume TV",
                     tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
-        IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.size(34.dp)
+
+        Box(
+            modifier = Modifier
+                .width(0.5.dp)
+                .height(14.dp)
+                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.16f))
+        )
+
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .pressable(
+                    scaleDown = 0.92f,
+                    role = Role.Button,
+                    onClickLabel = "Disconnect TV",
+                    onClick = onDisconnect
+                ),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Outlined.Close,
-                contentDescription = "Hide TV pill",
-                tint = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.68f),
-                modifier = Modifier.size(16.dp)
+                imageVector = Icons.Outlined.LinkOff,
+                contentDescription = "Disconnect TV",
+                tint = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.size(14.dp)
             )
+        }
         }
     }
 }

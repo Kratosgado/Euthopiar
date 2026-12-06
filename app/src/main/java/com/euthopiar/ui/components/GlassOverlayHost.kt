@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +30,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.euthopiar.ui.theme.LocalLiquidBackdropController
+import com.euthopiar.ui.theme.rememberIsHostedInSeparateWindow
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlin.math.roundToInt
 
 /**
@@ -39,13 +44,66 @@ import kotlin.math.roundToInt
 class GlassOverlayHostState {
     internal val entries = mutableStateMapOf<Any, @Composable (HazeState?) -> Unit>()
     internal val entryOrder = mutableStateListOf<Any>()
+    internal var activeSeparateWindowCount by mutableIntStateOf(0)
 
     val hasEntries: Boolean
         get() = entryOrder.isNotEmpty()
+
+    val hasActiveSeparateWindow: Boolean
+        get() = activeSeparateWindowCount > 0
 }
 
 val LocalGlassOverlayHost = staticCompositionLocalOf<GlassOverlayHostState?> { null }
 val LocalActiveHazeState = staticCompositionLocalOf<HazeState?> { null }
+val LocalHazeMaxSourceZIndex = staticCompositionLocalOf<Float?> { null }
+
+/**
+ * Returns the Activity-window [GlassOverlayHostState] when safe to render in-window, or `null`
+ * if the caller is inside a separate OS window or a separate OS modal window is currently open above
+ * the Activity (preventing dialogs from opening behind that window).
+ */
+@Composable
+fun rememberWindowSafeGlassOverlayHost(): GlassOverlayHostState? {
+    val overlayHost = LocalGlassOverlayHost.current ?: return null
+    val inSeparateWindow = rememberIsHostedInSeparateWindow()
+    return if (inSeparateWindow || overlayHost.hasActiveSeparateWindow) null else overlayHost
+}
+
+/**
+ * Registers the current separate OS window ([Dialog] or [ModalBottomSheet]) so sibling
+ * [EuthopiarGlassDialog] calls promote to their own OS window above it.
+ */
+@Composable
+fun RegisterSeparateOverlayWindow() {
+    val overlayHost = LocalGlassOverlayHost.current
+    DisposableEffect(overlayHost) {
+        if (overlayHost != null) {
+            overlayHost.activeSeparateWindowCount++
+        }
+        onDispose {
+            if (overlayHost != null) {
+                overlayHost.activeSeparateWindowCount =
+                    (overlayHost.activeSeparateWindowCount - 1).coerceAtLeast(0)
+            }
+        }
+    }
+}
+
+/**
+ * Registers the current separate OS window and clears Activity-window Haze/overlay locals inside
+ * [content].
+ */
+@Composable
+fun IsolateSeparateWindowOverlayLocals(content: @Composable () -> Unit) {
+    RegisterSeparateOverlayWindow()
+    CompositionLocalProvider(
+        LocalGlassOverlayHost provides null,
+        LocalActiveHazeState provides null,
+        LocalHazeMaxSourceZIndex provides null,
+        LocalLiquidBackdropController provides null,
+        content = content
+    )
+}
 
 /**
  * Registers an active in-window overlay composable under [key] while [visible] is true.
@@ -84,6 +142,22 @@ fun RegisterInWindowGlassOverlay(
 }
 
 /**
+ * Attaches [hazeState] as an ordered Haze source at [zIndex] when both [hazeState] is non-null
+ * and [active] is true, allowing higher overlays and snackbars to blur this layer.
+ */
+internal fun Modifier.registerAsOverlayHazeSource(
+    hazeState: HazeState?,
+    zIndex: Float,
+    active: Boolean = true
+): Modifier {
+    return if (active && hazeState != null) {
+        this.hazeSource(state = hazeState, zIndex = zIndex)
+    } else {
+        this
+    }
+}
+
+/**
  * Renders registered in-window glass overlays in stacked order above the main screen hierarchy.
  */
 @Composable
@@ -94,11 +168,23 @@ fun GlassOverlayHostLayer(
 ) {
     if (hostState.entryOrder.isEmpty()) return
     Box(modifier = modifier.fillMaxSize()) {
-        hostState.entryOrder.toList().forEach { key ->
+        hostState.entryOrder.toList().forEachIndexed { idx, key ->
             val renderer = hostState.entries[key]
             if (renderer != null) {
+                val layerZIndex = 10f + (idx * 10f)
                 androidx.compose.runtime.key(key) {
-                    renderer(hazeState)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .registerAsOverlayHazeSource(hazeState = hazeState, zIndex = layerZIndex)
+                    ) {
+                        CompositionLocalProvider(
+                            LocalActiveHazeState provides hazeState,
+                            LocalHazeMaxSourceZIndex provides layerZIndex
+                        ) {
+                            renderer(hazeState)
+                        }
+                    }
                 }
             }
         }
@@ -120,7 +206,7 @@ fun AnchoredInWindowGlassPopup(
     onDismissRequest: () -> Unit,
     popupContent: @Composable (inWindowHazeState: HazeState?) -> Unit
 ) {
-    val overlayHost = LocalGlassOverlayHost.current
+    val overlayHost = rememberWindowSafeGlassOverlayHost()
     if (overlayHost != null && triggerBoundsInRoot != null) {
         RegisterInWindowGlassOverlay(
             host = overlayHost,
@@ -177,7 +263,9 @@ fun AnchoredInWindowGlassPopup(
             onDismissRequest = onDismissRequest,
             properties = PopupProperties(focusable = true)
         ) {
-            popupContent(null)
+            IsolateSeparateWindowOverlayLocals {
+                popupContent(null)
+            }
         }
     }
 }

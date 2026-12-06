@@ -103,6 +103,7 @@ import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.EuthopiarRadii
+import com.euthopiar.ui.theme.GlassSurfaceRole
 import com.euthopiar.ui.theme.ImdbGold
 import com.euthopiar.ui.theme.LiquidGlassVariant
 import com.euthopiar.ui.theme.LocalAmoledMode
@@ -1177,7 +1178,8 @@ fun SearchGlassToast(
                 .euthopiarGlassCard(
                     shape = ShapeCard,
                     hazeState = hazeState,
-                    useSpecularBrush = true
+                    useSpecularBrush = true,
+                    surfaceRole = GlassSurfaceRole.COMPACT_PILL
                 )
                 .padding(start = Dimens.spacing16, end = Dimens.spacing8, top = Dimens.spacing4, bottom = Dimens.spacing4)
         ) {

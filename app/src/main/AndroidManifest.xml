@@ -85,6 +85,21 @@
                 <data
                     android:scheme="euthopiar-tv"
                     android:host="pair" />
+                <data
+                    android:scheme="euthopiar"
+                    android:host="gift" />
+                <data
+                    android:scheme="Euthopiar"
+                    android:host="gift" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="euthopiar-gifts.sehgalvansh716.workers.dev"
+                    android:pathPrefix="/gift" />
             </intent-filter>
         </activity>
 

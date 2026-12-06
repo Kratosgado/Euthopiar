@@ -1,3 +1,20 @@
+![Euthopiar Mobile v1.7.0](https://raw.githubusercontent.com/TheARCreactorGUY/Euthopiar/main/screenshots/release_v1.7.0.jpg)
+
+## Euthopiar v1.7.0
+
+### Creator Gift Box, VIP Vault & BMAC Tiers
+- **Creator Gift Box & Secret Drops:** Unwrap exclusive creator gifts and redeem community drop codes synced cleanly to your Google account with signed receipt verification and clock-tamper protection.
+- **Buy Me a Coffee Supporter Tiers:** Added **Starter Drop** (`$1 or less`), **Curator Pick** (`$1.01–$5`), and **Full Vault Pass** (`$5+ / BMAC Member`) rewards, including an interactive Curator Pick selector and automatic all-access vault unlocking for Members & `$5+` supporters.
+- **One-Account Shift Perks:** Shift your active BMAC membership or donation perks between Google accounts anytime while keeping rewards active on one account at a time.
+- **Obsidian Liquid Glass Preview Stage:** Redesigned creator wardrobe lets you audition all **14 Collector Avatars** and **9 animated Pixel Art Scenes** (`Neon Skyline`, `Midnight Cinema`, `Starlight Arcade`, `Sunset Overdrive`, `Rooftop Cinema`, `Zen Courtyard`, `Midnight Tram`, `Ocean Observatory`, `Alpine Station`) live before unlocking.
+- **BMAC Supporters Wall:** Added a dedicated **BMAC Members & Donators Wall** celebrating community supporters with privacy-safe display names and tier badges.
+
+### UI Polish, Performance & Bug Fixes
+- **Zero-Lag Blur Dismissal:** Fixed the legacy post-dismiss background blur delay when closing dropdowns, popups, and dialogs across the app.
+- **Warm-Start Black Screen Fix:** Eliminated black-screen flashes when resuming Euthopiar from recents or background.
+- **Refreshed Profiles & Liquid Glass Refinement:** Added 8 redesigned default avatars, improved Profile Studio layout spacing, smooth item-removal physics, and TV Companion polish.
+---
+
 ## Euthopiar v1.6.0 Stable
 
 ### Ecosystem & TV Connect v2

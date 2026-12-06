@@ -4,9 +4,13 @@ import com.euthopiar.core.BuildConfig
 import com.euthopiar.core.network.DohDns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
@@ -32,6 +36,45 @@ class SupabaseRestClient(
         encodeDefaults = true
         explicitNulls = false
     }
+
+    // PostgREST rejects bulk array payloads with PGRST102 unless every object shares an identical key set.
+    // Using explicitNulls = true keeps nullable fields uniform across batch elements while also allowing null clearing.
+    private val writeJson = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = true
+    }
+
+    private fun normalizePostgrestObject(element: JsonObject): JsonObject {
+        if (!element.containsKey("updated_at")) return element
+        return JsonObject(element.filterKeys { it != "updated_at" })
+    }
+
+    internal fun <T> encodePostgrestObject(item: T, serializer: KSerializer<T>): String {
+        val raw = writeJson.encodeToJsonElement(serializer, item)
+        return if (raw is JsonObject) normalizePostgrestObject(raw).toString() else raw.toString()
+    }
+
+    internal fun <T> encodeUniformPostgrestBatch(items: List<T>, serializer: KSerializer<T>): JsonArray {
+        if (items.isEmpty()) return JsonArray(emptyList())
+        val objects = items.map { item ->
+            val raw = writeJson.encodeToJsonElement(serializer, item)
+            if (raw is JsonObject) normalizePostgrestObject(raw) else JsonObject(emptyMap())
+        }
+        val allKeys = LinkedHashSet<String>()
+        objects.forEach { obj -> allKeys.addAll(obj.keys) }
+        val normalized = objects.map { obj ->
+            if (obj.keys.size == allKeys.size && obj.keys.containsAll(allKeys)) {
+                obj
+            } else {
+                JsonObject(allKeys.associateWith { key -> obj[key] ?: JsonNull })
+            }
+        }
+        return JsonArray(normalized)
+    }
+
+    private fun <T> encodeUniformPostgrestBatchString(items: List<T>, serializer: KSerializer<T>): String =
+        encodeUniformPostgrestBatch(items, serializer).toString()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     private suspend fun buildAuthorizedRequest(builder: Request.Builder): Request.Builder {
@@ -47,7 +90,7 @@ class SupabaseRestClient(
 
     suspend fun upsertAccount(account: CloudUserAccount): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val body = json.encodeToString(account)
+            val body = encodePostgrestObject(account, CloudUserAccount.serializer())
             val request = buildAuthorizedRequest(
                 Request.Builder()
                     .url("$supabaseUrl/rest/v1/user_accounts?on_conflict=user_id")
@@ -72,23 +115,8 @@ class SupabaseRestClient(
 
     suspend fun upsertProfile(profile: CloudUserProfile): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val body = json.encodeToString(profile)
-            val request = buildAuthorizedRequest(
-                Request.Builder()
-                    .url("$supabaseUrl/rest/v1/profiles?on_conflict=user_id,profile_id")
-                    .header("Content-Type", "application/json")
-                    .header("Prefer", "resolution=merge-duplicates")
-                    .post(body.toRequestBody(jsonMediaType))
-            ).build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val err = response.body?.string() ?: ""
-                    android.util.Log.e("SupabaseRestClient", "Upsert profile failed [${response.code}]: $err")
-                    return@withContext Result.failure(IOException("Upsert profile failed [${response.code}]: $err"))
-                }
-                Result.success(Unit)
-            }
+            val body = encodePostgrestObject(profile, CloudUserProfile.serializer())
+            postProfilesWithSchemaFallback(body, "Upsert profile")
         } catch (e: Exception) {
             android.util.Log.e("SupabaseRestClient", "Upsert profile exception", e)
             Result.failure(e)
@@ -99,26 +127,50 @@ class SupabaseRestClient(
         if (profiles.isEmpty()) return@withContext Result.success(Unit)
         try {
             val deduped = profiles.associateBy { "${it.userId}::${it.profileId}" }.values.toList()
-            val body = json.encodeToString(deduped)
+            val body = encodeUniformPostgrestBatchString(deduped, CloudUserProfile.serializer())
+            postProfilesWithSchemaFallback(body, "Upsert profiles batch")
+        } catch (e: Exception) {
+            android.util.Log.e("SupabaseRestClient", "Upsert profiles batch exception", e)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun postProfilesWithSchemaFallback(bodyJson: String, label: String): Result<Unit> {
+        suspend fun executePost(payload: String): Pair<Int, String> {
             val request = buildAuthorizedRequest(
                 Request.Builder()
                     .url("$supabaseUrl/rest/v1/profiles?on_conflict=user_id,profile_id")
                     .header("Content-Type", "application/json")
                     .header("Prefer", "resolution=merge-duplicates")
-                    .post(body.toRequestBody(jsonMediaType))
+                    .post(payload.toRequestBody(jsonMediaType))
             ).build()
-
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val err = response.body?.string() ?: ""
-                    android.util.Log.e("SupabaseRestClient", "Upsert profiles batch failed [${response.code}]: $err")
-                    return@withContext Result.failure(IOException("Upsert profiles batch failed [${response.code}]: $err"))
-                }
-                Result.success(Unit)
+            return httpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string() ?: ""
+                if (response.isSuccessful) 200 to "" else response.code to raw
             }
-        } catch (e: Exception) {
-            android.util.Log.e("SupabaseRestClient", "Upsert profiles batch exception", e)
-            Result.failure(e)
+        }
+
+        val (code, err) = executePost(bodyJson)
+        if (code == 200) return Result.success(Unit)
+        if (code == 400 && err.contains("PGRST204") && err.contains("equipped_cosmetics")) {
+            val stripped = stripJsonKey(bodyJson, "equipped_cosmetics")
+            val (retryCode, retryErr) = executePost(stripped)
+            if (retryCode == 200) return Result.success(Unit)
+            android.util.Log.e("SupabaseRestClient", "$label failed after schema fallback [$retryCode]: $retryErr")
+            return Result.failure(IOException("$label failed [$retryCode]: $retryErr"))
+        }
+        android.util.Log.e("SupabaseRestClient", "$label failed [$code]: $err")
+        return Result.failure(IOException("$label failed [$code]: $err"))
+    }
+
+    private fun stripJsonKey(rawJson: String, keyToStrip: String): String {
+        val parsed = runCatching { json.parseToJsonElement(rawJson) }.getOrNull() ?: return rawJson
+        return when (parsed) {
+            is JsonObject -> JsonObject(parsed.filterKeys { it != keyToStrip }).toString()
+            is JsonArray -> JsonArray(parsed.map { el ->
+                if (el is JsonObject) JsonObject(el.filterKeys { it != keyToStrip }) else el
+            }).toString()
+            else -> rawJson
         }
     }
 
@@ -137,7 +189,12 @@ class SupabaseRestClient(
                     return@withContext Result.failure(IOException("Pull profiles failed [${response.code}]: $err"))
                 }
                 val raw = response.body?.string() ?: "[]"
-                val profiles = json.decodeFromString<List<CloudUserProfile>>(raw)
+                val arr = runCatching { json.parseToJsonElement(raw) as? JsonArray }.getOrNull()
+                val profiles = if (arr != null) {
+                    decodeCloudProfilesWithPresence(arr)
+                } else {
+                    json.decodeFromString<List<CloudUserProfile>>(raw)
+                }
                 Result.success(profiles)
             }
         } catch (e: Exception) {
@@ -221,8 +278,9 @@ class SupabaseRestClient(
                 .toList()
 
             // First try conflict-safe server RPC (handles clock skew & GREATEST position)
+            val uniformRows = encodeUniformPostgrestBatch(deduped, CloudPlaybackItem.serializer())
             val rpcPayload = buildJsonObject {
-                put("p_rows", json.encodeToJsonElement(deduped))
+                put("p_rows", uniformRows)
             }
             val rpcRequest = buildAuthorizedRequest(
                 Request.Builder()
@@ -238,7 +296,7 @@ class SupabaseRestClient(
             }
 
             // Fallback to direct REST upsert if RPC is unavailable
-            val body = json.encodeToString(deduped)
+            val body = uniformRows.toString()
             val request = buildAuthorizedRequest(
                 Request.Builder()
                     .url("$supabaseUrl/rest/v1/playback_history?on_conflict=user_id,profile_id,provider,media_id")
@@ -321,7 +379,7 @@ class SupabaseRestClient(
                 }
                 .values
                 .toList()
-            val body = json.encodeToString(deduped)
+            val body = encodeUniformPostgrestBatchString(deduped, CloudWatchlistItem.serializer())
             val request = buildAuthorizedRequest(
                 Request.Builder()
                     .url("$supabaseUrl/rest/v1/watchlist?on_conflict=user_id,profile_id,media_id")
@@ -404,7 +462,7 @@ class SupabaseRestClient(
                 }
                 .values
                 .toList()
-            val body = json.encodeToString(deduped)
+            val body = encodeUniformPostgrestBatchString(deduped, CloudPlaylist.serializer())
             val request = buildAuthorizedRequest(
                 Request.Builder()
                     .url("$supabaseUrl/rest/v1/user_playlists?on_conflict=user_id,profile_id,playlist_id")
@@ -485,8 +543,9 @@ class SupabaseRestClient(
                 .toList()
 
             // First try conflict-safe server RPC (enforces 60-second cooldown & deletion protection)
+            val uniformRows = encodeUniformPostgrestBatch(deduped, CloudUserAddon.serializer())
             val rpcPayload = buildJsonObject {
-                put("p_rows", json.encodeToJsonElement(deduped))
+                put("p_rows", uniformRows)
             }
             val rpcRequest = buildAuthorizedRequest(
                 Request.Builder()
@@ -502,7 +561,7 @@ class SupabaseRestClient(
             }
 
             // Fallback to direct REST upsert if RPC is unavailable
-            val body = json.encodeToString(deduped)
+            val body = uniformRows.toString()
             val request = buildAuthorizedRequest(
                 Request.Builder()
                     .url("$supabaseUrl/rest/v1/user_addons?on_conflict=user_id,manifest_url")
@@ -615,10 +674,26 @@ class SupabaseRestClient(
                 if (raw.isBlank() || raw == "null") {
                     return@withContext Result.success(CloudSyncBundle())
                 }
-                Result.success(json.decodeFromString<CloudSyncBundle>(raw))
+                val bundle = json.decodeFromString<CloudSyncBundle>(raw)
+                val profilesArr = runCatching {
+                    (json.parseToJsonElement(raw) as? JsonObject)?.get("profiles") as? JsonArray
+                }.getOrNull()
+                val resolvedProfiles = if (profilesArr != null) {
+                    decodeCloudProfilesWithPresence(profilesArr)
+                } else {
+                    bundle.profiles
+                }
+                Result.success(bundle.copy(profiles = resolvedProfiles))
             }
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
+
+    private fun decodeCloudProfilesWithPresence(profilesArray: JsonArray): List<CloudUserProfile> =
+        profilesArray.map { element ->
+            val obj = element as? JsonObject
+            val decoded = json.decodeFromJsonElement(CloudUserProfile.serializer(), element)
+            decoded.copy(hasRemoteEquippedCosmetics = obj?.containsKey("equipped_cosmetics") == true)
+        }
 }

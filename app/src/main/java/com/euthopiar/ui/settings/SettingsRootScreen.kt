@@ -94,6 +94,8 @@ fun SettingsRootScreen(
     val tvConnectionState by tvManager.connectionState.collectAsState()
     val tvConnectedDevice by tvManager.connectedTv.collectAsState()
     val tvSavedDevice by tvManager.savedTv.collectAsState()
+    val giftManager = remember(context) { com.euthopiar.data.gifts.GiftManager.getInstance(context) }
+    val unopenedGiftsCount by giftManager.unopenedGiftsCount.collectAsState()
 
     val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
@@ -282,73 +284,87 @@ fun SettingsRootScreen(
                     ) {
                         SettingsRowHairline()
 
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .settingsPressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleCard,
-                                    role = Role.Button,
-                                    onClickLabel = "Switch or manage accounts",
-                                    onClick = { showProfileSheet = true }
-                                )
-                                .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16)
-                                .tvFocusable(shape = ShapeM),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clip(ShapeM)
                         ) {
-                            AvatarWithThinRing(
-                                avatarId = activeProfile.avatarId,
-                                avatarSize = 50.dp,
-                                ringGap = Dimens.spacing4,
-                                ringBorderWidth = Dimens.HairlineWidth,
-                                ringColor = Color.White.copy(alpha = 0.30f)
+                            com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                                bannerKey = activeProfile.equippedPixelBannerKey(),
+                                topScrimAlpha = 0.45f,
+                                bottomScrimAlpha = 0.72f,
+                                horizontalLeftScrimAlpha = 0.62f,
+                                modifier = Modifier.matchParentSize()
                             )
 
-                            Spacer(modifier = Modifier.width(Dimens.spacing16))
-
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                                ) {
-                                    Text(
-                                        text = activeProfile.name,
-                                        style = AppTypography.titleMedium.copy(
-                                            fontWeight = FontWeight.Medium,
-                                            color = EuthopiarColors.TextWhite96
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .settingsPressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCard,
+                                        role = Role.Button,
+                                        onClickLabel = "Switch or manage accounts",
+                                        onClick = { showProfileSheet = true }
                                     )
+                                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16)
+                                    .tvFocusable(shape = ShapeM),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AvatarWithThinRing(
+                                    avatarId = activeProfile.avatarId,
+                                    avatarSize = 50.dp,
+                                    ringGap = Dimens.spacing4,
+                                    ringBorderWidth = Dimens.HairlineWidth,
+                                    ringColor = Color.White.copy(alpha = 0.30f)
+                                )
 
-                                    ProfileGlassChip(
-                                        text = if (activeProfile.isKids) "Kids" else activeProfile.type.displayName,
-                                        showLockIcon = activeProfile.isPinLocked
+                                Spacer(modifier = Modifier.width(Dimens.spacing16))
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                                    ) {
+                                        Text(
+                                            text = activeProfile.name,
+                                            style = AppTypography.titleMedium.copy(
+                                                fontWeight = FontWeight.Medium,
+                                                color = EuthopiarColors.TextWhite96
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+
+                                        ProfileGlassChip(
+                                            text = if (activeProfile.isKids) "Kids" else activeProfile.type.displayName,
+                                            showLockIcon = activeProfile.isPinLocked
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(Dimens.spacing4))
+
+                                    Text(
+                                        text = "Switch or manage accounts",
+                                        style = AppGlassTypography.caption,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(Dimens.spacing4))
+                                Spacer(modifier = Modifier.width(Dimens.spacing12))
 
-                                Text(
-                                    text = "Switch or manage accounts",
-                                    style = AppGlassTypography.caption,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                ProfileGlassPill(
+                                    text = "Switch",
+                                    onClick = { showProfileSheet = true },
+                                    visualHeight = 32.dp,
+                                    horizontalPadding = Dimens.spacing16,
+                                    fontSize = 13
                                 )
                             }
-
-                            Spacer(modifier = Modifier.width(Dimens.spacing12))
-
-                            ProfileGlassPill(
-                                text = "Switch",
-                                onClick = { showProfileSheet = true },
-                                visualHeight = 32.dp,
-                                horizontalPadding = Dimens.spacing16,
-                                fontSize = 13
-                            )
                         }
 
                         SettingsRowHairline()
@@ -473,6 +489,46 @@ fun SettingsRootScreen(
                                     )
                                     onNavigateToPage(SettingsPage.Plugins.route)
                                 }
+                            )
+                        }
+                        SettingsRowHairline()
+                    }
+
+                    item(key = "row_gifts") {
+                        Box(
+                            modifier = Modifier.gpuStaggeredEntrance(
+                                key = "row_gifts",
+                                index = 6,
+                                revealedKeys = revealedKeys
+                            )
+                        ) {
+                            SettingsHairlineRow(
+                                title = SettingsPage.Gifts.title,
+                                subtitle = if (unopenedGiftsCount > 0) {
+                                    "$unopenedGiftsCount gift waiting to unwrap"
+                                } else {
+                                    SettingsPage.Gifts.subtitle
+                                },
+                                icon = SettingsPage.Gifts.icon,
+                                onClick = { onNavigateToPage(SettingsPage.Gifts.route) }
+                            )
+                        }
+                        SettingsRowHairline()
+                    }
+
+                    item(key = "row_supporters") {
+                        Box(
+                            modifier = Modifier.gpuStaggeredEntrance(
+                                key = "row_supporters",
+                                index = 6,
+                                revealedKeys = revealedKeys
+                            )
+                        ) {
+                            SettingsHairlineRow(
+                                title = SettingsPage.Supporters.title,
+                                subtitle = SettingsPage.Supporters.subtitle,
+                                icon = SettingsPage.Supporters.icon,
+                                onClick = { onNavigateToPage(SettingsPage.Supporters.route) }
                             )
                         }
                         SettingsRowHairline()

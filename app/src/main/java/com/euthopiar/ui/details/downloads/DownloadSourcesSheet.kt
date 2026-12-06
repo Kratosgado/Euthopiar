@@ -366,21 +366,24 @@ fun DownloadSourcesSheet(
         },
         modifier = modifier
     ) {
-        ApplyWindowBlurEffect(enabled = uiBlurEnabled)
-        EditorialDownloadContent(
-            title = subtitleText,
-            allStreams = availableStreams,
-            isLoading = streamsUiState.isAnyLoading && availableStreams.isEmpty(),
-            isError = streamsUiState.emptyStateReason == StreamsEmptyStateReason.StreamFetchFailed && availableStreams.isEmpty(),
-            activeDownloadStreamId = activeDownloadStreamId,
-            activeDownloadState = activeDownloadState,
-            runtimeMinutes = runtimeMin,
-            isAnyLoading = streamsUiState.isAnyLoading,
-            showP2pTab = p2pEnabled || hasActiveDebrid,
-            onDownloadClick = handleStreamDownload,
-            onLongClick = onLongClickCopy,
-            onRetry = onRetry
-        )
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+            val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(sheetState)
+            ApplyWindowBlurEffect(enabled = uiBlurEnabled, dismissing = isDismissingSheet)
+            EditorialDownloadContent(
+                title = subtitleText,
+                allStreams = availableStreams,
+                isLoading = streamsUiState.isAnyLoading && availableStreams.isEmpty(),
+                isError = streamsUiState.emptyStateReason == StreamsEmptyStateReason.StreamFetchFailed && availableStreams.isEmpty(),
+                activeDownloadStreamId = activeDownloadStreamId,
+                activeDownloadState = activeDownloadState,
+                runtimeMinutes = runtimeMin,
+                isAnyLoading = streamsUiState.isAnyLoading,
+                showP2pTab = p2pEnabled || hasActiveDebrid,
+                onDownloadClick = handleStreamDownload,
+                onLongClick = onLongClickCopy,
+                onRetry = onRetry
+            )
+        }
     }
 
     if (insufficientStorageData != null) {

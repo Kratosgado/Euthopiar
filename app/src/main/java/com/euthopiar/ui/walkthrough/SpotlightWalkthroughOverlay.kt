@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -79,6 +80,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.euthopiar.ui.components.LocalHazeMaxSourceZIndex
+import com.euthopiar.ui.components.registerAsOverlayHazeSource
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
@@ -230,17 +233,19 @@ fun SpotlightWalkthroughOverlay(
         }
     }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .zIndex(9999f)
-            .graphicsLayer {
-                alpha = overlayAlpha
-            }
-            .onGloballyPositioned { coords ->
-                overlayPositionInRoot = coords.positionInRoot()
-            }
-    ) {
+    CompositionLocalProvider(LocalHazeMaxSourceZIndex provides 6f) {
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxSize()
+                .zIndex(9999f)
+                .registerAsOverlayHazeSource(hazeState = hazeState, zIndex = 6f)
+                .graphicsLayer {
+                    alpha = overlayAlpha
+                }
+                .onGloballyPositioned { coords ->
+                    overlayPositionInRoot = coords.positionInRoot()
+                }
+        ) {
         val screenHeightPx = constraints.maxHeight.toFloat()
         val target = activeTarget
 
@@ -548,6 +553,7 @@ fun SpotlightWalkthroughOverlay(
                 }
             }
         }
+    }
     }
 }
 

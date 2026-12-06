@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -173,6 +174,7 @@ fun ProfileManagementSheet(
             decorFitsSystemWindows = false
         )
     ) {
+        com.euthopiar.ui.components.RegisterSeparateOverlayWindow()
         Box(
             modifier = modifier
                 .fillMaxSize()
@@ -199,7 +201,19 @@ fun ProfileManagementSheet(
                             }
                         } else Modifier
                     )
-            )
+            ) {
+                val activeBannerKey = activeProfile.equippedPixelBannerKey()
+                if (!activeBannerKey.isNullOrBlank()) {
+                    com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                        bannerKey = activeBannerKey,
+                        topScrimAlpha = 0.62f,
+                        bottomScrimAlpha = 0.86f,
+                        horizontalLeftScrimAlpha = 0.72f,
+                        showBottomAccentHairline = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
             val windowDims = rememberWindowDimensions()
             Column(
                 modifier = Modifier
@@ -207,7 +221,7 @@ fun ProfileManagementSheet(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // 1. Top Area: Headline "Who's watching?" + "Done" glass pill
+                // 1. Top Area: Centered headline "Who's watching?"
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -215,66 +229,26 @@ fun ProfileManagementSheet(
                         .padding(top = if (windowDims.isCompactHeight) Dimens.spacing12 else Dimens.spacing20),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .widthIn(max = Dimens.maxContentWidth)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = headlineAlpha },
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .graphicsLayer { alpha = headlineAlpha }
-                        ) {
-                            if (windowDims.isCompactHeight) {
-                                Text(
-                                    text = "Who's watching?",
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 26.sp,
-                                        lineHeight = 28.sp,
-                                        letterSpacing = (-0.02).sp,
-                                        color = Color.White
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Text(
-                                    text = "Who's",
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 40.sp,
-                                        lineHeight = 40.sp,
-                                        letterSpacing = (-0.03).sp,
-                                        color = Color.White
-                                    ),
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = "watching?",
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 40.sp,
-                                        lineHeight = 40.sp,
-                                        letterSpacing = (-0.03).sp,
-                                        color = Color.White
-                                    ),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        ProfileGlassPill(
-                            text = "Done",
-                            onClick = ::animateDismiss,
-                            visualHeight = 36.dp,
-                            horizontalPadding = Dimens.spacing16,
-                            fontSize = 13
+                        Text(
+                            text = "Who's watching?",
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = if (windowDims.isCompactHeight) 26.sp else 32.sp,
+                                lineHeight = if (windowDims.isCompactHeight) 28.sp else 36.sp,
+                                letterSpacing = (-0.02).sp,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -606,7 +580,13 @@ fun ProfileManagementSheet(
                 editingProfile = null
                 isCreatingNew = false
             },
-            onSave = { name, avatarId, role, isKids, plainPin, pinHash ->
+            onSave = { name, avatarId, role, isKids, plainPin, pinHash, pixelBannerKey ->
+                val baseCosmetics = editingProfile?.equippedCosmetics?.toMutableMap() ?: mutableMapOf()
+                if (pixelBannerKey.isNullOrBlank()) {
+                    baseCosmetics.remove("pixel_banner")
+                } else {
+                    baseCosmetics["pixel_banner"] = pixelBannerKey
+                }
                 if (editingProfile != null) {
                     val updated = editingProfile!!.copy(
                         name = name,
@@ -616,7 +596,8 @@ fun ProfileManagementSheet(
                         isKids = isKids,
                         pin = plainPin,
                         pinHash = pinHash,
-                        isLocked = !pinHash.isNullOrBlank() || !plainPin.isNullOrBlank()
+                        isLocked = !pinHash.isNullOrBlank() || !plainPin.isNullOrBlank(),
+                        equippedCosmetics = baseCosmetics
                     )
                     profileManager.updateProfile(updated)
                 } else {
@@ -626,7 +607,8 @@ fun ProfileManagementSheet(
                         pin = plainPin,
                         pinHash = pinHash,
                         isKids = isKids,
-                        type = role
+                        type = role,
+                        equippedCosmetics = baseCosmetics
                     )
                 }
                 editingProfile = null

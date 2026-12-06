@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Replay10
@@ -202,6 +203,8 @@ fun TvCompanionPanel(
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var isActionError by remember { mutableStateOf(false) }
     var isSendingHandoff by remember { mutableStateOf(false) }
+    var isPushingAddons by remember { mutableStateOf(false) }
+    var isPushingDebrid by remember { mutableStateOf(false) }
 
     LaunchedEffect(preselectedTv) {
         if (preselectedTv != null) {
@@ -212,8 +215,10 @@ fun TvCompanionPanel(
     }
 
     LaunchedEffect(savedTv) {
-        if (hostInput.isBlank() && savedTv != null) {
-            hostInput = "${savedTv!!.host}:${savedTv!!.port}"
+        savedTv?.let { tv ->
+            if (hostInput.isBlank()) {
+                hostInput = "${tv.host}:${tv.port}"
+            }
         }
     }
 
@@ -255,8 +260,9 @@ fun TvCompanionPanel(
                         val playRes = tvManager.playOnTv(pendingHandoff)
                         playRes.fold(
                             onSuccess = {
-                                actionFeedback = "Paired & playing on ${tv.name}"
-                                onShowMessage?.invoke(actionFeedback!!)
+                                val msg = "Paired & playing on ${tv.name}"
+                                actionFeedback = msg
+                                onShowMessage?.invoke(msg)
                                 onHandoffSent?.invoke()
                             },
                             onFailure = { err ->
@@ -265,8 +271,9 @@ fun TvCompanionPanel(
                             }
                         )
                     } else {
-                        actionFeedback = "Paired with ${tv.name}"
-                        onShowMessage?.invoke(actionFeedback!!)
+                        val msg = "Paired with ${tv.name}"
+                        actionFeedback = msg
+                        onShowMessage?.invoke(msg)
                     }
                 },
                 onFailure = { err ->
@@ -288,7 +295,8 @@ fun TvCompanionPanel(
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
     ) {
         AnimatedContent(
-            targetState = activeRemoteTv != null,
+            targetState = activeRemoteTv,
+            contentKey = { it != null },
             transitionSpec = {
                 if (reduceMotion) {
                     EnterTransition.None.togetherWith(ExitTransition.None)
@@ -298,8 +306,8 @@ fun TvCompanionPanel(
                 }
             },
             label = "tvCompanionViewMode"
-        ) { inRemoteMode ->
-            if (!inRemoteMode) {
+        ) { targetTv ->
+            if (targetTv == null) {
                 TvPairingView(
                     pendingHandoff = pendingHandoff,
                     discoveredTvs = discoveredTvs,
@@ -354,8 +362,9 @@ fun TvCompanionPanel(
                                     playRes.fold(
                                         onSuccess = {
                                             isActionError = false
-                                            actionFeedback = "Playing \"${pendingHandoff.title}\" on ${savedTv?.name ?: "TV"}"
-                                            onShowMessage?.invoke(actionFeedback!!)
+                                            val msg = "Playing \"${pendingHandoff.title}\" on ${savedTv?.name ?: "TV"}"
+                                            actionFeedback = msg
+                                            onShowMessage?.invoke(msg)
                                             onHandoffSent?.invoke()
                                         },
                                         onFailure = { err ->
@@ -371,14 +380,18 @@ fun TvCompanionPanel(
                         }
                     },
                     onForgetSaved = {
+                        val tvName = savedTv?.name ?: "TV"
                         tvManager.disconnect(forgetSaved = true)
                         selectedTv = null
                         hostInput = ""
                         pinInput = ""
+                        isActionError = false
+                        val msg = "Forgot $tvName"
+                        actionFeedback = msg
+                        onShowMessage?.invoke(msg)
                     }
                 )
             } else {
-                val targetTv = activeRemoteTv!!
                 TvRemoteControlView(
                     tv = targetTv,
                     isReconnecting = connectionState == TvConnectionState.RECONNECTING,
@@ -388,6 +401,8 @@ fun TvCompanionPanel(
                     availableEpisodes = availableEpisodes,
                     episodePlaybackMap = episodePlaybackMap,
                     isSendingHandoff = isSendingHandoff,
+                    isPushingAddons = isPushingAddons,
+                    isPushingDebrid = isPushingDebrid,
                     onSendCommand = { cmd -> tvManager.sendCommandAsync(cmd) },
                     onSetRemoteMode = { tvManager.setRemoteMode(it) },
                     onSendHandoff = { handoff ->
@@ -401,12 +416,13 @@ fun TvCompanionPanel(
                                     isActionError = false
                                     try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
                                     val epTag = TvCompanionProtocol.formatEpisodeTag(handoff.seasonNumber, handoff.episodeNumber)
-                                    actionFeedback = if (epTag != null) {
+                                    val msg = if (epTag != null) {
                                         "Playing $epTag on ${targetTv.name}"
                                     } else {
                                         "Playing \"${handoff.title}\" on ${targetTv.name}"
                                     }
-                                    onShowMessage?.invoke(actionFeedback!!)
+                                    actionFeedback = msg
+                                    onShowMessage?.invoke(msg)
                                     onHandoffSent?.invoke()
                                 },
                                 onFailure = { err ->
@@ -418,20 +434,41 @@ fun TvCompanionPanel(
                     },
                     onPushConfig = { addons, debrid ->
                         coroutineScope.launch {
-                            val res = tvManager.pushConfigToTv(includeAddons = addons, includeDebridKeys = debrid)
-                            isActionError = res.isFailure
-                            actionFeedback = res.getOrElse { it.message ?: "Sync failed" }
-                            onShowMessage?.invoke(actionFeedback!!)
+                            if (addons) isPushingAddons = true
+                            if (debrid) isPushingDebrid = true
+                            try {
+                                val res = tvManager.pushConfigToTv(includeAddons = addons, includeDebridKeys = debrid)
+                                isActionError = res.isFailure
+                                val msg = res.getOrElse { it.message ?: "Sync failed" }
+                                actionFeedback = msg
+                                onShowMessage?.invoke(msg)
+                            } finally {
+                                isPushingAddons = false
+                                isPushingDebrid = false
+                            }
                         }
                     },
                     onSwitchTv = { showSwitchTvPairing = true },
                     onDisconnect = {
+                        val tvName = activeRemoteTv?.name ?: savedTv?.name ?: "TV"
                         tvManager.disconnect(forgetSaved = false)
                         showSwitchTvPairing = false
+                        isActionError = false
+                        val msg = "Disconnected from $tvName"
+                        actionFeedback = msg
+                        onShowMessage?.invoke(msg)
                     },
                     onForgetTv = {
+                        val tvName = activeRemoteTv?.name ?: savedTv?.name ?: "TV"
                         tvManager.disconnect(forgetSaved = true)
                         showSwitchTvPairing = false
+                        selectedTv = null
+                        hostInput = ""
+                        pinInput = ""
+                        isActionError = false
+                        val msg = "Forgot $tvName"
+                        actionFeedback = msg
+                        onShowMessage?.invoke(msg)
                     }
                 )
             }
@@ -960,6 +997,8 @@ private fun TvRemoteControlView(
     availableEpisodes: List<EpisodeItem>,
     episodePlaybackMap: Map<Pair<Int, Int>, PlaybackHistoryEntity>,
     isSendingHandoff: Boolean,
+    isPushingAddons: Boolean,
+    isPushingDebrid: Boolean,
     onSendCommand: (TvRemoteCommand) -> Unit,
     onSetRemoteMode: (TvRemoteMode) -> Unit,
     onSendHandoff: (TvHandoffPayload) -> Unit,
@@ -975,8 +1014,6 @@ private fun TvRemoteControlView(
     var autoShownForInput by remember { mutableStateOf(false) }
     var showSetupDrawer by remember { mutableStateOf(false) }
     var keyboardText by remember { mutableStateOf("") }
-    var isPushingAddons by remember { mutableStateOf(false) }
-    var isPushingDebrid by remember { mutableStateOf(false) }
 
     LaunchedEffect(inputFocusedOnTv) {
         if (inputFocusedOnTv && !autoShownForInput) {
@@ -987,31 +1024,18 @@ private fun TvRemoteControlView(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "tvStatusPulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
-        label = "pulseAlpha"
-    )
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
     ) {
-        // 1. Compact Header Row (Status + Name + Keyboard & Setup icons)
+        // 1. Compact Header Row (Status + Name + Keyboard, Setup & 1-Tap Disconnect icons)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(Dimens.spacing8)
-                    .graphicsLayer { alpha = if (isReconnecting && !reduceMotion) pulseAlpha else 1f }
-                    .clip(CircleShape)
-                    .background(if (isReconnecting) Warning else EuthopiarColors.Success)
-            )
+            TvConnectionStatusDot(isReconnecting = isReconnecting)
+            Spacer(modifier = Modifier.width(Dimens.spacing4))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = tv.name,
@@ -1065,6 +1089,12 @@ private fun TvRemoteControlView(
                     showSetupDrawer = !showSetupDrawer
                     if (showSetupDrawer) showKeyboardBar = false
                 }
+            )
+
+            HeaderIconCircleButton(
+                icon = Icons.Outlined.LinkOff,
+                contentDescription = "Disconnect TV",
+                onClick = onDisconnect
             )
         }
 
@@ -1167,11 +1197,7 @@ private fun TvRemoteControlView(
                         label = "Push addons",
                         enabled = !busy,
                         isLoading = isPushingAddons,
-                        onClick = {
-                            isPushingAddons = true
-                            onPushConfig(true, false)
-                            isPushingAddons = false
-                        },
+                        onClick = { onPushConfig(true, false) },
                         modifier = Modifier.weight(1f)
                     )
                     RemoteActionPill(
@@ -1179,11 +1205,7 @@ private fun TvRemoteControlView(
                         label = "Push Debrid",
                         enabled = !busy,
                         isLoading = isPushingDebrid,
-                        onClick = {
-                            isPushingDebrid = true
-                            onPushConfig(false, true)
-                            isPushingDebrid = false
-                        },
+                        onClick = { onPushConfig(false, true) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1209,115 +1231,128 @@ private fun TvRemoteControlView(
 
         // 4. Compact Now Playing Strip (when TV is playing)
         val activeTitle = nowPlaying?.title?.takeIf { it.isNotBlank() }
+        var lastNowPlaying by remember { mutableStateOf<com.euthopiar.data.tv.TvNowPlayingState?>(null) }
         if (activeTitle != null && nowPlaying != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(EuthopiarColors.SurfaceSubtle)
-                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
-                    .padding(Dimens.spacing12),
-                verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            lastNowPlaying = nowPlaying
+        }
+
+        AnimatedVisibility(
+            visible = activeTitle != null && nowPlaying != null,
+            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) + expandVertically(),
+            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit, easing = Motion.EaseOutQuint)) + shrinkVertically()
+        ) {
+            val np = lastNowPlaying
+            val npTitle = np?.title?.takeIf { it.isNotBlank() }
+            if (np != null && npTitle != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ShapeM)
+                        .background(EuthopiarColors.SurfaceSubtle)
+                        .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
+                        .padding(Dimens.spacing12),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)) {
-                        Text(
-                            text = activeTitle,
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = Color.White
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val epLine = TvCompanionProtocol.formatEpisodeTag(nowPlaying.seasonNumber, nowPlaying.episodeNumber)
-                        if (epLine != null || !nowPlaying.episodeTitle.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)) {
                             Text(
-                                text = listOfNotNull(epLine, nowPlaying.episodeTitle?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                                style = AppGlassTypography.caption.tabularNumbers(),
+                                text = npTitle,
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = Color.White
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val epLine = TvCompanionProtocol.formatEpisodeTag(np.seasonNumber, np.episodeNumber)
+                            if (epLine != null || !np.episodeTitle.isNullOrBlank()) {
+                                Text(
+                                    text = listOfNotNull(epLine, np.episodeTitle?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                                    style = AppGlassTypography.caption.tabularNumbers(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                    }
-                    if (nowPlaying.durationMs > 0L) {
-                        Text(
-                            text = "${formatTimecode(nowPlaying.positionMs)} / ${formatTimecode(nowPlaying.durationMs)}",
-                            style = AppGlassTypography.caption.copy(fontSize = 11.sp).tabularNumbers()
-                        )
-                    }
-                }
-
-                if (nowPlaying.durationMs > 0L) {
-                    val fraction = (nowPlaying.positionMs.toFloat() / nowPlaying.durationMs.toFloat()).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        if (fraction > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp)
-                                    .graphicsLayer {
-                                        scaleX = fraction
-                                        transformOrigin = TransformOrigin(0f, 0.5f)
-                                    }
-                                    .clip(CircleShape)
-                                    .background(Color.White)
+                        if (np.durationMs > 0L) {
+                            Text(
+                                text = "${formatTimecode(np.positionMs)} / ${formatTimecode(np.durationMs)}",
+                                style = AppGlassTypography.caption.copy(fontSize = 11.sp).tabularNumbers()
                             )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val hasEp = nowPlaying.seasonNumber != null && nowPlaying.episodeNumber != null
-                    if (hasEp) {
-                        MiniTransportButton(
-                            icon = Icons.Outlined.SkipPrevious,
-                            contentDescription = "Previous episode",
-                            onClick = { onSendCommand(TvRemoteCommand("prev_episode")) },
-                            modifier = Modifier.weight(1f)
-                        )
+                    if (np.durationMs > 0L) {
+                        val fraction = (np.positionMs.toFloat() / np.durationMs.toFloat()).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                        ) {
+                            if (fraction > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp)
+                                        .graphicsLayer {
+                                            scaleX = fraction
+                                            transformOrigin = TransformOrigin(0f, 0.5f)
+                                        }
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                            }
+                        }
                     }
-                    MiniTransportButton(
-                        icon = Icons.Outlined.Replay10,
-                        contentDescription = "Rewind 10 seconds",
-                        onClick = { onSendCommand(TvRemoteCommand("seek_relative", valueMs = -10_000L)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    MiniTransportButton(
-                        icon = Icons.Outlined.Stop,
-                        contentDescription = "Stop",
-                        onClick = { onSendCommand(TvRemoteCommand("stop")) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    MiniTransportButton(
-                        icon = Icons.Outlined.Forward10,
-                        contentDescription = "Forward 10 seconds",
-                        onClick = { onSendCommand(TvRemoteCommand("seek_relative", valueMs = 10_000L)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (hasEp) {
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val hasEp = np.seasonNumber != null && np.episodeNumber != null
+                        if (hasEp) {
+                            MiniTransportButton(
+                                icon = Icons.Outlined.SkipPrevious,
+                                contentDescription = "Previous episode",
+                                onClick = { onSendCommand(TvRemoteCommand("prev_episode")) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         MiniTransportButton(
-                            icon = Icons.Outlined.SkipNext,
-                            contentDescription = "Next episode",
-                            onClick = { onSendCommand(TvRemoteCommand("next_episode")) },
+                            icon = Icons.Outlined.Replay10,
+                            contentDescription = "Rewind 10 seconds",
+                            onClick = { onSendCommand(TvRemoteCommand("seek_relative", valueMs = -10_000L)) },
                             modifier = Modifier.weight(1f)
                         )
+                        MiniTransportButton(
+                            icon = Icons.Outlined.Stop,
+                            contentDescription = "Stop",
+                            onClick = { onSendCommand(TvRemoteCommand("stop")) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        MiniTransportButton(
+                            icon = Icons.Outlined.Forward10,
+                            contentDescription = "Forward 10 seconds",
+                            onClick = { onSendCommand(TvRemoteCommand("seek_relative", valueMs = 10_000L)) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (hasEp) {
+                            MiniTransportButton(
+                                icon = Icons.Outlined.SkipNext,
+                                contentDescription = "Next episode",
+                                onClick = { onSendCommand(TvRemoteCommand("next_episode")) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -1334,24 +1369,33 @@ private fun TvRemoteControlView(
                 onModeSelected = onSetRemoteMode
             )
 
-            AnimatedContent(
-                targetState = remoteMode,
-                transitionSpec = {
-                    if (reduceMotion) EnterTransition.None.togetherWith(ExitTransition.None)
-                    else fadeIn(tween(Motion.DurationEnter)) togetherWith fadeOut(tween(Motion.DurationExit))
-                },
-                label = "navSurfaceSwitch"
-            ) { mode ->
-                if (mode == TvRemoteMode.DPAD) {
-                    SculptedCircularDPad(
-                        onDirection = { cmd -> onSendCommand(TvRemoteCommand(cmd)) },
-                        onSelect = { onSendCommand(TvRemoteCommand("dpad_center")) }
-                    )
-                } else {
-                    GestureTrackpadSurface(
-                        onDirection = { cmd -> onSendCommand(TvRemoteCommand(cmd)) },
-                        onSelect = { onSendCommand(TvRemoteCommand("dpad_center")) }
-                    )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(232.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = remoteMode,
+                    contentAlignment = Alignment.Center,
+                    transitionSpec = {
+                        if (reduceMotion) EnterTransition.None.togetherWith(ExitTransition.None)
+                        else fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint))
+                            .togetherWith(fadeOut(tween(Motion.DurationExit, easing = Motion.EaseOutQuint)))
+                    },
+                    label = "navSurfaceSwitch"
+                ) { mode ->
+                    if (mode == TvRemoteMode.DPAD) {
+                        SculptedCircularDPad(
+                            onDirection = { cmd -> onSendCommand(TvRemoteCommand(cmd)) },
+                            onSelect = { onSendCommand(TvRemoteCommand("dpad_center")) }
+                        )
+                    } else {
+                        GestureTrackpadSurface(
+                            onDirection = { cmd -> onSendCommand(TvRemoteCommand(cmd)) },
+                            onSelect = { onSendCommand(TvRemoteCommand("dpad_center")) }
+                        )
+                    }
                 }
             }
         }
@@ -1418,6 +1462,30 @@ private fun TvRemoteControlView(
             )
         }
     }
+}
+
+@Composable
+private fun TvConnectionStatusDot(isReconnecting: Boolean) {
+    val reduceMotion = LocalReduceMotion.current
+    val alpha = if (isReconnecting && !reduceMotion) {
+        val pulseTransition = rememberInfiniteTransition(label = "tvStatusPulse")
+        val animatedAlpha by pulseTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+            label = "pulseAlpha"
+        )
+        animatedAlpha
+    } else {
+        1f
+    }
+    Box(
+        modifier = Modifier
+            .size(Dimens.spacing8)
+            .graphicsLayer { this.alpha = alpha }
+            .clip(CircleShape)
+            .background(if (isReconnecting) Warning else EuthopiarColors.Success)
+    )
 }
 
 @Composable

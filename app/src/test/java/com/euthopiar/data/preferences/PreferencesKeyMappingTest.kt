@@ -96,6 +96,82 @@ class PreferencesKeyMappingTest {
 
         val uiBlurEnabled = repository.uiBlurEnabled.first()
         assertTrue(uiBlurEnabled)
+
+        val glassStyle = repository.glassStyle.first()
+        assertEquals(GlassStyle.LIQUID, glassStyle)
+    }
+
+    @Test
+    fun testLiquidGlassAndBlurDefaultEvenWhenPreV170PrefsExistAndAllowPostUpgradeChange() = runBlocking {
+        // Fresh or pre-migration (null / legacy frosted) always resolves to Liquid Glass + blur ON
+        assertEquals(GlassStyle.LIQUID, GlassStyle.fromId(null))
+        assertEquals(
+            GlassStyle.LIQUID,
+            PreferencesRepository.resolveGlassStylePreference(
+                storedStyleId = GlassStyle.FROSTED.id,
+                migratedToV170Default = false
+            )
+        )
+        assertTrue(
+            PreferencesRepository.resolveUiBlurEnabledPreference(
+                storedBlurEnabled = false,
+                migratedToV170Default = false
+            )
+        )
+
+        // Pre-1.7.0 cloud backups promote to Liquid Glass + blur ON
+        assertEquals(
+            GlassStyle.LIQUID,
+            PreferencesRepository.resolveSyncableGlassStyle(
+                incomingStyleId = GlassStyle.FROSTED.id,
+                incomingEpoch = null
+            )
+        )
+        assertEquals(
+            true,
+            PreferencesRepository.resolveSyncableUiBlurEnabled(
+                incomingBlurEnabled = false,
+                incomingEpoch = null
+            )
+        )
+
+        // Post-1.7.0 choices (explicit toggle or 1.7.0 cloud epoch) are preserved
+        assertEquals(
+            GlassStyle.FROSTED,
+            PreferencesRepository.resolveGlassStylePreference(
+                storedStyleId = GlassStyle.FROSTED.id,
+                migratedToV170Default = true
+            )
+        )
+        assertEquals(
+            GlassStyle.FROSTED,
+            PreferencesRepository.resolveSyncableGlassStyle(
+                incomingStyleId = GlassStyle.FROSTED.id,
+                incomingEpoch = PreferencesRepository.LIQUID_GLASS_DEFAULT_EPOCH
+            )
+        )
+        assertEquals(
+            false,
+            PreferencesRepository.resolveSyncableUiBlurEnabled(
+                incomingBlurEnabled = false,
+                incomingEpoch = PreferencesRepository.LIQUID_GLASS_DEFAULT_EPOCH
+            )
+        )
+
+        // Repository one-time migration + subsequent manual toggle round-trip
+        repository.ensureLiquidGlassDefaultV170()
+        assertEquals(GlassStyle.LIQUID, repository.glassStyle.first())
+        assertTrue(repository.uiBlurEnabled.first())
+
+        repository.setGlassStyle(GlassStyle.FROSTED)
+        assertEquals(GlassStyle.FROSTED, repository.glassStyle.first())
+        // Re-running migration does NOT clobber post-1.7.0 user preference
+        assertFalse(repository.ensureLiquidGlassDefaultV170())
+        assertEquals(GlassStyle.FROSTED, repository.glassStyle.first())
+
+        // Restore Liquid default cleanly for downstream tests
+        repository.setGlassStyle(GlassStyle.LIQUID)
+        assertEquals(GlassStyle.LIQUID, repository.glassStyle.first())
     }
 
     @Test

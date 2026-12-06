@@ -769,7 +769,7 @@ fun PluginsInstallStatusDialog(
             usePlatformDefaultWidth = false
         )
     ) {
-        ApplyWindowBlurEffect(enabled = uiBlurEnabled, blurRadiusPx = 48)
+        ApplyWindowBlurEffect(enabled = uiBlurEnabled, blurRadiusPx = 48, dismissing = !dialogVisible)
         Box(
             modifier = Modifier
                 .fillMaxSize()

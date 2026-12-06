@@ -10,8 +10,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +54,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -133,18 +136,29 @@ fun SculptedCircularDPad(
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     val coroutineScope = rememberCoroutineScope()
 
-    val outerDiameter = 236.dp
-    val centerDiameter = 86.dp
+    val currentOnDirection by rememberUpdatedState(onDirection)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+
+    val outerDiameter = 228.dp
+    val centerDiameter = 84.dp
     val density = LocalDensity.current
     val centerRadiusPx = with(density) { (centerDiameter / 2).toPx() }
-    val outerRadiusPx = with(density) { (outerDiameter / 2).toPx() }
 
     var activeZone by remember { mutableStateOf<DPadZone?>(null) }
+    var lastDirectionalZone by remember { mutableStateOf<DPadZone?>(null) }
 
-    val ringScale by animateFloatAsState(
-        targetValue = if (activeZone != null && activeZone != DPadZone.CENTER && !reduceMotion) 0.975f else 1f,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
-        label = "dpadRingScale"
+    val isDirectionalActive = activeZone != null && activeZone != DPadZone.CENTER
+    val wedgeAlpha by animateFloatAsState(
+        targetValue = if (isDirectionalActive) 1f else 0f,
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            tween(
+                durationMillis = if (isDirectionalActive) 90 else 170,
+                easing = Motion.EaseOutQuint
+            )
+        },
+        label = "dpadWedgeAlpha"
     )
     val okScale by animateFloatAsState(
         targetValue = if (activeZone == DPadZone.CENTER && !reduceMotion) 0.93f else 1f,
@@ -169,27 +183,27 @@ fun SculptedCircularDPad(
     Box(
         modifier = modifier
             .size(outerDiameter)
-            .graphicsLayer {
-                scaleX = ringScale
-                scaleY = ringScale
-            }
             .clip(CircleShape)
             .background(ringFill, CircleShape)
             .then(edgeMod)
-            .pointerInput(centerRadiusPx, outerRadiusPx) {
+            .pointerInput(centerRadiusPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val cx = size.width / 2f
                     val cy = size.height / 2f
+                    val actualOuterRadiusPx = minOf(size.width, size.height) / 2f
                     val zone = resolveDPadZone(
                         dx = down.position.x - cx,
                         dy = down.position.y - cy,
                         centerRadiusPx = centerRadiusPx,
-                        outerRadiusPx = outerRadiusPx
+                        outerRadiusPx = actualOuterRadiusPx
                     ) ?: return@awaitEachGesture
 
                     down.consume()
                     activeZone = zone
+                    if (zone != DPadZone.CENTER) {
+                        lastDirectionalZone = zone
+                    }
                     try {
                         haptic.performHapticFeedback(
                             if (zone == DPadZone.CENTER) HapticFeedbackType.LongPress
@@ -198,16 +212,16 @@ fun SculptedCircularDPad(
                     } catch (_: Exception) {}
 
                     if (zone == DPadZone.CENTER) {
-                        onSelect()
+                        currentOnSelect()
                     } else {
-                        onDirection(zone.command)
+                        currentOnDirection(zone.command)
                     }
 
                     val repeatJob = if (zone != DPadZone.CENTER) {
                         coroutineScope.launch {
                             delay(360L)
                             while (isActive) {
-                                onDirection(zone.command)
+                                currentOnDirection(zone.command)
                                 try {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 } catch (_: Exception) {}
@@ -218,10 +232,12 @@ fun SculptedCircularDPad(
 
                     try {
                         while (true) {
-                            val event = awaitPointerEvent()
+                            val event = awaitPointerEvent(PointerEventPass.Main)
                             val pointer = event.changes.firstOrNull { it.id == down.id }
                             if (pointer == null || !pointer.pressed) break
                             pointer.consume()
+                            val dist = hypot(pointer.position.x - cx, pointer.position.y - cy)
+                            if (dist > actualOuterRadiusPx * 1.25f) break
                         }
                     } finally {
                         repeatJob?.cancel()
@@ -231,10 +247,10 @@ fun SculptedCircularDPad(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Illuminated active quadrant wedge
+        // Illuminated active quadrant annular arc inside ring track
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val z = activeZone
-            if (z != null && z != DPadZone.CENTER) {
+            val z = if (isDirectionalActive) activeZone else lastDirectionalZone
+            if (z != null && z != DPadZone.CENTER && wedgeAlpha > 0.005f) {
                 val startAngle = when (z) {
                     DPadZone.RIGHT -> -45f
                     DPadZone.DOWN -> 45f
@@ -242,53 +258,58 @@ fun SculptedCircularDPad(
                     DPadZone.UP -> -135f
                     DPadZone.CENTER -> 0f
                 }
+                val outerR = minOf(size.width, size.height) / 2f
+                val innerR = centerRadiusPx.coerceAtMost(outerR * 0.6f)
+                val trackWidth = (outerR - innerR).coerceAtLeast(1f)
+                val midR = (outerR + innerR) / 2f
                 drawArc(
-                    color = Color.White.copy(alpha = 0.14f),
+                    color = Color.White.copy(alpha = 0.14f * wedgeAlpha),
                     startAngle = startAngle,
                     sweepAngle = 90f,
-                    useCenter = true,
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, size.height)
+                    useCenter = false,
+                    topLeft = Offset(size.width / 2f - midR, size.height / 2f - midR),
+                    size = Size(midR * 2f, midR * 2f),
+                    style = Stroke(width = trackWidth, cap = StrokeCap.Butt)
                 )
             }
         }
 
         // Directional Chevrons at N / S / E / W
-        Icon(
-            imageVector = Icons.Outlined.KeyboardArrowUp,
+        DPadChevron(
+            icon = Icons.Outlined.KeyboardArrowUp,
             contentDescription = "Up",
-            tint = if (activeZone == DPadZone.UP) Color.White else EuthopiarColors.TextWhite88,
+            active = activeZone == DPadZone.UP,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 20.dp)
-                .size(28.dp)
+                .padding(top = 18.dp)
         )
-        Icon(
-            imageVector = Icons.Outlined.KeyboardArrowDown,
+        DPadChevron(
+            icon = Icons.Outlined.KeyboardArrowDown,
             contentDescription = "Down",
-            tint = if (activeZone == DPadZone.DOWN) Color.White else EuthopiarColors.TextWhite88,
+            active = activeZone == DPadZone.DOWN,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 20.dp)
-                .size(28.dp)
+                .padding(bottom = 18.dp)
         )
-        Icon(
-            imageVector = Icons.Outlined.KeyboardArrowLeft,
+        DPadChevron(
+            icon = Icons.Outlined.KeyboardArrowLeft,
             contentDescription = "Left",
-            tint = if (activeZone == DPadZone.LEFT) Color.White else EuthopiarColors.TextWhite88,
+            active = activeZone == DPadZone.LEFT,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 20.dp)
-                .size(28.dp)
+                .padding(start = 18.dp)
         )
-        Icon(
-            imageVector = Icons.Outlined.KeyboardArrowRight,
+        DPadChevron(
+            icon = Icons.Outlined.KeyboardArrowRight,
             contentDescription = "Right",
-            tint = if (activeZone == DPadZone.RIGHT) Color.White else EuthopiarColors.TextWhite88,
+            active = activeZone == DPadZone.RIGHT,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 20.dp)
-                .size(28.dp)
+                .padding(end = 18.dp)
         )
 
         // Elevated White OK Core
@@ -318,16 +339,51 @@ fun SculptedCircularDPad(
 }
 
 @Composable
+private fun DPadChevron(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val tint by animateColorAsState(
+        targetValue = if (active) Color.White else EuthopiarColors.TextWhite88,
+        animationSpec = if (reduceMotion) snap() else tween(110, easing = Motion.EaseOutQuint),
+        label = "dpadChevronTint"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (active && !reduceMotion) 1.12f else 1f,
+        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
+        label = "dpadChevronScale"
+    )
+    Icon(
+        imageVector = icon,
+        contentDescription = contentDescription,
+        tint = tint,
+        modifier = modifier
+            .size(28.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+    )
+}
+
+@Composable
 fun GestureTrackpadSurface(
     onDirection: (String) -> Unit,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
     val isAmoled = LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     val density = LocalDensity.current
     val stepPx = with(density) { 44.dp.toPx() }
+
+    val currentOnDirection by rememberUpdatedState(onDirection)
+    val currentOnSelect by rememberUpdatedState(onSelect)
 
     var lastPulseDirection by remember { mutableStateOf<DPadZone?>(null) }
     val shape = RoundedCornerShape(28.dp)
@@ -359,108 +415,155 @@ fun GestureTrackpadSurface(
             .clip(shape)
             .background(fill, shape)
             .then(edgeMod)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        lastPulseDirection = DPadZone.CENTER
-                        try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                        onSelect()
-                    }
-                )
-            }
             .pointerInput(stepPx) {
-                var accX = 0f
-                var accY = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        accX = 0f
-                        accY = 0f
-                    },
-                    onDragEnd = {
-                        accX = 0f
-                        accY = 0f
-                    },
-                    onDragCancel = {
-                        accX = 0f
-                        accY = 0f
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        accX += dragAmount.x
-                        accY += dragAmount.y
-                        while (abs(accX) >= stepPx || abs(accY) >= stepPx) {
-                            if (abs(accX) >= abs(accY)) {
-                                if (accX > 0f) {
-                                    accX -= stepPx
-                                    lastPulseDirection = DPadZone.RIGHT
-                                    onDirection(DPadZone.RIGHT.command)
-                                } else {
-                                    accX += stepPx
-                                    lastPulseDirection = DPadZone.LEFT
-                                    onDirection(DPadZone.LEFT.command)
-                                }
-                                accY *= 0.35f
-                            } else {
-                                if (accY > 0f) {
-                                    accY -= stepPx
-                                    lastPulseDirection = DPadZone.DOWN
-                                    onDirection(DPadZone.DOWN.command)
-                                } else {
-                                    accY += stepPx
-                                    lastPulseDirection = DPadZone.UP
-                                    onDirection(DPadZone.UP.command)
-                                }
-                                accX *= 0.35f
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val downPos = down.position
+                    var movedBeyondSlop = false
+                    var accX = 0f
+                    var accY = 0f
+
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val pointer = event.changes.firstOrNull { it.id == down.id }
+                        if (pointer == null || !pointer.pressed) break
+                        val delta = pointer.positionChange()
+                        pointer.consume()
+
+                        if (!movedBeyondSlop) {
+                            val totalDx = pointer.position.x - downPos.x
+                            val totalDy = pointer.position.y - downPos.y
+                            if (hypot(totalDx, totalDy) > touchSlop) {
+                                movedBeyondSlop = true
+                                accX = totalDx
+                                accY = totalDy
                             }
-                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                        } else {
+                            accX += delta.x
+                            accY += delta.y
+                        }
+
+                        if (movedBeyondSlop) {
+                            while (abs(accX) >= stepPx || abs(accY) >= stepPx) {
+                                if (abs(accX) >= abs(accY)) {
+                                    if (accX > 0f) {
+                                        accX -= stepPx
+                                        lastPulseDirection = DPadZone.RIGHT
+                                        currentOnDirection(DPadZone.RIGHT.command)
+                                    } else {
+                                        accX += stepPx
+                                        lastPulseDirection = DPadZone.LEFT
+                                        currentOnDirection(DPadZone.LEFT.command)
+                                    }
+                                    accY *= 0.35f
+                                } else {
+                                    if (accY > 0f) {
+                                        accY -= stepPx
+                                        lastPulseDirection = DPadZone.DOWN
+                                        currentOnDirection(DPadZone.DOWN.command)
+                                    } else {
+                                        accY += stepPx
+                                        lastPulseDirection = DPadZone.UP
+                                        currentOnDirection(DPadZone.UP.command)
+                                    }
+                                    accX *= 0.35f
+                                }
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                            }
                         }
                     }
-                )
+
+                    if (!movedBeyondSlop) {
+                        lastPulseDirection = DPadZone.CENTER
+                        try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                        currentOnSelect()
+                    }
+                }
             },
         contentAlignment = Alignment.Center
     ) {
         // Minimal directional affordance micro-dots
-        Box(
+        TrackpadPulseDot(
+            active = lastPulseDirection == DPadZone.UP,
+            baseSize = 4.dp,
+            activeSize = 6.dp,
+            inactiveColor = EuthopiarColors.TextWhite42,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 14.dp)
-                .size(if (lastPulseDirection == DPadZone.UP) 6.dp else 4.dp)
-                .clip(CircleShape)
-                .background(if (lastPulseDirection == DPadZone.UP) Color.White else EuthopiarColors.TextWhite42)
         )
-        Box(
+        TrackpadPulseDot(
+            active = lastPulseDirection == DPadZone.DOWN,
+            baseSize = 4.dp,
+            activeSize = 6.dp,
+            inactiveColor = EuthopiarColors.TextWhite42,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 14.dp)
-                .size(if (lastPulseDirection == DPadZone.DOWN) 6.dp else 4.dp)
-                .clip(CircleShape)
-                .background(if (lastPulseDirection == DPadZone.DOWN) Color.White else EuthopiarColors.TextWhite42)
         )
-        Box(
+        TrackpadPulseDot(
+            active = lastPulseDirection == DPadZone.LEFT,
+            baseSize = 4.dp,
+            activeSize = 6.dp,
+            inactiveColor = EuthopiarColors.TextWhite42,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .padding(start = 16.dp)
-                .size(if (lastPulseDirection == DPadZone.LEFT) 6.dp else 4.dp)
-                .clip(CircleShape)
-                .background(if (lastPulseDirection == DPadZone.LEFT) Color.White else EuthopiarColors.TextWhite42)
         )
-        Box(
+        TrackpadPulseDot(
+            active = lastPulseDirection == DPadZone.RIGHT,
+            baseSize = 4.dp,
+            activeSize = 6.dp,
+            inactiveColor = EuthopiarColors.TextWhite42,
+            reduceMotion = reduceMotion,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 16.dp)
-                .size(if (lastPulseDirection == DPadZone.RIGHT) 6.dp else 4.dp)
-                .clip(CircleShape)
-                .background(if (lastPulseDirection == DPadZone.RIGHT) Color.White else EuthopiarColors.TextWhite42)
         )
-        Box(
-            modifier = Modifier
-                .size(if (lastPulseDirection == DPadZone.CENTER) 12.dp else 7.dp)
-                .clip(CircleShape)
-                .background(
-                    if (lastPulseDirection == DPadZone.CENTER) Color.White else Color.White.copy(alpha = 0.22f)
-                )
+        TrackpadPulseDot(
+            active = lastPulseDirection == DPadZone.CENTER,
+            baseSize = 7.dp,
+            activeSize = 12.dp,
+            inactiveColor = Color.White.copy(alpha = 0.22f),
+            reduceMotion = reduceMotion
         )
     }
+}
+
+@Composable
+private fun TrackpadPulseDot(
+    active: Boolean,
+    baseSize: androidx.compose.ui.unit.Dp,
+    activeSize: androidx.compose.ui.unit.Dp,
+    inactiveColor: Color,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val dotColor by animateColorAsState(
+        targetValue = if (active) Color.White else inactiveColor,
+        animationSpec = if (reduceMotion) snap() else tween(140, easing = Motion.EaseOutQuint),
+        label = "trackpadDotColor"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (active && !reduceMotion) (activeSize / baseSize) else 1f,
+        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
+        label = "trackpadDotScale"
+    )
+    Box(
+        modifier = modifier
+            .size(baseSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(dotColor)
+    )
 }
 
 @Composable

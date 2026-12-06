@@ -22,12 +22,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import com.euthopiar.data.profile.AvatarPreset
 import com.euthopiar.data.profile.CustomAvatarRepository
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
@@ -48,30 +46,53 @@ fun ProfileAvatarImage(
     contentDescription: String? = "Profile Avatar",
 ) {
     val context = LocalContext.current
+    val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
 
-    val legacyPresetRes = remember(avatarId) {
-        val matchingLegacy = AvatarPreset.entries.find { it.id.equals(avatarId, ignoreCase = true) }
-        matchingLegacy?.drawableRes
+    val cleanGiftedKey = remember(avatarId) {
+        if (avatarId.startsWith("gift:")) {
+            com.euthopiar.core.gifts.CosmeticSanitizer.sanitizeCosmeticKey(avatarId)
+        } else {
+            null
+        }
+    }
+    val unlockedGiftedAvatar = remember(cleanGiftedKey, entitlements) {
+        if (cleanGiftedKey != null && entitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, cleanGiftedKey)) {
+            entitlements.findCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, cleanGiftedKey)
+                ?: com.euthopiar.core.gifts.UnlockedCosmeticItem(
+                    slot = com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET,
+                    key = cleanGiftedKey,
+                    label = cleanGiftedKey,
+                )
+        } else {
+            null
+        }
+    }
+    val effectiveAvatarId = if (cleanGiftedKey != null && unlockedGiftedAvatar == null) {
+        com.euthopiar.data.profile.DEFAULT_AVATAR_ID
+    } else if (unlockedGiftedAvatar != null) {
+        avatarId
+    } else {
+        com.euthopiar.data.profile.normalizeProfileAvatarId(avatarId)
     }
 
-    val imageModel: Any? = remember(avatarId, legacyPresetRes) {
-        if (legacyPresetRes != null) {
+    val imageModel: Any? = remember(effectiveAvatarId, unlockedGiftedAvatar) {
+        if (unlockedGiftedAvatar != null) {
             null
         } else when {
-            avatarId.startsWith("custom:") -> {
-                val fileName = avatarId.removePrefix("custom:")
+            effectiveAvatarId.startsWith("custom:") -> {
+                val fileName = effectiveAvatarId.removePrefix("custom:")
                 val file = CustomAvatarRepository.getAvatarFile(context, fileName)
-                if (file.exists()) file else "file:///android_asset/profiles/avatar_1.png"
+                if (file.exists()) file else "file:///android_asset/profiles/default1.png"
             }
-            avatarId.startsWith("file://") || avatarId.startsWith("content://") -> {
-                avatarId
+            effectiveAvatarId.startsWith("file://") || effectiveAvatarId.startsWith("content://") -> {
+                effectiveAvatarId
             }
-            avatarId.startsWith("/") -> {
-                val file = java.io.File(avatarId)
-                if (file.exists()) file else "file:///android_asset/profiles/avatar_1.png"
+            effectiveAvatarId.startsWith("/") -> {
+                val file = java.io.File(effectiveAvatarId)
+                if (file.exists()) file else "file:///android_asset/profiles/default1.png"
             }
             else -> {
-                val normalizedId = avatarId.removeSuffix(".png").trim()
+                val normalizedId = com.euthopiar.data.profile.normalizeProfileAvatarId(effectiveAvatarId)
                 "file:///android_asset/profiles/$normalizedId.png"
             }
         }
@@ -94,11 +115,12 @@ fun ProfileAvatarImage(
     ) {
         if (avatarId.isBlank()) {
             AvatarPlaceholderBox(size = size, contentDescription = contentDescription)
-        } else if (legacyPresetRes != null) {
-            Image(
-                painter = painterResource(id = legacyPresetRes),
+        } else if (unlockedGiftedAvatar != null) {
+            GiftedAvatarThumbnail(
+                avatarKey = unlockedGiftedAvatar.key,
+                label = unlockedGiftedAvatar.label,
+                artUrl = unlockedGiftedAvatar.artUrl,
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (imageModel != null) {
@@ -119,6 +141,45 @@ fun ProfileAvatarImage(
         } else {
             AvatarPlaceholderBox(size = size, contentDescription = contentDescription)
         }
+    }
+}
+
+@Composable
+fun GiftedAvatarThumbnail(
+    avatarKey: String,
+    label: String,
+    artUrl: String? = null,
+    contentDescription: String? = label,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val resolvedAssetOrRemoteUri = remember(avatarKey, artUrl) {
+        artUrl?.takeIf { it.isNotBlank() }
+            ?: com.euthopiar.data.gifts.PixelArtCatalog.resolveBundledAvatarAssetUri(avatarKey)
+    }
+    var useSpriteFallback by remember(resolvedAssetOrRemoteUri) { mutableStateOf(false) }
+
+    if (resolvedAssetOrRemoteUri != null && !useSpriteFallback) {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(resolvedAssetOrRemoteUri)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            onError = { useSpriteFallback = true },
+            modifier = modifier,
+        )
+    } else {
+        val bundledSprite = remember(avatarKey, label) {
+            com.euthopiar.data.gifts.PixelArtCatalog.resolveAvatar(avatarKey, label)
+        }
+        Image(
+            bitmap = bundledSprite.bitmap,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+            modifier = modifier,
+        )
     }
 }
 

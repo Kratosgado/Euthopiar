@@ -1,5 +1,11 @@
 package com.euthopiar.ui.theme
 
+import android.content.Context
+import android.graphics.BlurMaskFilter
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -9,16 +15,17 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -29,19 +36,117 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
+import kotlin.math.atan2
+
+/**
+ * Stable snapshot-backed state holder for the active overhead key-light direction in Apple Liquid Glass.
+ * Read exclusively inside draw phases so handheld tilt updates never trigger UI recompositions.
+ */
+@Stable
+class LiquidLightState(
+    initialDirection: Offset = Offset(
+        EuthopiarLiquidGlassTokens.KeyLightDirX,
+        EuthopiarLiquidGlassTokens.KeyLightDirY
+    )
+) {
+    var direction: Offset by mutableStateOf(initialDirection)
+        internal set
+}
+
+val LocalLiquidLightState = staticCompositionLocalOf { LiquidLightState() }
+
+/**
+ * Subscribes safely to device gravity/accelerometer tilt when Liquid Glass is active so perimeter
+ * catchlights subtly shift as the user tilts their phone without triggering recompositions.
+ * Caps updates to ~30 Hz and gracefully falls back when sensors are unavailable or disabled.
+ */
+@Composable
+fun rememberLiquidTiltLightState(enabled: Boolean): LiquidLightState {
+    val context = LocalContext.current
+    val defaultDir = remember {
+        Offset(EuthopiarLiquidGlassTokens.KeyLightDirX, EuthopiarLiquidGlassTokens.KeyLightDirY)
+    }
+    val lightState = remember { LiquidLightState(defaultDir) }
+
+    DisposableEffect(context, enabled, defaultDir) {
+        if (!enabled) {
+            lightState.direction = defaultDir
+            return@DisposableEffect onDispose {}
+        }
+
+        val sensorManager = runCatching {
+            context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        }.getOrNull()
+        val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+        if (sensorManager == null || sensor == null) {
+            return@DisposableEffect onDispose {}
+        }
+
+        var filteredRoll = 0f
+        var filteredPitch = 0f
+        var lastEmitted = defaultDir
+        var lastEmitMs = 0L
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent?) {
+                val values = event?.values ?: return
+                if (values.size < 3) return
+                val nowMs = SystemClock.elapsedRealtime()
+                if (nowMs - lastEmitMs < 33L) return
+
+                val gx = values[0]
+                val gy = values[1]
+                val gz = values[2].let { if (abs(it) < 0.25f) 0.25f else it }
+                val rawRoll = atan2(gx, abs(gz))
+                val rawPitch = atan2(gy, abs(gz))
+                filteredRoll += (rawRoll - filteredRoll) * 0.14f
+                filteredPitch += (rawPitch - filteredPitch) * 0.14f
+
+                val next = EuthopiarLiquidGlassTokens.computeTiltedLightDirection(filteredRoll, filteredPitch)
+                if (abs(next.x - lastEmitted.x) > 0.012f || abs(next.y - lastEmitted.y) > 0.012f) {
+                    lastEmitted = next
+                    lastEmitMs = nowMs
+                    lightState.direction = next
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        runCatching {
+            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        }
+
+        onDispose {
+            lightState.direction = defaultDir
+            runCatching { sensorManager.unregisterListener(listener) }
+        }
+    }
+
+    return lightState
+}
 
 /**
  * Coordinates interactive Liquid Glass / Apple Frosted button touch optics:
@@ -220,27 +325,142 @@ fun Modifier.liquidGlassPressable(
 }
 
 /**
- * Draws soft multi-pass Apple grounding ambient shadow beneath floating chrome pills & buttons.
+ * Draws zero-allocation Gaussian ambient + contact optical shadows beneath floating glass pills, bars,
+ * and modal dialogs. Uses a persistent [Modifier.Node] with cached [BlurMaskFilter] masks so press and
+ * dialog spring animations allocate zero native objects per frame.
  */
 fun Modifier.glassElevationShadow(
     cornerRadius: Dp = EuthopiarRadii.pill,
-    elevationAlpha: Float = 0.16f
-): Modifier = drawBehind {
-    if (size.width < 2f || size.height < 2f) return@drawBehind
-    val rPx = cornerRadius.toPx().coerceAtMost(size.height * 0.5f)
-    val dropY = 3.dp.toPx()
-    val passes = arrayOf(
-        2.dp.toPx() to elevationAlpha,
-        6.dp.toPx() to (elevationAlpha * 0.65f),
-        12.dp.toPx() to (elevationAlpha * 0.32f)
+    elevationAlpha: Float = 0.22f,
+    pressProgress: Float = 0f,
+    ambientBlur: Dp = 12.dp,
+    ambientDrop: Dp = 5.dp,
+    contactBlur: Dp = 3.5.dp,
+    contactDrop: Dp = 1.5.dp
+): Modifier = this then GlassElevationShadowElement(
+    cornerRadius = cornerRadius,
+    elevationAlpha = elevationAlpha,
+    pressProgress = pressProgress,
+    ambientBlur = ambientBlur,
+    ambientDrop = ambientDrop,
+    contactBlur = contactBlur,
+    contactDrop = contactDrop
+)
+
+private data class GlassElevationShadowElement(
+    val cornerRadius: Dp,
+    val elevationAlpha: Float,
+    val pressProgress: Float,
+    val ambientBlur: Dp,
+    val ambientDrop: Dp,
+    val contactBlur: Dp,
+    val contactDrop: Dp
+) : ModifierNodeElement<GlassElevationShadowNode>() {
+    override fun create(): GlassElevationShadowNode = GlassElevationShadowNode(
+        cornerRadius = cornerRadius,
+        elevationAlpha = elevationAlpha,
+        pressProgress = pressProgress,
+        ambientBlur = ambientBlur,
+        ambientDrop = ambientDrop,
+        contactBlur = contactBlur,
+        contactDrop = contactDrop
     )
-    for ((spread, a) in passes) {
-        drawRoundRect(
-            color = Color.Black.copy(alpha = a),
-            topLeft = Offset(-spread * 0.45f, dropY - spread * 0.25f),
-            size = Size(size.width + spread * 0.9f, size.height + spread),
-            cornerRadius = CornerRadius(rPx + spread * 0.5f, rPx + spread * 0.5f)
+
+    override fun update(node: GlassElevationShadowNode) {
+        node.updateParams(
+            cornerRadius = cornerRadius,
+            elevationAlpha = elevationAlpha,
+            pressProgress = pressProgress,
+            ambientBlur = ambientBlur,
+            ambientDrop = ambientDrop,
+            contactBlur = contactBlur,
+            contactDrop = contactDrop
         )
+    }
+}
+
+private class GlassElevationShadowNode(
+    private var cornerRadius: Dp,
+    private var elevationAlpha: Float,
+    private var pressProgress: Float,
+    private var ambientBlur: Dp,
+    private var ambientDrop: Dp,
+    private var contactBlur: Dp,
+    private var contactDrop: Dp
+) : Modifier.Node(), DrawModifierNode {
+
+    private val ambientPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val contactPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private var cachedAmbientBlurPx = -1f
+    private var cachedContactBlurPx = -1f
+
+    override fun onAttach() {
+        cachedAmbientBlurPx = -1f
+        cachedContactBlurPx = -1f
+    }
+
+    fun updateParams(
+        cornerRadius: Dp,
+        elevationAlpha: Float,
+        pressProgress: Float,
+        ambientBlur: Dp,
+        ambientDrop: Dp,
+        contactBlur: Dp,
+        contactDrop: Dp
+    ) {
+        if (this.cornerRadius == cornerRadius &&
+            this.elevationAlpha == elevationAlpha &&
+            this.pressProgress == pressProgress &&
+            this.ambientBlur == ambientBlur &&
+            this.ambientDrop == ambientDrop &&
+            this.contactBlur == contactBlur &&
+            this.contactDrop == contactDrop
+        ) {
+            return
+        }
+        this.cornerRadius = cornerRadius
+        this.elevationAlpha = elevationAlpha
+        this.pressProgress = pressProgress
+        this.ambientBlur = ambientBlur
+        this.ambientDrop = ambientDrop
+        this.contactBlur = contactBlur
+        this.contactDrop = contactDrop
+        invalidateDraw()
+    }
+
+    override fun ContentDrawScope.draw() {
+        val w = size.width
+        val h = size.height
+        if (w >= 2f && h >= 2f && elevationAlpha > 0.002f) {
+            val t = pressProgress.coerceIn(0f, 1f)
+            val rPx = cornerRadius.toPx().coerceAtMost(h * 0.5f)
+            val aBlurPx = ambientBlur.toPx().coerceAtLeast(1f)
+            val cBlurPx = contactBlur.toPx().coerceAtLeast(1f)
+            if (cachedAmbientBlurPx != aBlurPx) {
+                cachedAmbientBlurPx = aBlurPx
+                ambientPaint.maskFilter = BlurMaskFilter(aBlurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            if (cachedContactBlurPx != cBlurPx) {
+                cachedContactBlurPx = cBlurPx
+                contactPaint.maskFilter = BlurMaskFilter(cBlurPx, BlurMaskFilter.Blur.NORMAL)
+            }
+            val spreadPx = 1.8.dp.toPx() * t
+            val aDropPx = ambientDrop.toPx() + 2.dp.toPx() * t
+            val cDropPx = contactDrop.toPx() + 0.6.dp.toPx() * t
+            ambientPaint.color = Color.Black.copy(
+                alpha = (elevationAlpha * (1f + 0.35f * t)).coerceIn(0f, 0.48f)
+            ).toArgb()
+            contactPaint.color = Color.Black.copy(
+                alpha = (elevationAlpha * 0.72f).coerceIn(0f, 0.36f)
+            ).toArgb()
+
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                native.drawRoundRect(-spreadPx, aDropPx, w + spreadPx, h + aDropPx + spreadPx, rPx, rPx, ambientPaint)
+                native.drawRoundRect(-spreadPx * 0.4f, cDropPx, w + spreadPx * 0.4f, h + cDropPx + spreadPx * 0.4f, rPx, rPx, contactPaint)
+            }
+        }
+        drawContent()
     }
 }
 
@@ -249,16 +469,25 @@ private fun buildDualCausticRimBrush(
     heightPx: Float,
     topLeftAlpha: Float,
     sideAlpha: Float,
-    bottomRightAlpha: Float
-): Brush = Brush.linearGradient(
-    0.0f to Color.White.copy(alpha = topLeftAlpha),
-    0.26f to Color.White.copy(alpha = sideAlpha),
-    0.50f to Color.White.copy(alpha = (sideAlpha * 0.72f).coerceAtLeast(0.06f)),
-    0.76f to Color.White.copy(alpha = sideAlpha),
-    1.0f to Color.White.copy(alpha = bottomRightAlpha),
-    start = Offset(0f, 0f),
-    end = Offset(widthPx, heightPx)
-)
+    bottomRightAlpha: Float,
+    lightDir: Offset = Offset(EuthopiarLiquidGlassTokens.KeyLightDirX, EuthopiarLiquidGlassTokens.KeyLightDirY)
+): Brush {
+    val cx = widthPx * 0.5f
+    val cy = heightPx * 0.5f
+    val halfSpanX = widthPx * 0.5f
+    val halfSpanY = heightPx * 0.5f
+    val start = Offset(cx + lightDir.x * halfSpanX, cy + lightDir.y * halfSpanY)
+    val end = Offset(cx - lightDir.x * halfSpanX, cy - lightDir.y * halfSpanY)
+    return Brush.linearGradient(
+        0.0f to Color.White.copy(alpha = topLeftAlpha),
+        0.26f to Color.White.copy(alpha = sideAlpha),
+        0.50f to Color.White.copy(alpha = (sideAlpha * 0.72f).coerceAtLeast(0.06f)),
+        0.76f to Color.White.copy(alpha = sideAlpha),
+        1.0f to Color.White.copy(alpha = bottomRightAlpha),
+        start = start,
+        end = end
+    )
+}
 
 private fun ContentDrawScope.drawGlassTouchShineAndRim(
     path: Path,
@@ -314,6 +543,11 @@ private fun ContentDrawScope.drawGlassTouchShineAndRim(
 
     if (borderPx > 0f) {
         clipPath(path) {
+            drawPath(
+                path = path,
+                color = Color.Black.copy(alpha = 0.16f),
+                style = Stroke(width = borderPx * 3.1f)
+            )
             drawPath(
                 path = path,
                 brush = rimBrush,
@@ -425,7 +659,9 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
     isAmoled: Boolean = false,
     variant: LiquidGlassVariant = LiquidGlassVariant.DARK_CRYSTAL,
     pressProgress: Float = 0f,
-    touchNormalized: Offset = Offset(0.5f, 0.5f)
+    touchNormalized: Offset = Offset(0.5f, 0.5f),
+    lightDir: Offset = Offset(EuthopiarLiquidGlassTokens.KeyLightDirX, EuthopiarLiquidGlassTokens.KeyLightDirY),
+    lightState: LiquidLightState? = null
 ): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
@@ -448,13 +684,11 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
         end = Offset(w * 0.62f, h * 0.65f)
     )
 
-    val crystalRim = buildDualCausticRimBrush(
-        widthPx = w,
-        heightPx = h,
-        topLeftAlpha = if (isProminent) 0.96f else if (isAmoled) 0.64f else 0.74f,
-        sideAlpha = if (isProminent) 0.48f else 0.22f,
-        bottomRightAlpha = if (isProminent) 0.80f else if (isAmoled) 0.46f else 0.54f
-    )
+    val topLeftAlpha = if (isProminent) 0.96f else if (isAmoled) 0.64f else 0.74f
+    val sideAlpha = if (isProminent) 0.48f else 0.22f
+    val bottomRightAlpha = if (isProminent) 0.80f else if (isAmoled) 0.46f else 0.54f
+    var cachedRimDir = Offset.Unspecified
+    var cachedRimBrush: Brush? = null
 
     val innerLensArc = Brush.verticalGradient(
         colors = listOf(
@@ -467,6 +701,22 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
     )
 
     onDrawWithContent {
+        val activeDir = lightState?.direction ?: lightDir
+        val crystalRim = if (cachedRimBrush != null && cachedRimDir == activeDir) {
+            cachedRimBrush!!
+        } else {
+            buildDualCausticRimBrush(
+                widthPx = w,
+                heightPx = h,
+                topLeftAlpha = topLeftAlpha,
+                sideAlpha = sideAlpha,
+                bottomRightAlpha = bottomRightAlpha,
+                lightDir = activeDir
+            ).also {
+                cachedRimDir = activeDir
+                cachedRimBrush = it
+            }
+        }
         drawGlassTouchShineAndRim(
             path = path,
             borderPx = strokePx,
@@ -481,6 +731,127 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
             innerTopBevelBrush = innerLensArc,
             innerBevelStrokePx = bevelPx
         )
+    }
+}
+
+/**
+ * Refined Apple Modal / Dialog Liquid Glass edge illumination:
+ * - Subtle top-28% overhead Fresnel dome (zero milky diagonal body smear).
+ * - Whisper-thin 1.0dp inner top specular meniscus lip.
+ * - Delicate 0.90dp tilt-reactive dual-caustic perimeter hairline with subtle cool-ice / warm-pearl
+ *   corner tinting and crisp 0.55dp dark optical contrast edge.
+ */
+fun Modifier.liquidGlassDialogEdgeOverlay(
+    shape: Shape,
+    isAmoled: Boolean = false,
+    lightState: LiquidLightState? = null,
+    isSeparateWindow: Boolean = false
+): Modifier = drawWithCache {
+    val w = size.width
+    val h = size.height
+    if (w < 2f || h < 2f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
+
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val path = Path().apply { addOutline(outline) }
+    val rimStrokePx = 0.90.dp.toPx()
+    val innerLipPx = 1.0.dp.toPx()
+    val darkEdgePx = 0.55.dp.toPx()
+
+    val domeBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(
+                alpha = if (isSeparateWindow) {
+                    EuthopiarLiquidGlassTokens.DialogDomeTopAlpha + 0.02f
+                } else {
+                    EuthopiarLiquidGlassTokens.DialogDomeTopAlpha
+                }
+            ),
+            Color.Transparent
+        ),
+        startY = 0f,
+        endY = (h * 0.28f).coerceAtLeast(1f)
+    )
+
+    val innerMeniscusBrush = Brush.verticalGradient(
+        0.0f to Color.White.copy(
+            alpha = if (isAmoled) {
+                EuthopiarLiquidGlassTokens.DialogInnerTopLipAlpha * 0.85f
+            } else {
+                EuthopiarLiquidGlassTokens.DialogInnerTopLipAlpha
+            }
+        ),
+        0.18f to Color.Transparent,
+        0.88f to Color.Transparent,
+        1.0f to Color.White.copy(alpha = if (isAmoled) 0.04f else 0.06f),
+        startY = 0f,
+        endY = h
+    )
+
+    val topLeftAlpha = if (isAmoled) {
+        EuthopiarLiquidGlassTokens.DialogRimTopLeftAmoled
+    } else {
+        EuthopiarLiquidGlassTokens.DialogRimTopLeftDark
+    }
+    val sideAlpha = EuthopiarLiquidGlassTokens.DialogRimSideAlpha
+    val bottomRightAlpha = if (isAmoled) {
+        EuthopiarLiquidGlassTokens.DialogRimBottomRightAmoled
+    } else {
+        EuthopiarLiquidGlassTokens.DialogRimBottomRightDark
+    }
+    var cachedRimDir = Offset.Unspecified
+    var cachedDialogRimBrush: Brush? = null
+
+    onDrawWithContent {
+        val dir = lightState?.direction ?: Offset(
+            EuthopiarLiquidGlassTokens.KeyLightDirX,
+            EuthopiarLiquidGlassTokens.KeyLightDirY
+        )
+        val dialogRimBrush = if (cachedDialogRimBrush != null && cachedRimDir == dir) {
+            cachedDialogRimBrush!!
+        } else {
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            val rimStart = Offset(cx + dir.x * cx, cy + dir.y * cy)
+            val rimEnd = Offset(cx - dir.x * cx, cy - dir.y * cy)
+            Brush.linearGradient(
+                0.00f to Color(0xFFDCEBFF).copy(alpha = topLeftAlpha),
+                0.22f to Color.White.copy(alpha = sideAlpha * 1.15f),
+                0.50f to Color.White.copy(alpha = sideAlpha * 0.70f),
+                0.78f to Color.White.copy(alpha = sideAlpha),
+                1.00f to Color(0xFFF3E8FF).copy(alpha = bottomRightAlpha),
+                start = rimStart,
+                end = rimEnd
+            ).also {
+                cachedRimDir = dir
+                cachedDialogRimBrush = it
+            }
+        }
+
+        clipPath(path) {
+            drawPath(path = path, brush = domeBrush)
+            drawPath(
+                path = path,
+                brush = innerMeniscusBrush,
+                style = Stroke(width = innerLipPx * 2f)
+            )
+        }
+
+        drawContent()
+
+        clipPath(path) {
+            drawPath(
+                path = path,
+                color = Color.Black.copy(alpha = 0.24f),
+                style = Stroke(width = rimStrokePx * 2f + darkEdgePx * 2f)
+            )
+            drawPath(
+                path = path,
+                brush = dialogRimBrush,
+                style = Stroke(width = rimStrokePx * 2f)
+            )
+        }
     }
 }
 

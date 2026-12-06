@@ -40,9 +40,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,7 +69,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -89,12 +94,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.NavbarStyle
+import com.euthopiar.ui.components.LocalActiveHazeState
+import com.euthopiar.ui.components.registerAsOverlayHazeSource
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.icons.EuthopiarIcons
 import com.euthopiar.ui.icons.NavIconSet
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.EuthopiarRadii
 import com.euthopiar.ui.theme.GlassDefaults
@@ -106,6 +114,7 @@ import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
+import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.isLowEndHardware
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
@@ -245,6 +254,44 @@ fun FloatingNavbar(
     }
 
     var navAnyTabPressed by remember { mutableStateOf(false) }
+    var rippleCenterX by remember {
+        mutableFloatStateOf(
+            ((selectedIndex + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f).let {
+                if (rtl) 1f - it else it
+            }
+        )
+    }
+    val rippleProgressAnim = remember { Animatable(0f) }
+    val rippleScope = rememberCoroutineScope()
+    val triggerTabRipple: (Int) -> Unit = remember(tabs.size, rtl, isLiquidGlass, reduceMotion) {
+        { idx: Int ->
+            if (isLiquidGlass && !reduceMotion && tabs.isNotEmpty()) {
+                val rawX = ((idx + 0.5f) / tabs.size).coerceIn(0.08f, 0.92f)
+                rippleCenterX = if (rtl) 1f - rawX else rawX
+                rippleScope.launch {
+                    rippleProgressAnim.snapTo(0.002f)
+                    rippleProgressAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(
+                            durationMillis = EuthopiarLiquidGlassTokens.TapRippleDurationMs,
+                            easing = Motion.EaseOutQuint
+                        )
+                    )
+                    rippleProgressAnim.snapTo(0f)
+                }
+            }
+        }
+    }
+    var hasInitializedTabRipple by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedIndex, isLiquidGlass, reduceMotion) {
+        if (!hasInitializedTabRipple) {
+            hasInitializedTabRipple = true
+        } else if (isLiquidGlass && !reduceMotion) {
+            triggerTabRipple(selectedIndex)
+        } else {
+            rippleProgressAnim.snapTo(0f)
+        }
+    }
     val navPressProgress by animateFloatAsState(
         targetValue = if ((navAnyTabPressed || isScrubbing) && !reduceMotion) 1f else 0f,
         animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringMicro,
@@ -304,47 +351,45 @@ fun FloatingNavbar(
                 .padding(vertical = Dimens.spacing8)
         }
         val shadowModifier = if (isLiquidGlass && style == NavbarStyle.FLOATING) {
-            Modifier.drawBehind {
-                val rPx = with(density) { outerCornerRadius.toPx().coerceAtMost(size.height * 0.5f) }
-                val layers = listOf(
-                    2.dp.toPx() to 0.14f,
-                    5.dp.toPx() to 0.10f,
-                    9.dp.toPx() to 0.06f,
-                    14.dp.toPx() to 0.03f
-                )
-                val dropY = 3.dp.toPx()
-                layers.forEach { (spread, alpha) ->
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = alpha),
-                        topLeft = Offset(-spread * 0.45f, dropY - spread * 0.25f),
-                        size = Size(size.width + spread * 0.9f, size.height + spread),
-                        cornerRadius = CornerRadius(rPx + spread * 0.5f, rPx + spread * 0.5f)
-                    )
-                }
-            }
+            Modifier.glassElevationShadow(
+                cornerRadius = outerCornerRadius,
+                elevationAlpha = 0.22f,
+                pressProgress = maxOf(navPressProgress, flightEnergy * 0.6f)
+            )
         } else {
             Modifier
         }
 
+        val overlayHaze = LocalActiveHazeState.current
         Box(
-            modifier = if (isLiquidGlass) {
-                placementModifier
-                    .then(shadowModifier)
-                    .clip(shape)
-            } else {
-                placementModifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
-            }
+            modifier = placementModifier
+                .registerAsOverlayHazeSource(
+                    hazeState = overlayHaze,
+                    zIndex = 2f,
+                    active = visibilityProgress > 0.01f
+                )
+                .then(
+                    if (isLiquidGlass) {
+                        shadowModifier.clip(shape)
+                    } else {
+                        Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
+                    }
+                )
         ) {
             if (isLiquidGlass && visibilityProgress > 0.01f) {
                 val activeLensIdx = pillAnim.value
                 val rawNormX = ((activeLensIdx + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
                 val normX = if (rtl) 1f - rawNormX else rawNormX
+                val lensVel = (pillAnim.velocity / 3.5f).coerceIn(-1f, 1f) * (if (rtl) -1f else 1f)
                 LiquidGlassBackdropLayer(
                     shape = shape,
                     cornerRadius = outerCornerRadius,
                     hazeState = hazeState,
                     lensCenterNormalized = Offset(normX, 0.5f),
+                    lensVelocity = lensVel,
                     pressProgress = maxOf(navPressProgress, flightEnergy * 0.45f),
+                    rippleCenterNormalized = Offset(rippleCenterX, 0.5f),
+                    rippleProgress = rippleProgressAnim.value,
                     modifier = Modifier.matchParentSize()
                 )
             }
@@ -361,6 +406,7 @@ fun FloatingNavbar(
                     onScrubbingChanged = { isScrubbing = it },
                     onPendingSlideTargetChanged = { pendingSlideTargetIdx = it },
                     onAnyTabPressedChanged = { navAnyTabPressed = it },
+                    onTabRipple = triggerTabRipple,
                     onTabSelected = onTabSelected,
                     onTabReselected = onTabReselected
                 )
@@ -376,12 +422,13 @@ private fun NavbarRow(
     height: androidx.compose.ui.unit.Dp,
     reduceMotion: Boolean,
     style: NavbarStyle = NavbarStyle.FLOATING,
-    glassStyle: GlassStyle = GlassStyle.FROSTED,
+    glassStyle: GlassStyle = GlassStyle.LIQUID,
     pillAnim: Animatable<Float, *>,
     isScrubbing: Boolean = false,
     onScrubbingChanged: (Boolean) -> Unit = {},
     onPendingSlideTargetChanged: (Int?) -> Unit = {},
     onAnyTabPressedChanged: (Boolean) -> Unit = {},
+    onTabRipple: (Int) -> Unit = {},
     onTabSelected: (NavTab) -> Unit,
     onTabReselected: ((NavTab) -> Unit)?
 ) {
@@ -542,6 +589,14 @@ private fun NavbarRow(
         Modifier
     }
 
+    val dropletDensity = LocalDensity.current
+    val dropletShadowPaint = remember(dropletDensity) {
+        val blurPx = with(dropletDensity) { 6.dp.toPx() }.coerceAtLeast(1f)
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = android.graphics.BlurMaskFilter(blurPx, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+    }
+
     Box(
         Modifier
             .fillMaxWidth()
@@ -604,7 +659,8 @@ private fun NavbarRow(
                             style = style,
                             travelNormalized = flightNorm,
                             swell = dropletSwell,
-                            velocityNormalized = visualVelRatio
+                            velocityNormalized = visualVelRatio,
+                            shadowPaint = dropletShadowPaint
                         )
                     } else {
                         drawGlassLens(l.coerceAtLeast(0f), 0f, r.coerceAtMost(size.width), size.height, style)
@@ -711,6 +767,7 @@ private fun NavbarRow(
                             indication = null,
                             role = Role.Tab,
                             onClick = {
+                                onTabRipple(i)
                                 if (isSelected) {
                                     onTabReselected?.invoke(tab)
                                 } else {
@@ -920,7 +977,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidDropletLe
     style: NavbarStyle = NavbarStyle.FLOATING,
     travelNormalized: Float = 0f,
     swell: Float = 0f,
-    velocityNormalized: Float = 0f
+    velocityNormalized: Float = 0f,
+    shadowPaint: android.graphics.Paint? = null
 ) {
     val insetX = Dimens.spacing4.toPx()
     val insetY = Dimens.spacing4.toPx()
@@ -943,21 +1001,39 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidDropletLe
     val dynamicEnergy = maxOf(travelNormalized, swell).coerceIn(0f, 1f)
     val velShift = velocityNormalized.coerceIn(-1f, 1f)
 
-    // 1. Subtle lifted separation shadow ONLY when actively pressed/gliding
-    if (dynamicEnergy > 0.01f) {
-        drawRoundRect(
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    Color.Black.copy(alpha = com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens.DropletUndersideShadowAlpha * dynamicEnergy)
+    // 1. Soft Gaussian lifted separation shadow when actively pressed/gliding
+    if (dynamicEnergy > 0.02f) {
+        if (shadowPaint != null) {
+            val dropOffset = Dimens.spacing2.toPx()
+            shadowPaint.color = Color.Black.copy(
+                alpha = com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens.DropletUndersideShadowAlpha * dynamicEnergy
+            ).toArgb()
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRoundRect(
+                    left,
+                    top + dropOffset,
+                    left + w,
+                    top + h + dropOffset,
+                    innerRadiusPx,
+                    innerRadiusPx,
+                    shadowPaint
+                )
+            }
+        } else {
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.Black.copy(alpha = com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens.DropletUndersideShadowAlpha * dynamicEnergy)
+                    ),
+                    startY = top,
+                    endY = top + h + Dimens.spacing2.toPx()
                 ),
-                startY = top,
-                endY = top + h + Dimens.spacing2.toPx()
-            ),
-            topLeft = Offset(left, top + Dimens.HairlineWidth.toPx()),
-            size = Size(w, h + Dimens.spacing2.toPx()),
-            cornerRadius = radius
-        )
+                topLeft = Offset(left, top + Dimens.HairlineWidth.toPx()),
+                size = Size(w, h + Dimens.spacing2.toPx()),
+                cornerRadius = radius
+            )
+        }
     }
 
     // 2. Balanced calm frosted-crystal capsule at rest -> bright lifted liquid droplet while sliding/pressed
@@ -970,15 +1046,31 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidDropletLe
         cornerRadius = radius
     )
 
-    // Delicate 360° perimeter crystal definition at rest; surges into dual-caustic specular halo in motion
-    val restRim = 0.14f + 0.56f * dynamicEnergy
-    val counterRim = 0.08f + 0.30f * dynamicEnergy
+    // Top specular meniscus arc across upper curved surface
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.14f + 0.16f * dynamicEnergy),
+                Color.Transparent
+            ),
+            startY = top,
+            endY = top + h * 0.48f
+        ),
+        topLeft = tl,
+        size = sz,
+        cornerRadius = radius
+    )
+
+    // Delicate 360° perimeter crystal definition at rest; surges into velocity-shifted dual-caustic halo in motion
+    val leadingBoost = (0.12f * abs(velShift) * dynamicEnergy).coerceAtMost(0.16f)
+    val restRim = (0.16f + 0.54f * dynamicEnergy + if (velShift <= 0f) leadingBoost else 0f).coerceAtMost(0.84f)
+    val counterRim = (0.10f + 0.30f * dynamicEnergy + if (velShift > 0f) leadingBoost else 0f).coerceAtMost(0.56f)
     drawRoundRect(
         brush = Brush.linearGradient(
-            0.0f to Color.White.copy(alpha = restRim.coerceAtMost(0.76f)),
-            0.28f to Color.White.copy(alpha = (0.06f + 0.16f * dynamicEnergy)),
-            0.62f to Color.White.copy(alpha = (0.05f + 0.14f * dynamicEnergy)),
-            1.0f to Color.White.copy(alpha = counterRim.coerceAtMost(0.46f)),
+            0.0f to Color.White.copy(alpha = restRim),
+            0.28f to Color.White.copy(alpha = (0.07f + 0.16f * dynamicEnergy)),
+            0.62f to Color.White.copy(alpha = (0.06f + 0.14f * dynamicEnergy)),
+            1.0f to Color.White.copy(alpha = counterRim),
             start = Offset(left, top),
             end = Offset(left + w, top + h)
         ),
@@ -994,7 +1086,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidDropletLe
         drawRoundRect(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.28f * dynamicEnergy),
+                    Color.White.copy(alpha = 0.30f * dynamicEnergy),
                     Color.Transparent
                 ),
                 center = Offset(focalX, top + h * 0.42f),
@@ -1178,36 +1270,30 @@ fun FrostedNavigationRail(
         }
 
         val railShadowModifier = if (isLiquidGlass && style == NavbarStyle.FLOATING) {
-            Modifier.drawBehind {
-                val rPx = with(density) { outerCornerRadius.toPx().coerceAtMost(size.width * 0.5f) }
-                val layers = listOf(
-                    2.dp.toPx() to 0.14f,
-                    5.dp.toPx() to 0.10f,
-                    9.dp.toPx() to 0.06f,
-                    14.dp.toPx() to 0.03f
-                )
-                val dropY = 3.dp.toPx()
-                layers.forEach { (spread, alpha) ->
-                    drawRoundRect(
-                        color = Color.Black.copy(alpha = alpha),
-                        topLeft = Offset(-spread * 0.45f, dropY - spread * 0.25f),
-                        size = Size(size.width + spread * 0.9f, size.height + spread),
-                        cornerRadius = CornerRadius(rPx + spread * 0.5f, rPx + spread * 0.5f)
-                    )
-                }
-            }
+            Modifier.glassElevationShadow(
+                cornerRadius = outerCornerRadius,
+                elevationAlpha = 0.22f,
+                pressProgress = railPressProgress
+            )
         } else {
             Modifier
         }
 
+        val overlayHaze = LocalActiveHazeState.current
         Box(
-            modifier = if (isLiquidGlass) {
-                placementModifier
-                    .then(railShadowModifier)
-                    .clip(shape)
-            } else {
-                placementModifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
-            }
+            modifier = placementModifier
+                .registerAsOverlayHazeSource(
+                    hazeState = overlayHaze,
+                    zIndex = 2f,
+                    active = visibilityProgress > 0.01f
+                )
+                .then(
+                    if (isLiquidGlass) {
+                        railShadowModifier.clip(shape)
+                    } else {
+                        Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
+                    }
+                )
         ) {
             if (isLiquidGlass && visibilityProgress > 0.01f) {
                 val normY = ((railIndicatorIndex + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
@@ -1267,7 +1353,7 @@ private fun NavbarRailColumn(
     showLabels: Boolean,
     reduceMotion: Boolean,
     style: NavbarStyle,
-    glassStyle: GlassStyle = GlassStyle.FROSTED,
+    glassStyle: GlassStyle = GlassStyle.LIQUID,
     indicatorIndex: Float = selectedIndex.toFloat(),
     onAnyTabPressedChanged: (Boolean) -> Unit = {},
     onTabSelected: (NavTab) -> Unit,

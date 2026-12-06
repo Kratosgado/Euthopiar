@@ -680,105 +680,107 @@ fun GlassConfirmDialog(
         onDismissRequest = { animateDismiss(onDismiss) },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        ApplyWindowBlurEffect()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { animateDismiss(onDismiss) }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+            ApplyWindowBlurEffect(dismissing = isClosing)
             Box(
                 modifier = Modifier
-                    .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
-                    .widthIn(max = Dimens.maxDialogWidth)
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = animVal.coerceIn(0f, 1f)
-                        scaleX = cardScale
-                        scaleY = cardScale
-                        translationY = cardTranslationY
-                    }
-                    .euthopiarGlassCard(
-                        shape = ShapeDialog,
-                        hazeState = hazeState
-                    )
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}
-                    )
-                    .padding(Dimens.spacing24)
+                        onClick = { animateDismiss(onDismiss) }
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Box(
+                    modifier = Modifier
+                        .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
+                        .widthIn(max = Dimens.maxDialogWidth)
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = animVal.coerceIn(0f, 1f)
+                            scaleX = cardScale
+                            scaleY = cardScale
+                            translationY = cardTranslationY
+                        }
+                        .euthopiarGlassCard(
+                            shape = ShapeDialog,
+                            hazeState = null
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(Dimens.spacing24)
                 ) {
-                    Text(
-                        text = title,
-                        style = AppGlassTypography.sheetTitle,
-                        textAlign = TextAlign.Center
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = title,
+                            style = AppGlassTypography.sheetTitle,
+                            textAlign = TextAlign.Center
+                        )
 
-                    Spacer(modifier = Modifier.height(Dimens.spacing8))
+                        Spacer(modifier = Modifier.height(Dimens.spacing8))
 
-                    Text(
-                        text = message,
-                        style = AppGlassTypography.body,
-                        textAlign = TextAlign.Center
-                    )
+                        Text(
+                            text = message,
+                            style = AppGlassTypography.body,
+                            textAlign = TextAlign.Center
+                        )
 
-                    Spacer(modifier = Modifier.height(Dimens.spacing24))
+                        Spacer(modifier = Modifier.height(Dimens.spacing24))
 
-                    if (isDestructive) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(Dimens.buttonHeight)
-                                .pressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleLarge,
-                                    role = Role.Button,
-                                    onClick = { animateDismiss(onConfirm) }
+                        if (isDestructive) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(Dimens.buttonHeight)
+                                    .pressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                                        role = Role.Button,
+                                        onClick = { animateDismiss(onConfirm) }
+                                    )
+                                    .clip(CircleShape)
+                                    .background(EuthopiarColors.DestructiveSurface)
+                                    .border(
+                                        EuthopiarGlassTokens.HairlineWidth,
+                                        EuthopiarColors.Error.copy(alpha = 0.40f),
+                                        CircleShape
+                                    )
+                                    .tvFocusable(shape = CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = confirmText,
+                                    style = AppGlassTypography.primaryButton.copy(
+                                        fontSize = 15.sp,
+                                        color = EuthopiarColors.DestructiveText
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                .clip(CircleShape)
-                                .background(EuthopiarColors.DestructiveSurface)
-                                .border(
-                                    EuthopiarGlassTokens.HairlineWidth,
-                                    EuthopiarColors.Error.copy(alpha = 0.40f),
-                                    CircleShape
-                                )
-                                .tvFocusable(shape = CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
+                            }
+                        } else {
+                            ProfileWhitePillButton(
                                 text = confirmText,
-                                style = AppGlassTypography.primaryButton.copy(
-                                    fontSize = 15.sp,
-                                    color = EuthopiarColors.DestructiveText
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                onClick = { animateDismiss(onConfirm) }
                             )
                         }
-                    } else {
-                        ProfileWhitePillButton(
-                            text = confirmText,
-                            onClick = { animateDismiss(onConfirm) }
+
+                        Spacer(modifier = Modifier.height(Dimens.spacing8))
+
+                        ProfileGlassPill(
+                            text = cancelText,
+                            onClick = { animateDismiss(onCancelAction ?: onDismiss) },
+                            visualHeight = Dimens.spacing40,
+                            fontSize = 14
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(Dimens.spacing8))
-
-                    ProfileGlassPill(
-                        text = cancelText,
-                        onClick = { animateDismiss(onCancelAction ?: onDismiss) },
-                        visualHeight = Dimens.spacing40,
-                        fontSize = 14
-                    )
                 }
             }
         }

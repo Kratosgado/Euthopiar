@@ -35,6 +35,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 import com.euthopiar.ui.util.UserError
 import com.euthopiar.ui.util.toUserError
+import com.euthopiar.ui.theme.ItemRemovalVisualState
+import com.euthopiar.ui.theme.QuietRecedeMotionTokens
+import com.euthopiar.ui.theme.computeBatchExitStaggers
+import com.euthopiar.ui.theme.computeClearAllExitStaggers
+import kotlinx.coroutines.Job
 
 enum class HomeFilterTab(val label: String) {
     ALL("All"),
@@ -71,6 +76,19 @@ class HomeViewModel(
     private val preferencesRepository = com.euthopiar.data.preferences.PreferencesRepository.getInstance(application)
     private val _pendingRemovalContinueWatchingIds = MutableStateFlow<Set<String>>(emptySet())
     private val _pendingClearContinueWatching = MutableStateFlow(false)
+    private val _continueWatchingRemovalStates = MutableStateFlow<Map<String, ItemRemovalVisualState>>(emptyMap())
+    val continueWatchingRemovalStates: StateFlow<Map<String, ItemRemovalVisualState>> = _continueWatchingRemovalStates.asStateFlow()
+
+    private val _isContinueWatchingClearing = MutableStateFlow(false)
+    val isContinueWatchingClearing: StateFlow<Boolean> = _isContinueWatchingClearing.asStateFlow()
+
+    private val _isContinueWatchingShelfCollapsed = MutableStateFlow(false)
+    val isContinueWatchingShelfCollapsed: StateFlow<Boolean> = _isContinueWatchingShelfCollapsed.asStateFlow()
+
+    private val _keepContinueWatchingShelfAlive = MutableStateFlow(false)
+    val keepContinueWatchingShelfAlive: StateFlow<Boolean> = _keepContinueWatchingShelfAlive.asStateFlow()
+
+    private var removalTxCounter = 0L
 
     val top10Style: StateFlow<com.euthopiar.data.preferences.Top10Style> = preferencesRepository.top10Style
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.euthopiar.data.preferences.Top10Style.PosterTinted)
@@ -405,6 +423,197 @@ class HomeViewModel(
         onUndoAvailable {
             job.cancel()
             _pendingClearContinueWatching.value = false
+        }
+    }
+
+    fun requestRemoveFromContinueWatchingWithUndo(
+        id: String,
+        reduceMotion: Boolean = false,
+        onUndoAvailable: (undoAction: () -> Unit) -> Unit
+    ) {
+        val currentList = continueWatching.value
+        val activeRemaining = currentList.count {
+            it.id != id && _continueWatchingRemovalStates.value[it.id] !is ItemRemovalVisualState.Exiting
+        }
+        val isLastRemaining = activeRemaining == 0
+        val txId = ++removalTxCounter
+        val handoffDelay = if (reduceMotion) 0L else QuietRecedeMotionTokens.DialogHandoffMs
+
+        if (isLastRemaining) {
+            _isContinueWatchingClearing.value = true
+            _keepContinueWatchingShelfAlive.value = true
+            _isContinueWatchingShelfCollapsed.value = false
+            _continueWatchingRemovalStates.update { it + (id to ItemRemovalVisualState.Exiting(txId, 0L)) }
+
+            var pendingDbJob: Job? = null
+            lateinit var coordinatorJob: Job
+
+            val undoAction: () -> Unit = {
+                coordinatorJob.cancel()
+                pendingDbJob?.cancel()
+                val restoreTxId = ++removalTxCounter
+                _isContinueWatchingClearing.value = false
+                _isContinueWatchingShelfCollapsed.value = false
+                _keepContinueWatchingShelfAlive.value = false
+                _continueWatchingRemovalStates.update { it + (id to ItemRemovalVisualState.Restoring(restoreTxId, 0L)) }
+                _pendingRemovalContinueWatchingIds.update { it - id }
+                viewModelScope.launch {
+                    delay(QuietRecedeMotionTokens.RestoreCleanupDelayMs)
+                    _continueWatchingRemovalStates.update { state ->
+                        state.filterValues { (it as? ItemRemovalVisualState.Restoring)?.transactionId != restoreTxId }
+                    }
+                }
+            }
+
+            coordinatorJob = viewModelScope.launch {
+                val collapseDelay = handoffDelay + if (reduceMotion) {
+                    QuietRecedeMotionTokens.ReduceMotionFadeMs.toLong()
+                } else {
+                    QuietRecedeMotionTokens.ClearAllCollapseDelayMs
+                }
+                delay(collapseDelay)
+                _isContinueWatchingShelfCollapsed.value = true
+
+                val undoBeatOffset = if (reduceMotion) 0L else 20L
+                if (undoBeatOffset > 0L) delay(undoBeatOffset)
+                onUndoAvailable(undoAction)
+
+                val settleDelay = if (reduceMotion) QuietRecedeMotionTokens.ReduceMotionFadeMs.toLong() else 240L
+                delay(settleDelay)
+                _pendingRemovalContinueWatchingIds.update { it + id }
+                _continueWatchingRemovalStates.update { state ->
+                    state.filterValues { (it as? ItemRemovalVisualState.Exiting)?.transactionId != txId }
+                }
+                _isContinueWatchingClearing.value = false
+                _keepContinueWatchingShelfAlive.value = false
+                _isContinueWatchingShelfCollapsed.value = false
+
+                pendingDbJob = viewModelScope.launch {
+                    delay(5000L)
+                    libraryRepository.dismissFromContinueWatching(id)
+                    _pendingRemovalContinueWatchingIds.update { it - id }
+                }
+            }
+            return
+        }
+
+        _continueWatchingRemovalStates.update { it + (id to ItemRemovalVisualState.Exiting(txId, 0L)) }
+        var pendingDbJob: Job? = null
+        lateinit var exitJob: Job
+
+        val undoAction: () -> Unit = {
+            exitJob.cancel()
+            pendingDbJob?.cancel()
+            val restoreTxId = ++removalTxCounter
+            _continueWatchingRemovalStates.update { it + (id to ItemRemovalVisualState.Restoring(restoreTxId, 0L)) }
+            _pendingRemovalContinueWatchingIds.update { it - id }
+            viewModelScope.launch {
+                delay(QuietRecedeMotionTokens.RestoreCleanupDelayMs)
+                _continueWatchingRemovalStates.update { state ->
+                    state.filterValues { (it as? ItemRemovalVisualState.Restoring)?.transactionId != restoreTxId }
+                }
+            }
+        }
+
+        val commitDelay = if (reduceMotion) {
+            QuietRecedeMotionTokens.ReduceMotionFadeMs.toLong()
+        } else {
+            handoffDelay + QuietRecedeMotionTokens.ReflowCommitOffsetMs
+        }
+        exitJob = viewModelScope.launch {
+            delay(commitDelay)
+            _pendingRemovalContinueWatchingIds.update { it + id }
+            _continueWatchingRemovalStates.update { state ->
+                state.filterValues { (it as? ItemRemovalVisualState.Exiting)?.transactionId != txId }
+            }
+            onUndoAvailable(undoAction)
+            pendingDbJob = viewModelScope.launch {
+                delay(5000L)
+                libraryRepository.dismissFromContinueWatching(id)
+                _pendingRemovalContinueWatchingIds.update { it - id }
+            }
+        }
+    }
+
+    fun requestClearContinueWatchingWithUndo(
+        visibleIdsInOrder: List<String> = emptyList(),
+        reduceMotion: Boolean = false,
+        onUndoAvailable: (undoAction: () -> Unit) -> Unit
+    ) {
+        val currentItems = continueWatching.value
+        if (currentItems.isEmpty()) return
+
+        val txId = ++removalTxCounter
+        val allIds = currentItems.map { it.id }
+        val staggers = if (reduceMotion) {
+            allIds.associateWith { 0L }
+        } else {
+            computeClearAllExitStaggers(allIds, visibleIdsInOrder)
+        }
+        val handoffDelay = if (reduceMotion) 0L else QuietRecedeMotionTokens.DialogHandoffMs
+
+        _isContinueWatchingClearing.value = true
+        _keepContinueWatchingShelfAlive.value = true
+        _isContinueWatchingShelfCollapsed.value = false
+        _continueWatchingRemovalStates.update { state ->
+            state + allIds.associateWith { ItemRemovalVisualState.Exiting(txId, staggers[it] ?: 0L) }
+        }
+
+        var pendingDbJob: Job? = null
+        lateinit var coordinatorJob: Job
+
+        val undoAction: () -> Unit = {
+            coordinatorJob.cancel()
+            pendingDbJob?.cancel()
+            val restoreTxId = ++removalTxCounter
+            val restoreStaggers = if (reduceMotion) {
+                allIds.associateWith { 0L }
+            } else {
+                computeBatchExitStaggers(allIds.toSet(), visibleIdsInOrder, perItemCapMs = 16L, totalBudgetMs = 48L)
+            }
+            _isContinueWatchingClearing.value = false
+            _isContinueWatchingShelfCollapsed.value = false
+            _keepContinueWatchingShelfAlive.value = false
+            _continueWatchingRemovalStates.update { state ->
+                state + allIds.associateWith { ItemRemovalVisualState.Restoring(restoreTxId, restoreStaggers[it] ?: 0L) }
+            }
+            _pendingClearContinueWatching.value = false
+            viewModelScope.launch {
+                delay(QuietRecedeMotionTokens.RestoreCleanupDelayMs + 48L)
+                _continueWatchingRemovalStates.update { state ->
+                    state.filterValues { (it as? ItemRemovalVisualState.Restoring)?.transactionId != restoreTxId }
+                }
+            }
+        }
+
+        coordinatorJob = viewModelScope.launch {
+            val collapseDelay = handoffDelay + if (reduceMotion) {
+                QuietRecedeMotionTokens.ReduceMotionFadeMs.toLong()
+            } else {
+                QuietRecedeMotionTokens.ClearAllCollapseDelayMs
+            }
+            delay(collapseDelay)
+            _isContinueWatchingShelfCollapsed.value = true
+
+            if (!reduceMotion) delay(70L)
+            onUndoAvailable(undoAction)
+
+            val settleDelay = if (reduceMotion) QuietRecedeMotionTokens.ReduceMotionFadeMs.toLong() else 240L
+            delay(settleDelay)
+            _pendingClearContinueWatching.value = true
+            _continueWatchingRemovalStates.update { state ->
+                state.filterValues { (it as? ItemRemovalVisualState.Exiting)?.transactionId != txId }
+            }
+            _isContinueWatchingClearing.value = false
+            _keepContinueWatchingShelfAlive.value = false
+            _isContinueWatchingShelfCollapsed.value = false
+
+            pendingDbJob = viewModelScope.launch {
+                delay(5000L)
+                val currentProvider = repository.activePlugin.value.name
+                libraryRepository.clearContinueWatching(currentProvider)
+                _pendingClearContinueWatching.value = false
+            }
         }
     }
 

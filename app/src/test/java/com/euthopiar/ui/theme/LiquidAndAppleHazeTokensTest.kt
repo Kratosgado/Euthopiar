@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -177,6 +178,24 @@ class LiquidAndAppleHazeTokensTest {
     }
 
     @Test
+    fun `settings root and subpages use matched lateral push and pop transitions`() {
+        assertTrue(EuthopiarNavTransitions.isLateralChildRoute("settings/playback"))
+        assertTrue(EuthopiarNavTransitions.isLateralChildRoute("settings/gifts"))
+        assertFalse(EuthopiarNavTransitions.isLateralChildRoute("profile"))
+
+        val pushExit = EuthopiarNavTransitions.tabExit("profile", "settings/appearance", reduceMotion = false)
+        assertEquals(EuthopiarNavTransitions.lateralPushExit(false).toString(), pushExit.toString())
+        assertNotEquals(EuthopiarNavTransitions.fadeThroughExit(false).toString(), pushExit.toString())
+
+        val popEnter = EuthopiarNavTransitions.tabEnter("settings/appearance", "profile", reduceMotion = false)
+        assertEquals(EuthopiarNavTransitions.lateralPopEnter(false).toString(), popEnter.toString())
+        assertNotEquals(EuthopiarNavTransitions.fadeThroughEnter(false).toString(), popEnter.toString())
+
+        assertEquals(fadeOut(snap()), EuthopiarNavTransitions.tabExit("profile", "settings/appearance", reduceMotion = true))
+        assertEquals(fadeIn(snap()), EuthopiarNavTransitions.tabEnter("settings/appearance", "profile", reduceMotion = true))
+    }
+
+    @Test
     fun `navbar route mapping and reduce motion tab enter exit resolution behave deterministically`() {
         assertEquals(NavbarTabId.HOME, navbarTabIdForRoute("home"))
         assertEquals(NavbarTabId.SEARCH, navbarTabIdForRoute("search"))
@@ -218,5 +237,76 @@ class LiquidAndAppleHazeTokensTest {
                 assertNotEquals(reducedEnter, fullEnter)
             }
         }
+    }
+
+    @Test
+    fun `tilted light direction preserves unit length and clamps extreme angles`() {
+        val rest = EuthopiarLiquidGlassTokens.computeTiltedLightDirection(0f, 0f)
+        val baseLen = kotlin.math.hypot(EuthopiarLiquidGlassTokens.KeyLightDirX, EuthopiarLiquidGlassTokens.KeyLightDirY)
+        assertEquals(EuthopiarLiquidGlassTokens.KeyLightDirX / baseLen, rest.x, 0.0005f)
+        assertEquals(EuthopiarLiquidGlassTokens.KeyLightDirY / baseLen, rest.y, 0.0005f)
+
+        val extremePos = EuthopiarLiquidGlassTokens.computeTiltedLightDirection(5f, 5f)
+        val clampedPos = EuthopiarLiquidGlassTokens.computeTiltedLightDirection(1.0f, 1.0f)
+        assertEquals(clampedPos.x, extremePos.x, 0.0001f)
+        assertEquals(clampedPos.y, extremePos.y, 0.0001f)
+        assertEquals(1f, kotlin.math.hypot(extremePos.x, extremePos.y), 0.0005f)
+
+        val extremeNeg = EuthopiarLiquidGlassTokens.computeTiltedLightDirection(-5f, -5f)
+        assertEquals(1f, kotlin.math.hypot(extremeNeg.x, extremeNeg.y), 0.0005f)
+        assertNotEquals(extremePos.x, extremeNeg.x)
+
+        val chrome = EuthopiarLiquidGlassTokens.specFor(LiquidGlassPreset.FLOATING_CHROME)
+        val pill = EuthopiarLiquidGlassTokens.specFor(LiquidGlassPreset.COMPACT_PILL)
+        assertTrue(chrome.dispersion > pill.dispersion)
+        assertTrue(chrome.pressRefractionBoost > pill.pressRefractionBoost)
+    }
+
+    @Test
+    fun `backdrop source registry promotes latest source and falls back cleanly on detach`() {
+        val registry = BackdropSourceRegistry<String>()
+        assertNull(registry.activeSource)
+
+        assertTrue(registry.register("home"))
+        assertEquals("home", registry.activeSource)
+        assertTrue(registry.isActive("home"))
+
+        assertTrue(registry.register("navHost"))
+        assertEquals("navHost", registry.activeSource)
+        assertTrue(registry.isActive("navHost"))
+        assertEquals(2, registry.size())
+
+        // Unregistering inactive Home source leaves NavHost active
+        assertEquals(false, registry.unregister("home"))
+        assertEquals("navHost", registry.activeSource)
+
+        // Switching back to Home and then detaching NavHost promotes Home back cleanly
+        assertTrue(registry.register("home"))
+        assertEquals(false, registry.unregister("navHost"))
+        assertEquals("home", registry.activeSource)
+
+        assertTrue(registry.unregister("home"))
+        assertNull(registry.activeSource)
+    }
+
+    @Test
+    fun `dialog liquid glass tokens use deeper crystal diffusion and restrained rims compared to pills`() {
+        assertTrue(EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius >= 24.dp)
+        assertTrue(EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius > EuthopiarLiquidGlassTokens.OverlayCrystalBlurRadius)
+        assertTrue(EuthopiarLiquidGlassTokens.DialogRimTopLeftDark < EuthopiarLiquidGlassTokens.HighlightAlphaBaseDark)
+        assertTrue(EuthopiarLiquidGlassTokens.DialogScrimAlpha < EuthopiarGlassTokens.ScrimAlpha)
+
+        val darkDialogTints = EuthopiarLiquidGlassTokens.dialogHazeTints(isAmoled = false)
+        val amoledDialogTints = EuthopiarLiquidGlassTokens.dialogHazeTints(isAmoled = true)
+        assertEquals(2, darkDialogTints.size)
+        assertEquals(BlendMode.Overlay, darkDialogTints[0].blendMode)
+        assertTrue(amoledDialogTints[1].color.alpha > darkDialogTints[1].color.alpha)
+    }
+
+    @Test
+    fun `liquid glass v2_5 prismatic caustic and ripple constants stay within subtle bounds`() {
+        assertTrue(EuthopiarLiquidGlassTokens.PrismaticCausticChrome in 0.08f..0.30f)
+        assertTrue(EuthopiarLiquidGlassTokens.PrismaticCausticPill <= EuthopiarLiquidGlassTokens.PrismaticCausticChrome)
+        assertTrue(EuthopiarLiquidGlassTokens.TapRippleDurationMs in 200..450)
     }
 }

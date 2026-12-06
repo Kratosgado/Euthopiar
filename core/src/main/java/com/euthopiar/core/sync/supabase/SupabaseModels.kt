@@ -151,13 +151,15 @@ data class CloudUserProfile(
     @SerialName("user_id") val userId: String,
     val name: String,
     @SerialName("profile_type") val profileType: String = "STANDARD",
-    @SerialName("avatar_id") val avatarId: String = "avatar_1",
+    @SerialName("avatar_id") val avatarId: String = "default1",
     @SerialName("custom_avatar_url") val customAvatarUrl: String? = null,
     @SerialName("pin_hash") val pinHash: String? = null,
     @SerialName("pin_salt") val pinSalt: String? = null,
     @SerialName("is_deleted") val isDeleted: Boolean = false,
     @SerialName("client_updated_at_ms") val clientUpdatedAtMs: Long = System.currentTimeMillis(),
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("equipped_cosmetics") val equippedCosmetics: Map<String, String> = emptyMap(),
+    @kotlinx.serialization.Transient val hasRemoteEquippedCosmetics: Boolean = true,
 )
 
 @Serializable

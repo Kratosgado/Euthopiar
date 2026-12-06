@@ -61,7 +61,10 @@ internal object SyncEfficiencyPolicy {
         val canonical = profiles
             .sortedBy { it.profileId }
             .joinToString("\n") { p ->
-                "${p.profileId}|${p.name}|${p.profileType}|${p.avatarId}|${p.customAvatarUrl.orEmpty()}|${p.pinHash.orEmpty()}|${p.isDeleted}"
+                val cosmetics = p.equippedCosmetics.entries
+                    .sortedBy { it.key }
+                    .joinToString(",") { "${it.key}=${it.value}" }
+                "${p.profileId}|${p.name}|${p.profileType}|${p.avatarId}|${p.customAvatarUrl.orEmpty()}|${p.pinHash.orEmpty()}|${p.isDeleted}|$cosmetics"
             }
         return sha256Hex(canonical)
     }
@@ -191,10 +194,20 @@ class SupabaseSyncManager private constructor(
             sessionGeneration.incrementAndGet()
             currentSessionCache = null
             preferencesRepository.clearSupabaseSession()
+            scope.launch {
+                com.euthopiar.data.gifts.GiftManager.getInstance(context).clearForSignOut()
+                profileManager.stripLockedCosmetics(emptySet(), emptySet())
+            }
         }
     )
 
     val restClient = SupabaseRestClient(
+        tokenAuthenticator = tokenAuthenticator
+    )
+
+    val giftClient = com.euthopiar.core.gifts.SupabaseGiftClient(
+        supabaseUrl = com.euthopiar.core.BuildConfig.SUPABASE_URL,
+        anonKey = com.euthopiar.core.BuildConfig.SUPABASE_ANON_KEY,
         tokenAuthenticator = tokenAuthenticator
     )
 
@@ -371,6 +384,8 @@ class SupabaseSyncManager private constructor(
         val session = currentSessionCache
         currentSessionCache = null
         preferencesRepository.clearSupabaseSession()
+        com.euthopiar.data.gifts.GiftManager.getInstance(context).clearForSignOut()
+        profileManager.stripLockedCosmetics(emptySet(), emptySet())
         _syncStatus.value = SyncStatus.IDLE
         _syncErrorMessage.value = null
         try {
@@ -438,12 +453,20 @@ class SupabaseSyncManager private constructor(
                     return@withLock Result.success(Unit)
                 }
                 // Ensure profiles exist in cloud before pushing foreign-keyed playback rows
-                syncProfilesUpstreamIfDirty(session, forcePush = false)
+                val profileSyncRes = syncProfilesUpstreamIfDirty(session, forcePush = false)
+                if (profileSyncRes.isFailure) {
+                    return@withLock profileSyncRes
+                }
                 pushDirtyPlaybackBatches(session.userId)
             }
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun normalizeProfileId(rawProfileId: String?): String {
+        val trimmed = rawProfileId?.trim().orEmpty()
+        return if (trimmed.isBlank() || trimmed == "primary_profile") "default_user" else trimmed
     }
 
     private suspend fun pushDirtyPlaybackBatches(userId: String): Result<Unit> {
@@ -454,10 +477,11 @@ class SupabaseSyncManager private constructor(
         for (chunk in dirtyRows.chunked(50)) {
             val cloudItems = chunk.map { entity ->
                 val cleanProvider = (entity.provider?.trim()?.ifBlank { null } ?: "default").lowercase()
+                val cleanProfileId = normalizeProfileId(entity.profileId)
                 val cloudMediaId = encodeCloudPlaybackMediaId(entity.mediaId, entity.seasonNumber, entity.episodeNumber)
                 CloudPlaybackItem(
                     userId = userId,
-                    profileId = entity.profileId,
+                    profileId = cleanProfileId,
                     provider = cleanProvider,
                     mediaId = cloudMediaId,
                     title = entity.title,
@@ -500,7 +524,7 @@ class SupabaseSyncManager private constructor(
             val cloudWatchlist = chunk.map { entity ->
                 CloudWatchlistItem(
                     userId = userId,
-                    profileId = entity.profileId,
+                    profileId = normalizeProfileId(entity.profileId),
                     mediaId = entity.mediaId,
                     title = entity.title,
                     posterUrl = sanitizeCloudUrl(entity.posterUrl),
@@ -533,17 +557,19 @@ class SupabaseSyncManager private constructor(
         val localProfiles = profileManager.profiles.value
         val activeList = if (localProfiles.isNotEmpty()) {
             localProfiles.map { prof ->
-                val normId = if (prof.id == "primary_profile") "default_user" else prof.id
+                val normId = normalizeProfileId(prof.id)
+                val cleanPinHash = prof.pinHash?.takeIf { it.isNotBlank() }
                 CloudUserProfile(
                     profileId = normId,
                     userId = session.userId,
-                    name = prof.name.ifBlank { if (normId == "default_user") (session.displayName ?: "Primary") else "Profile" },
+                    name = prof.name.trim().ifBlank { if (normId == "default_user") (session.displayName ?: "Primary") else "Profile" },
                     profileType = prof.type.name,
-                    avatarId = prof.avatarId.ifBlank { "avatar_1" },
-                    customAvatarUrl = if (normId == "default_user") session.avatarUrl else null,
-                    pinHash = prof.pinHash,
+                    avatarId = com.euthopiar.data.profile.normalizeProfileAvatarId(prof.avatarId),
+                    customAvatarUrl = if (normId == "default_user") sanitizeCloudUrl(session.avatarUrl) else null,
+                    pinHash = cleanPinHash,
                     isDeleted = false,
-                    clientUpdatedAtMs = now
+                    clientUpdatedAtMs = now,
+                    equippedCosmetics = prof.equippedCosmetics
                 )
             }
         } else {
@@ -551,10 +577,10 @@ class SupabaseSyncManager private constructor(
                 CloudUserProfile(
                     profileId = "default_user",
                     userId = session.userId,
-                    name = session.displayName ?: "Primary",
+                    name = session.displayName?.trim()?.ifBlank { null } ?: "Primary",
                     profileType = "ADMIN",
-                    avatarId = "avatar_1",
-                    customAvatarUrl = session.avatarUrl,
+                    avatarId = com.euthopiar.data.profile.DEFAULT_AVATAR_ID,
+                    customAvatarUrl = sanitizeCloudUrl(session.avatarUrl),
                     clientUpdatedAtMs = now
                 )
             )
@@ -569,7 +595,7 @@ class SupabaseSyncManager private constructor(
                 userId = session.userId,
                 name = "Deleted",
                 profileType = "STANDARD",
-                avatarId = "avatar_1",
+                avatarId = com.euthopiar.data.profile.DEFAULT_AVATAR_ID,
                 customAvatarUrl = null,
                 pinHash = null,
                 isDeleted = true,
@@ -705,7 +731,13 @@ class SupabaseSyncManager private constructor(
                         if (bundle != null) {
                             pulledProfiles = bundle.profiles
                             if (bundle.profiles.isNotEmpty()) {
-                                profileManager.mergeRemoteProfiles(bundle.profiles)
+                                val (localSnapshot, pendingDeletedIds) = buildLocalCloudProfiles(session, now)
+                                val storedHash = preferencesRepository.supabaseHashProfiles.first()
+                                val canClearRemotePin = !isInitialSignInRestore &&
+                                    pendingDeletedIds.isEmpty() &&
+                                    storedHash != null &&
+                                    storedHash == SyncEfficiencyPolicy.hashProfiles(localSnapshot.filterNot { it.isDeleted })
+                                profileManager.mergeRemoteProfiles(bundle.profiles, allowRemotePinClear = canClearRemotePin)
                             }
                             if (syncAddons) {
                                 applyRemoteAddons(userId, bundle.addons, addonsWatermark, isInitialSignInRestore)
@@ -746,7 +778,13 @@ class SupabaseSyncManager private constructor(
                                 val remoteProfiles = pullProfilesRes.getOrThrow()
                                 pulledProfiles = remoteProfiles
                                 if (remoteProfiles.isNotEmpty()) {
-                                    profileManager.mergeRemoteProfiles(remoteProfiles)
+                                    val (localSnapshot, pendingDeletedIds) = buildLocalCloudProfiles(session, now)
+                                    val storedHash = preferencesRepository.supabaseHashProfiles.first()
+                                    val canClearRemotePin = !isInitialSignInRestore &&
+                                        pendingDeletedIds.isEmpty() &&
+                                        storedHash != null &&
+                                        storedHash == SyncEfficiencyPolicy.hashProfiles(localSnapshot.filterNot { it.isDeleted })
+                                    profileManager.mergeRemoteProfiles(remoteProfiles, allowRemotePinClear = canClearRemotePin)
                                 }
                             } else {
                                 fallbackHadPullError = true
@@ -876,6 +914,12 @@ class SupabaseSyncManager private constructor(
                     _syncStatus.value = SyncStatus.IDLE
                     return@withLock Result.success(Unit)
                 }
+
+                // Sync Creator Gifts & Auto-claim any stashed gift code on Google Sign-In
+                syncCreatorGiftsWithServer(
+                    userId = userId,
+                    forceRefresh = forceFull || isInitialSignInRestore
+                )
 
                 if (firstSyncError != null) {
                     val err = firstSyncError!!
@@ -1401,6 +1445,34 @@ class SupabaseSyncManager private constructor(
             Log.e(TAG, "Failed to push addons batch: ${pushRes.exceptionOrNull()?.message}")
         }
         return pushRes
+    }
+
+    private suspend fun syncCreatorGiftsWithServer(
+        userId: String,
+        forceRefresh: Boolean
+    ) {
+        try {
+            val giftManager = com.euthopiar.data.gifts.GiftManager.getInstance(context)
+            val stashedCode = giftManager.pendingGiftCode.value
+            if (!stashedCode.isNullOrBlank()) {
+                giftManager.redeemCodeOrStash(giftClient, stashedCode, userId)
+            }
+            val snapshotRes = giftManager.syncWithServer(
+                giftClient = giftClient,
+                expectedUserId = userId,
+                forceRefresh = forceRefresh
+            )
+            if (snapshotRes.isSuccess) {
+                val snapshot = snapshotRes.getOrThrow()
+                if (!snapshot.isOfflineDegraded) {
+                    val unlockedAvatars = snapshot.unlockedAvatars().map { it.key }.toSet()
+                    val unlockedBanners = snapshot.unlockedPixelBanners().map { it.key }.toSet()
+                    profileManager.stripLockedCosmetics(unlockedAvatars, unlockedBanners)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Creator Gift sync skipped: ${e.message}")
+        }
     }
 
     private fun sanitizeCloudUrl(url: String?): String? {

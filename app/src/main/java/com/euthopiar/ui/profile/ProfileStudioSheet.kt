@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -121,12 +123,13 @@ import kotlinx.coroutines.launch
  * - Clean sentence-case section labels, tabular counters, >=48dp touch targets
  * - GPU-only sheet slide/drag, origin-aware role dropdown, and [LocalReduceMotion] compliance
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileStudioSheet(
     existingProfile: UserProfile?,
     canDelete: Boolean,
     onDismiss: () -> Unit,
-    onSave: (name: String, avatarId: String, role: ProfileType, isKids: Boolean, pin: String?, pinHash: String?) -> Unit,
+    onSave: (name: String, avatarId: String, role: ProfileType, isKids: Boolean, pin: String?, pinHash: String?, pixelBannerKey: String?) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -135,21 +138,30 @@ fun ProfileStudioSheet(
     val reduceMotion = LocalReduceMotion.current
 
     val profileManager = remember { ProfileManager.getInstance(context) }
+    val preferencesRepository = remember { com.euthopiar.data.preferences.PreferencesRepository.getInstance(context) }
+    val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
     val existingProfiles by profileManager.profiles.collectAsState()
+    val hiddenDefaultAvatars by preferencesRepository.hiddenDefaultAvatarIds.collectAsState(initial = emptySet())
 
     val initialName = remember { existingProfile?.name ?: "" }
-    val initialAvatarId = remember { existingProfile?.avatarId ?: "avatar_1" }
+    val initialAvatarId = remember {
+        com.euthopiar.data.profile.normalizeProfileAvatarId(existingProfile?.avatarId)
+    }
     val initialRole = remember { existingProfile?.type ?: ProfileType.STANDARD }
     val initialIsKids = remember { existingProfile?.isKidsProfile ?: false }
     val initialPinHash = remember { existingProfile?.pinHash }
     val initialPlainPin = remember { existingProfile?.pin }
+    val initialBannerKey = remember { existingProfile?.equippedPixelBannerKey() }
 
     var name by remember { mutableStateOf(initialName) }
     var selectedAvatarId by remember { mutableStateOf(initialAvatarId) }
+    var selectedBannerKey by remember { mutableStateOf(initialBannerKey) }
     var selectedRole by remember { mutableStateOf(initialRole) }
     var isKids by remember { mutableStateOf(initialIsKids) }
     var pinHash by remember { mutableStateOf(initialPinHash) }
     var plainPin by remember { mutableStateOf(initialPlainPin) }
+    var customizeAvatarRow by remember { mutableStateOf(false) }
+    var pendingTransferPrompt by remember { mutableStateOf<Triple<String, String, String>?>(null) } // (slot, key, message)
 
     val isPinSet = !pinHash.isNullOrBlank() || !plainPin.isNullOrBlank()
 
@@ -179,6 +191,7 @@ fun ProfileStudioSheet(
 
     val hasUnsavedChanges = name.trim() != initialName.trim() ||
         selectedAvatarId != initialAvatarId ||
+        selectedBannerKey != initialBannerKey ||
         selectedRole != initialRole ||
         isKids != initialIsKids ||
         pinHash != initialPinHash ||
@@ -284,7 +297,7 @@ fun ProfileStudioSheet(
         validationError = null
         isSaving = true
         animateDismiss {
-            onSave(trimmedName, selectedAvatarId, selectedRole, isKids, plainPin, pinHash)
+            onSave(trimmedName, selectedAvatarId, selectedRole, isKids, plainPin, pinHash, selectedBannerKey)
         }
     }
 
@@ -297,7 +310,8 @@ fun ProfileStudioSheet(
             dismissOnBackPress = true
         )
     ) {
-        ApplyWindowBlurEffect()
+        com.euthopiar.ui.components.RegisterSeparateOverlayWindow()
+        ApplyWindowBlurEffect(dismissing = isClosingSheet)
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -501,123 +515,403 @@ fun ProfileStudioSheet(
 
                             Spacer(modifier = Modifier.height(Dimens.spacing24))
 
-                            // 3. Avatar Section
-                            Text(
-                                text = "Avatar",
-                                style = AppGlassTypography.sectionLabel
-                            )
+                            // 3. Avatar Section (8 default presets hideable/resettable + unlocked gifted avatars + custom photo)
+                            val unlockedGiftAvatars = remember(entitlements) { entitlements.unlockedAvatars() }
+                            val unlockedPixelBanners = remember(entitlements) { entitlements.unlockedPixelBanners() }
+                            val visibleDefaults = remember(defaultAvatarPresets, hiddenDefaultAvatars, selectedAvatarId) {
+                                defaultAvatarPresets.filter { it.id !in hiddenDefaultAvatars || it.id == selectedAvatarId }
+                            }
+                            val isCustomAvatarSelected = selectedAvatarId.startsWith("custom:")
+                            val totalAvatarSlots = visibleDefaults.size + unlockedGiftAvatars.size
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Avatar ($totalAvatarSlots)",
+                                    style = AppGlassTypography.sectionLabel
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (hiddenDefaultAvatars.isNotEmpty()) {
+                                        ProfileGlassPill(
+                                            text = "Reset defaults",
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    preferencesRepository.resetHiddenDefaultAvatars()
+                                                }
+                                            },
+                                            visualHeight = 28.dp,
+                                            horizontalPadding = 10.dp,
+                                            fontSize = 11
+                                        )
+                                    }
+                                    ProfileGlassPill(
+                                        text = if (customizeAvatarRow) "Done" else "Hide defaults",
+                                        onClick = { customizeAvatarRow = !customizeAvatarRow },
+                                        visualHeight = 28.dp,
+                                        horizontalPadding = 10.dp,
+                                        fontSize = 11
+                                    )
+                                }
+                            }
 
                             Spacer(modifier = Modifier.height(Dimens.spacing8))
                             HairlineDivider()
                             Spacer(modifier = Modifier.height(Dimens.spacing16))
 
-                            val allAvatarItems = defaultAvatarPresets
-                            val isCustomAvatarSelected = selectedAvatarId.startsWith("custom:")
-
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(Dimens.spacing12),
-                                modifier = Modifier.fillMaxWidth()
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
+                                verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    for (i in 0 until minOf(5, allAvatarItems.size)) {
-                                        val preset = allAvatarItems[i]
-                                        val isSelected = selectedAvatarId == preset.id
+                                visibleDefaults.forEach { preset ->
+                                    val isSelected = selectedAvatarId == preset.id
+                                    val canHideThis = customizeAvatarRow && totalAvatarSlots > 1 && !isSelected
+                                    Box(
+                                        modifier = Modifier.size(56.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AvatarWithThinRing(
+                                            avatarId = preset.id,
+                                            avatarSize = Dimens.spacing48,
+                                            ringGap = Dimens.spacing2,
+                                            isSelected = isSelected && !customizeAvatarRow,
+                                            showSelectedCheck = true,
+                                            isAvatarOption = true,
+                                            onClick = {
+                                                if (canHideThis) {
+                                                    coroutineScope.launch {
+                                                        preferencesRepository.setDefaultAvatarHidden(preset.id, true)
+                                                    }
+                                                } else {
+                                                    selectedAvatarId = preset.id
+                                                    validationError = null
+                                                    avatarError = null
+                                                }
+                                            }
+                                        )
+                                        if (canHideThis) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFFD93848))
+                                                    .border(1.dp, Color.Black, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "Hide avatar",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                unlockedGiftAvatars.forEach { gifted ->
+                                    val isSelected = selectedAvatarId == gifted.key
+                                    val wornByOther = profileManager.findProfileWearingAvatar(
+                                        avatarKey = gifted.key,
+                                        excludeProfileId = existingProfile?.id
+                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.width(56.dp)
+                                    ) {
                                         Box(
-                                            modifier = Modifier.size(52.dp),
+                                            modifier = Modifier.size(56.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             AvatarWithThinRing(
-                                                avatarId = preset.id,
+                                                avatarId = gifted.key,
                                                 avatarSize = Dimens.spacing48,
                                                 ringGap = Dimens.spacing2,
                                                 isSelected = isSelected,
                                                 showSelectedCheck = true,
                                                 isAvatarOption = true,
                                                 onClick = {
-                                                    selectedAvatarId = preset.id
-                                                    validationError = null
-                                                    avatarError = null
+                                                    if (wornByOther != null) {
+                                                        pendingTransferPrompt = Triple(
+                                                            "avatar_preset",
+                                                            gifted.key,
+                                                            "${gifted.label} is currently equipped on ${wornByOther.name}. Move it here? Only one profile can wear a gifted avatar at a time."
+                                                        )
+                                                    } else {
+                                                        selectedAvatarId = gifted.key
+                                                        validationError = null
+                                                        avatarError = null
+                                                    }
                                                 }
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(0xFF46D2FF))
+                                                    .border(1.dp, Color.Black, CircleShape)
+                                            )
+                                        }
+                                        if (wornByOther != null) {
+                                            Text(
+                                                text = "On ${wornByOther.name}",
+                                                style = AppGlassTypography.caption.copy(
+                                                    fontSize = 9.sp,
+                                                    color = Color(0xFFFFD166)
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
                                 }
 
+                                Box(
+                                    modifier = Modifier.size(56.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isCustomAvatarSelected) {
+                                        AvatarWithThinRing(
+                                            avatarId = selectedAvatarId,
+                                            avatarSize = Dimens.spacing48,
+                                            ringGap = Dimens.spacing2,
+                                            isSelected = true,
+                                            showSelectedCheck = true,
+                                            isAvatarOption = true,
+                                            onClick = { galleryLauncher.launch("image/*") }
+                                        )
+                                    } else {
+                                        DashedCircleButton(
+                                            size = Dimens.spacing48,
+                                            iconSize = Dimens.iconM,
+                                            contentDescription = "Upload custom photo",
+                                            onClick = { galleryLauncher.launch("image/*") }
+                                        )
+                                    }
+                                }
+
+                                if (isCustomAvatarSelected) {
+                                    Box(
+                                        modifier = Modifier.size(56.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        DashedCircleButton(
+                                            size = Dimens.spacing48,
+                                            iconSize = Dimens.iconM,
+                                            contentDescription = "Upload new custom photo",
+                                            onClick = { galleryLauncher.launch("image/*") }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (unlockedPixelBanners.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(Dimens.spacing20))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    for (i in 5 until allAvatarItems.size) {
-                                        val preset = allAvatarItems[i]
-                                        val isSelected = selectedAvatarId == preset.id
-                                        Box(
-                                            modifier = Modifier.size(52.dp),
-                                            contentAlignment = Alignment.Center
+                                    Text(
+                                        text = "Pixel Art Scene (${unlockedPixelBanners.size})",
+                                        style = AppGlassTypography.sectionLabel
+                                    )
+                                    Text(
+                                        text = selectedBannerKey?.let { key ->
+                                            unlockedPixelBanners.firstOrNull { it.key == key }?.label
+                                        } ?: "Standard",
+                                        style = AppGlassTypography.caption.copy(
+                                            fontSize = 11.sp,
+                                            color = if (selectedBannerKey.isNullOrBlank()) EuthopiarColors.TextWhite45 else Color(0xFF46D2FF)
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(Dimens.spacing8))
+                                HairlineDivider()
+                                Spacer(modifier = Modifier.height(Dimens.spacing12))
+
+                                val sceneSlots = remember(unlockedPixelBanners) {
+                                    buildList<com.euthopiar.core.gifts.UnlockedCosmeticItem?> {
+                                        add(null)
+                                        addAll(unlockedPixelBanners)
+                                    }
+                                }
+                                val columnCount = if (configuration.screenWidthDp >= 560) 3 else 2
+
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                                ) {
+                                    sceneSlots.chunked(columnCount).forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
                                         ) {
-                                            AvatarWithThinRing(
-                                                avatarId = preset.id,
-                                                avatarSize = Dimens.spacing48,
-                                                ringGap = Dimens.spacing2,
-                                                isSelected = isSelected,
-                                                showSelectedCheck = true,
-                                                isAvatarOption = true,
-                                                onClick = {
-                                                    selectedAvatarId = preset.id
-                                                    validationError = null
-                                                    avatarError = null
+                                            rowItems.forEach { slotItem ->
+                                                if (slotItem == null) {
+                                                    val noneSelected = selectedBannerKey.isNullOrBlank()
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(ShapeM)
+                                                            .background(
+                                                                if (noneSelected) Color.White.copy(alpha = 0.12f)
+                                                                else EuthopiarColors.SurfaceSubtle
+                                                            )
+                                                            .border(
+                                                                width = if (noneSelected) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                                                color = if (noneSelected) Color.White else EuthopiarGlassTokens.HairlineBorder,
+                                                                shape = ShapeM
+                                                            )
+                                                            .pressable(
+                                                                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                                                role = Role.Button,
+                                                                onClick = { selectedBannerKey = null }
+                                                            )
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .aspectRatio(3.6f)
+                                                                .background(Color(0xFF0A0D14)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = "DEFAULT",
+                                                                style = AppGlassTypography.caption.copy(
+                                                                    fontSize = 10.sp,
+                                                                    letterSpacing = 0.8.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    color = EuthopiarColors.TextWhite42
+                                                                )
+                                                            )
+                                                        }
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "None",
+                                                                style = TextStyle(
+                                                                    fontFamily = AppFontFamily,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    fontSize = 12.sp,
+                                                                    color = if (noneSelected) Color.White else EuthopiarColors.TextWhite72
+                                                                ),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = if (noneSelected) "Selected" else "Standard dark chrome",
+                                                                style = AppGlassTypography.caption.copy(
+                                                                    fontSize = 10.sp,
+                                                                    color = if (noneSelected) Color(0xFF6EF2B7) else EuthopiarColors.TextWhite45
+                                                                ),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                } else {
+                                                    val isBannerSelected = selectedBannerKey == slotItem.key
+                                                    val bannerOwner = profileManager.findProfileWearingCosmetic(
+                                                        slot = "pixel_banner",
+                                                        key = slotItem.key,
+                                                        excludeProfileId = existingProfile?.id
+                                                    )
+                                                    val resolvedMeta = remember(slotItem.key, slotItem.label) {
+                                                        com.euthopiar.data.gifts.PixelArtCatalog.resolveBanner(slotItem.key, slotItem.label)
+                                                    }
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(ShapeM)
+                                                            .background(
+                                                                if (isBannerSelected) Color.White.copy(alpha = 0.12f)
+                                                                else EuthopiarColors.SurfaceSubtle
+                                                            )
+                                                            .border(
+                                                                width = if (isBannerSelected) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                                                color = if (isBannerSelected) Color.White else EuthopiarGlassTokens.HairlineBorder,
+                                                                shape = ShapeM
+                                                            )
+                                                            .pressable(
+                                                                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                                                role = Role.Button,
+                                                                onClick = {
+                                                                    if (bannerOwner != null) {
+                                                                        pendingTransferPrompt = Triple(
+                                                                            "pixel_banner",
+                                                                            slotItem.key,
+                                                                            "${slotItem.label} is currently worn by ${bannerOwner.name}. Move it here? Only one profile can equip a pixel scene at a time."
+                                                                        )
+                                                                    } else {
+                                                                        selectedBannerKey = if (isBannerSelected) null else slotItem.key
+                                                                    }
+                                                                }
+                                                            )
+                                                    ) {
+                                                        com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                                                            bannerKey = slotItem.key,
+                                                            topScrimAlpha = 0.14f,
+                                                            bottomScrimAlpha = 0.24f,
+                                                            horizontalLeftScrimAlpha = 0.18f,
+                                                            showBottomAccentHairline = isBannerSelected,
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .aspectRatio(3.6f)
+                                                        )
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = resolvedMeta.title,
+                                                                style = TextStyle(
+                                                                    fontFamily = AppFontFamily,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    fontSize = 12.sp,
+                                                                    color = if (isBannerSelected) Color.White else EuthopiarColors.TextWhite88
+                                                                ),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = when {
+                                                                    bannerOwner != null -> "On ${bannerOwner.name}"
+                                                                    isBannerSelected -> "Equipped"
+                                                                    else -> resolvedMeta.subtitle.removePrefix("Animated ").ifBlank { "Pixel Scene" }
+                                                                },
+                                                                style = AppGlassTypography.caption.copy(
+                                                                    fontSize = 10.sp,
+                                                                    color = when {
+                                                                        bannerOwner != null -> Color(0xFFFFD166)
+                                                                        isBannerSelected -> Color(0xFF6EF2B7)
+                                                                        else -> EuthopiarColors.TextWhite45
+                                                                    }
+                                                                ),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
                                                 }
-                                            )
-                                        }
-                                    }
-
-                                    Box(
-                                        modifier = Modifier.size(52.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isCustomAvatarSelected) {
-                                            AvatarWithThinRing(
-                                                avatarId = selectedAvatarId,
-                                                avatarSize = Dimens.spacing48,
-                                                ringGap = Dimens.spacing2,
-                                                isSelected = true,
-                                                showSelectedCheck = true,
-                                                isAvatarOption = true,
-                                                onClick = {
-                                                    galleryLauncher.launch("image/*")
-                                                }
-                                            )
-                                        } else {
-                                            DashedCircleButton(
-                                                size = Dimens.spacing48,
-                                                iconSize = Dimens.iconM,
-                                                contentDescription = "Upload custom photo",
-                                                onClick = {
-                                                    galleryLauncher.launch("image/*")
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    Box(
-                                        modifier = Modifier.size(52.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isCustomAvatarSelected) {
-                                            DashedCircleButton(
-                                                size = Dimens.spacing48,
-                                                iconSize = Dimens.iconM,
-                                                contentDescription = "Upload new custom photo",
-                                                onClick = {
-                                                    galleryLauncher.launch("image/*")
-                                                }
-                                            )
-                                        } else {
-                                            Spacer(modifier = Modifier.size(52.dp))
+                                            }
+                                            repeat(columnCount - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
@@ -628,6 +922,49 @@ fun ProfileStudioSheet(
                                 Text(
                                     text = avatarError!!,
                                     style = AppGlassTypography.caption.copy(color = EuthopiarColors.DestructiveText)
+                                )
+                            }
+
+                            val previewEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
+                            if (!previewEntitlements.hasAnyCosmetics && com.euthopiar.core.BuildConfig.IS_SIDELOAD_BUILD) {
+                                Spacer(modifier = Modifier.height(Dimens.spacing20))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Pixel Art Scenes & Collector Avatars",
+                                        style = AppGlassTypography.sectionLabel
+                                    )
+                                    Text(
+                                        text = "Supporter Perks",
+                                        style = AppGlassTypography.caption.copy(
+                                            fontSize = 11.sp,
+                                            color = EuthopiarColors.TextWhite45
+                                        )
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(Dimens.spacing8))
+                                HairlineDivider()
+                                Spacer(modifier = Modifier.height(Dimens.spacing12))
+                                com.euthopiar.ui.gifts.SupporterCosmeticsPreviewCard(
+                                    claimButtonLabel = "Gift Box",
+                                    previewProfileName = name.ifBlank { existingProfile?.name ?: "Your Profile" },
+                                    onViewSupportersClick = {
+                                        animateDismiss {
+                                            com.euthopiar.data.gifts.GiftManager
+                                                .getInstance(context)
+                                                .requestOpenSupportersWall()
+                                        }
+                                    },
+                                    onClaimOrTransferClick = {
+                                        animateDismiss {
+                                            com.euthopiar.data.gifts.GiftManager
+                                                .getInstance(context)
+                                                .requestOpenGiftBox(null)
+                                        }
+                                    }
                                 )
                             }
 
@@ -1165,6 +1502,27 @@ fun ProfileStudioSheet(
                 selectedAvatarId = savedId
                 pendingCropBitmap = null
             }
+        )
+    }
+
+    pendingTransferPrompt?.let { (slot, cosmeticKey, promptMsg) ->
+        GlassConfirmDialog(
+            title = "Move gifted look?",
+            message = promptMsg,
+            confirmText = "Move here",
+            cancelText = "Cancel",
+            isDestructive = false,
+            onConfirm = {
+                if (slot == "avatar_preset") {
+                    selectedAvatarId = cosmeticKey
+                    validationError = null
+                    avatarError = null
+                } else {
+                    selectedBannerKey = cosmeticKey
+                }
+                pendingTransferPrompt = null
+            },
+            onDismiss = { pendingTransferPrompt = null }
         )
     }
 

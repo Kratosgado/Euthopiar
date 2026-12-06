@@ -23,6 +23,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.euthopiar.ui.theme.*
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,7 +147,8 @@ val LocalSnackbarController = staticCompositionLocalOf<SnackbarController> {
 @Composable
 fun AppSnackbar(
     snackbarData: AppSnackbarData,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null
 ) {
     val isAmoled = LocalAmoledMode.current
 
@@ -154,11 +156,16 @@ fun AppSnackbar(
         modifier = modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
+            .glassElevationShadow(cornerRadius = 16.dp)
             .euthopiarGlassCard(
                 shape = ShapeM,
+                hazeState = hazeState,
                 isAmoled = isAmoled,
                 blurRadius = EuthopiarGlassTokens.BlurRadiusCompact,
-                useSpecularBrush = true
+                useSpecularBrush = true,
+                cornerRadius = 16.dp,
+                useLiveRefraction = false,
+                surfaceRole = GlassSurfaceRole.COMPACT_PILL
             )
             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12)
             .semantics {
@@ -216,7 +223,8 @@ fun AppSnackbar(
 fun AppSnackbarHost(
     hostState: AppSnackbarHostState,
     modifier: Modifier = Modifier,
-    bottomPadding: Dp = Dimens.spacing16
+    bottomPadding: Dp = Dimens.spacing16,
+    hazeState: HazeState? = null
 ) {
     val currentData = hostState.currentSnackbarData
     var displayedData by remember { mutableStateOf<AppSnackbarData?>(null) }
@@ -266,6 +274,7 @@ fun AppSnackbarHost(
             displayedData?.let { data ->
                 AppSnackbar(
                     snackbarData = data,
+                    hazeState = hazeState,
                     modifier = Modifier
                         .graphicsLayer { translationY = dragOffsetY.coerceAtLeast(0f) }
                         .pointerInput(data) {

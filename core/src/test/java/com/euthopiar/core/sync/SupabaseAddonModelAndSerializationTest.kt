@@ -1,9 +1,13 @@
 package com.euthopiar.core.sync
 
+import com.euthopiar.core.sync.supabase.CloudPlaybackItem
 import com.euthopiar.core.sync.supabase.CloudPlaylist
 import com.euthopiar.core.sync.supabase.CloudSyncBundle
 import com.euthopiar.core.sync.supabase.CloudUserAddon
+import com.euthopiar.core.sync.supabase.CloudUserProfile
+import com.euthopiar.core.sync.supabase.CloudWatchlistItem
 import com.euthopiar.core.sync.supabase.SupabaseAuthClient
+import com.euthopiar.core.sync.supabase.SupabaseRestClient
 import com.euthopiar.core.sync.supabase.SupabaseSession
 import com.euthopiar.core.sync.supabase.SupabaseTokenAuthenticator
 import kotlinx.coroutines.async
@@ -11,6 +15,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import okio.Buffer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -301,5 +309,330 @@ class SupabaseAddonModelAndSerializationTest {
         val token = authenticator.getValidAccessToken()
         assertNull(token)
         assertEquals(0, expiredCallbacks.get())
+    }
+
+    @Test
+    fun testAllPostgrestBatchUpsertsEmitUniformKeysWithoutUpdatedAtPreventingPgrst102() = runBlocking {
+        val capturedBodies = mutableMapOf<String, String>()
+        val validSession = SupabaseSession(
+            accessToken = "valid_access",
+            refreshToken = "valid_refresh",
+            expiresIn = 3600,
+            expiresAtMs = System.currentTimeMillis() + 3600_000L,
+            userId = "user_1",
+            email = "user@example.com",
+            displayName = "Test",
+            avatarUrl = null
+        )
+
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                val sink = Buffer()
+                req.body?.writeTo(sink)
+                val bodyStr = sink.readUtf8()
+                if (path.contains("/rpc/upsert_")) {
+                    return@addInterceptor Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("{}".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+                capturedBodies[path] = bodyStr
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(201)
+                    .message("Created")
+                    .body("[]".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val authClient = SupabaseAuthClient("https://example.supabase.co", "anon", mockHttp)
+        val authenticator = SupabaseTokenAuthenticator(
+            authClient = authClient,
+            sessionProvider = { validSession },
+            onSessionRefreshed = {},
+            onSessionExpired = {}
+        )
+        val restClient = SupabaseRestClient(
+            supabaseUrl = "https://example.supabase.co",
+            anonKey = "anon",
+            tokenAuthenticator = authenticator,
+            baseClient = mockHttp
+        )
+
+        assertTrue(
+            restClient.upsertProfilesBatch(
+                listOf(
+                    CloudUserProfile(
+                        profileId = "default_user",
+                        userId = "user_1",
+                        name = "Primary",
+                        profileType = "ADMIN",
+                        customAvatarUrl = "https://example.com/photo.jpg",
+                        pinHash = null,
+                        updatedAt = "2026-12-06T00:00:00Z"
+                    ),
+                    CloudUserProfile(
+                        profileId = "prof_2",
+                        userId = "user_1",
+                        name = "Kids",
+                        profileType = "KIDS",
+                        customAvatarUrl = null,
+                        pinHash = "sha256_pin",
+                        pinSalt = "salt_1",
+                        updatedAt = null
+                    )
+                )
+            ).isSuccess
+        )
+
+        assertTrue(
+            restClient.upsertWatchlistBatch(
+                listOf(
+                    CloudWatchlistItem(
+                        userId = "user_1",
+                        profileId = "default_user",
+                        mediaId = "tt1",
+                        title = "Movie With Metadata",
+                        posterUrl = "https://img/p.jpg",
+                        backdropUrl = "https://img/b.jpg",
+                        rating = 8.5,
+                        releaseYear = 2024,
+                        updatedAt = "2026-12-06T00:00:00Z"
+                    ),
+                    CloudWatchlistItem(
+                        userId = "user_1",
+                        profileId = "prof_2",
+                        mediaId = "tt2",
+                        title = "Movie Minimal",
+                        posterUrl = null,
+                        backdropUrl = null,
+                        rating = null,
+                        releaseYear = null,
+                        updatedAt = null
+                    )
+                )
+            ).isSuccess
+        )
+
+        assertTrue(
+            restClient.upsertPlaybackBatch(
+                listOf(
+                    CloudPlaybackItem(
+                        userId = "user_1",
+                        mediaId = "tt1",
+                        title = "Movie",
+                        mediaType = "MOVIE",
+                        updatedAt = "2026-12-06T00:00:00Z"
+                    ),
+                    CloudPlaybackItem(
+                        userId = "user_1",
+                        mediaId = "tt2::s1_e1",
+                        title = "Series",
+                        episodeTitle = "Pilot",
+                        seasonNumber = 1,
+                        episodeNumber = 1,
+                        posterUrl = "https://img/p.jpg",
+                        backdropUrl = "https://img/b.jpg",
+                        mediaType = "TV_SERIES",
+                        episodeData = "{\"ep\":1}",
+                        updatedAt = null
+                    )
+                )
+            ).isSuccess
+        )
+
+        assertTrue(
+            restClient.upsertPlaylistsBatch(
+                listOf(
+                    CloudPlaylist(userId = "user_1", playlistId = "pl_1", title = "A", updatedAt = "2026-12-06T00:00:00Z"),
+                    CloudPlaylist(userId = "user_1", playlistId = "pl_2", title = "B", updatedAt = null)
+                )
+            ).isSuccess
+        )
+
+        assertTrue(
+            restClient.upsertAddonsBatch(
+                listOf(
+                    CloudUserAddon(userId = "user_1", manifestUrl = "https://a.com/manifest.json", addonType = "stremio", name = "Addon A", updatedAt = "2026-12-06T00:00:00Z"),
+                    CloudUserAddon(userId = "user_1", manifestUrl = "https://b.com/repo.json", addonType = "js_repo", name = null, updatedAt = null)
+                )
+            ).isSuccess
+        )
+
+        listOf(
+            "/rest/v1/profiles",
+            "/rest/v1/watchlist",
+            "/rest/v1/playback_history",
+            "/rest/v1/user_playlists",
+            "/rest/v1/user_addons"
+        ).forEach { endpoint ->
+            val raw = capturedBodies[endpoint] ?: error("Missing captured payload for $endpoint")
+            val array = json.parseToJsonElement(raw).jsonArray
+            assertEquals("Expected 2 rows for $endpoint", 2, array.size)
+            val firstKeys = array[0].jsonObject.keys
+            val secondKeys = array[1].jsonObject.keys
+            assertEquals("Key mismatch would trigger PGRST102 for $endpoint", firstKeys, secondKeys)
+            assertFalse("Server-managed updated_at must not be sent for $endpoint", firstKeys.contains("updated_at"))
+        }
+
+        val profilesArray = json.parseToJsonElement(capturedBodies.getValue("/rest/v1/profiles")).jsonArray
+        assertEquals(JsonNull, profilesArray[0].jsonObject["pin_hash"])
+        assertEquals(JsonNull, profilesArray[1].jsonObject["custom_avatar_url"])
+    }
+
+    @Test
+    fun `upsertProfilesBatch strips equipped_cosmetics and retries cleanly on PGRST204`() = runBlocking {
+        val validSession = SupabaseSession(
+            accessToken = "valid_access",
+            refreshToken = "valid_refresh",
+            expiresIn = 3600,
+            expiresAtMs = System.currentTimeMillis() + 3600_000L,
+            userId = "user_1",
+            email = "user@example.com",
+            displayName = "Test",
+            avatarUrl = null
+        )
+        val attempts = AtomicInteger(0)
+        val capturedPayloads = mutableListOf<String>()
+
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val sink = Buffer()
+                req.body?.writeTo(sink)
+                val bodyStr = sink.readUtf8()
+                capturedPayloads.add(bodyStr)
+                val attempt = attempts.incrementAndGet()
+                if (attempt == 1) {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(400)
+                        .message("Bad Request")
+                        .body(
+                            "{\"code\":\"PGRST204\",\"message\":\"Could not find the 'equipped_cosmetics' column of 'profiles' in the schema cache\"}"
+                                .toResponseBody("application/json".toMediaType())
+                        )
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(201)
+                        .message("Created")
+                        .body("[]".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val authClient = SupabaseAuthClient("https://example.supabase.co", "anon", mockHttp)
+        val authenticator = SupabaseTokenAuthenticator(
+            authClient = authClient,
+            sessionProvider = { validSession },
+            onSessionRefreshed = {},
+            onSessionExpired = {}
+        )
+        val restClient = SupabaseRestClient(
+            supabaseUrl = "https://example.supabase.co",
+            anonKey = "anon",
+            tokenAuthenticator = authenticator,
+            baseClient = mockHttp
+        )
+
+        val result = restClient.upsertProfilesBatch(
+            listOf(
+                CloudUserProfile(
+                    profileId = "default_user",
+                    userId = "user_1",
+                    name = "Primary",
+                    profileType = "ADMIN",
+                    equippedCosmetics = mapOf("pixel_banner" to "pixel.neon_skyline")
+                )
+            )
+        )
+        assertTrue(result.isSuccess)
+        assertEquals(2, attempts.get())
+        assertTrue(capturedPayloads[0].contains("equipped_cosmetics"))
+        assertFalse(capturedPayloads[1].contains("equipped_cosmetics"))
+    }
+
+    @Test
+    fun `pullSyncBundle marks omitted equipped_cosmetics as absent and explicit field as present`() = runBlocking {
+        val validSession = SupabaseSession(
+            accessToken = "valid_access",
+            refreshToken = "valid_refresh",
+            expiresIn = 3600,
+            expiresAtMs = System.currentTimeMillis() + 3600_000L,
+            userId = "user_1",
+            email = "user@example.com",
+            displayName = "Test",
+            avatarUrl = null
+        )
+        val mockHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val body = """
+                    {
+                      "profiles": [
+                        {
+                          "profile_id": "default_user",
+                          "user_id": "user_1",
+                          "name": "LegacyRpcRow",
+                          "profile_type": "ADMIN",
+                          "avatar_id": "default1"
+                        },
+                        {
+                          "profile_id": "guest_1",
+                          "user_id": "user_1",
+                          "name": "ExplicitEmptyRow",
+                          "profile_type": "STANDARD",
+                          "avatar_id": "default2",
+                          "equipped_cosmetics": {}
+                        }
+                      ],
+                      "addons": [],
+                      "playback": [],
+                      "watchlist": [],
+                      "playlists": []
+                    }
+                """.trimIndent()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val authClient = SupabaseAuthClient("https://example.supabase.co", "anon", mockHttp)
+        val authenticator = SupabaseTokenAuthenticator(
+            authClient = authClient,
+            sessionProvider = { validSession },
+            onSessionRefreshed = {},
+            onSessionExpired = {}
+        )
+        val restClient = SupabaseRestClient(
+            supabaseUrl = "https://example.supabase.co",
+            anonKey = "anon",
+            tokenAuthenticator = authenticator,
+            baseClient = mockHttp
+        )
+
+        val res = restClient.pullSyncBundle()
+        assertTrue(res.isSuccess)
+        val profiles = res.getOrNull()?.profiles.orEmpty()
+        assertEquals(2, profiles.size)
+        assertFalse(profiles[0].hasRemoteEquippedCosmetics)
+        assertTrue(profiles[1].hasRemoteEquippedCosmetics)
     }
 }
