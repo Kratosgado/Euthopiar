@@ -2,6 +2,7 @@ package com.euthopiar.ui.onboarding
 
 import android.app.Activity
 import android.content.Context
+import com.euthopiar.ui.util.findActivity
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -376,7 +377,7 @@ fun OnboardingScreen(
                         isSigningIn = isSigningInWithGoogle,
                         signInError = googleSignInError,
                         onGoogleSignIn = {
-                            val act = context as? Activity
+                            val act = context.findActivity()
                             if (act != null) {
                                 googleSignInError = null
                                 isSigningInWithGoogle = true
@@ -403,6 +404,8 @@ fun OnboardingScreen(
                                         googleSignInError = res.exceptionOrNull()?.message ?: "Google sign-in failed"
                                     }
                                 }
+                            } else {
+                                googleSignInError = "Unable to open Google Sign-In from this screen. Continue and sign in via Settings."
                             }
                         },
                         onGetStarted = {

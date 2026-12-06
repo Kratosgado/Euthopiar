@@ -214,23 +214,25 @@ internal fun resolveWindowBlurRadiusPx(
 
 private fun applyWindowBlurAttributes(window: Window, targetBlurPx: Int) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val lp = window.attributes
-    if (targetBlurPx > 0) {
-        // Prevent Android's default dialog fade-out animation from holding FLAG_BLUR_BEHIND
-        // active in SurfaceFlinger after Compose removes or begins dismissing the overlay.
-        if (lp.windowAnimations != 0) {
-            window.setWindowAnimations(0)
+    runCatching {
+        val lp = window.attributes
+        if (targetBlurPx > 0) {
+            // Prevent Android's default dialog fade-out animation from holding FLAG_BLUR_BEHIND
+            // active in SurfaceFlinger after Compose removes or begins dismissing the overlay.
+            if (lp.windowAnimations != 0) {
+                window.setWindowAnimations(0)
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.setDimAmount(0f)
+            window.setBackgroundBlurRadius(targetBlurPx)
+            lp.blurBehindRadius = targetBlurPx
+            window.attributes = lp
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.setBackgroundBlurRadius(0)
+            lp.blurBehindRadius = 0
+            window.attributes = lp
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        window.setDimAmount(0f)
-        window.setBackgroundBlurRadius(targetBlurPx)
-        lp.blurBehindRadius = targetBlurPx
-        window.attributes = lp
-    } else {
-        window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-        window.setBackgroundBlurRadius(0)
-        lp.blurBehindRadius = 0
-        window.attributes = lp
     }
 }
 

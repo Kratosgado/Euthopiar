@@ -82,18 +82,18 @@ fun ProfileAvatarImage(
             effectiveAvatarId.startsWith("custom:") -> {
                 val fileName = effectiveAvatarId.removePrefix("custom:")
                 val file = CustomAvatarRepository.getAvatarFile(context, fileName)
-                if (file.exists()) file else "file:///android_asset/profiles/default1.png"
+                if (file.exists()) file else "file:///android_asset/profiles/default1.webp"
             }
             effectiveAvatarId.startsWith("file://") || effectiveAvatarId.startsWith("content://") -> {
                 effectiveAvatarId
             }
             effectiveAvatarId.startsWith("/") -> {
                 val file = java.io.File(effectiveAvatarId)
-                if (file.exists()) file else "file:///android_asset/profiles/default1.png"
+                if (file.exists()) file else "file:///android_asset/profiles/default1.webp"
             }
             else -> {
                 val normalizedId = com.euthopiar.data.profile.normalizeProfileAvatarId(effectiveAvatarId)
-                "file:///android_asset/profiles/$normalizedId.png"
+                "file:///android_asset/profiles/$normalizedId.webp"
             }
         }
     }

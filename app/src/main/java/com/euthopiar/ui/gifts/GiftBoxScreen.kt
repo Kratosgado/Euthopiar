@@ -227,7 +227,10 @@ fun GiftBoxScreen(
                                     val hostActivity = activity
                                     if (hostActivity != null) {
                                         coroutineScope.launch {
-                                            syncManager.signInWithGoogle(hostActivity)
+                                            val signRes = syncManager.signInWithGoogle(hostActivity)
+                                            if (signRes.isFailure) {
+                                                onShowMessage(signRes.exceptionOrNull()?.message ?: "Google sign-in failed")
+                                            }
                                         }
                                     } else {
                                         onShowMessage("Sign in from Settings -> Google Account")

@@ -65,12 +65,12 @@ object PixelArtCatalog {
     )
 
     private val bundledAvatarAssetUris: Map<String, String> = buildMap {
-        put("gift:neon_fox", "file:///android_asset/profiles/gift_neon_fox.png")
-        put("gift:astral_bot", "file:///android_asset/profiles/gift_astral_bot.png")
-        put("gift:crimson_oni", "file:///android_asset/profiles/gift_crimson_oni.png")
-        put("gift:golden_koi", "file:///android_asset/profiles/gift_golden_koi.png")
+        put("gift:neon_fox", "file:///android_asset/profiles/gift_neon_fox.webp")
+        put("gift:astral_bot", "file:///android_asset/profiles/gift_astral_bot.webp")
+        put("gift:crimson_oni", "file:///android_asset/profiles/gift_crimson_oni.webp")
+        put("gift:golden_koi", "file:///android_asset/profiles/gift_golden_koi.webp")
         for (index in 1..10) {
-            put("gift:premium_avatar_$index", "file:///android_asset/profiles/gift_premium_avatar_${index}.png")
+            put("gift:premium_avatar_$index", "file:///android_asset/profiles/gift_premium_avatar_${index}.webp")
         }
     }
 

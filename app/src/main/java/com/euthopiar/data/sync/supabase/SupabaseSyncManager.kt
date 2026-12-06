@@ -2,13 +2,27 @@ package com.euthopiar.data.sync.supabase
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
 import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialOption
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.euthopiar.app.plugin.PluginRepositoryService
 import com.euthopiar.core.BuildConfig
 import com.euthopiar.core.sync.supabase.*
@@ -20,7 +34,10 @@ import com.euthopiar.data.profile.ProfileManager
 import com.euthopiar.data.repository.PlaylistRepository
 import com.euthopiar.data.sync.SyncCoordinator
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -279,51 +296,38 @@ class SupabaseSyncManager private constructor(
                 return@withContext Result.failure(IllegalStateException("Google Web Client ID is not configured."))
             }
 
+            val gmsAvailability = runCatching {
+                GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(activity)
+            }.getOrNull()
+            if (gmsAvailability == ConnectionResult.SERVICE_MISSING ||
+                gmsAvailability == ConnectionResult.SERVICE_DISABLED ||
+                gmsAvailability == ConnectionResult.SERVICE_INVALID
+            ) {
+                return@withContext Result.failure(
+                    Exception("Google Play Services is disabled or unavailable on this device. Enable Google Play Services in Android Settings and try again.")
+                )
+            }
+
             val rawNonce = generateRawNonce()
             val hashedNonce = sha256(rawNonce)
 
-            val googleIdOption = GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(serverClientId)
-                .setAutoSelectEnabled(false)
-                .setNonce(hashedNonce)
-                .build()
-
-            val request = GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
-                .build()
-
-            val credentialManager = CredentialManager.create(activity)
-            val result = try {
-                credentialManager.getCredential(
-                    request = request,
-                    context = activity
-                )
-            } catch (e: GetCredentialCancellationException) {
-                return@withContext Result.failure(Exception("Sign in cancelled by user"))
-            } catch (e: NoCredentialException) {
+            val tokenPairResult = acquireGoogleIdToken(
+                activity = activity,
+                serverClientId = serverClientId,
+                rawNonce = rawNonce,
+                hashedNonce = hashedNonce
+            )
+            if (tokenPairResult.isFailure) {
                 return@withContext Result.failure(
-                    Exception("No Google account found on this device or Google Play Services is unavailable. Add a Google account in Android Settings and try again.")
+                    tokenPairResult.exceptionOrNull() ?: Exception("Google sign-in unavailable")
                 )
-            } catch (e: GetCredentialException) {
-                return@withContext Result.failure(Exception("Google sign-in unavailable: ${e.message ?: "Credential Manager error"}"))
             }
-
-            val credential = result.credential
-            val idToken = when {
-                credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL -> {
-                    val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                    googleIdTokenCredential.idToken
-                }
-                else -> {
-                    return@withContext Result.failure(IllegalStateException("Unrecognized credential format returned."))
-                }
-            }
+            val (idToken, effectiveRawNonce) = tokenPairResult.getOrThrow()
 
             // Read previous synced user ID BEFORE setSupabaseSession overwrites it
             val lastUserId = preferencesRepository.supabaseLastSyncedUserId.first()
 
-            val authResult = authClient.signInWithGoogleIdToken(idToken, rawNonce)
+            val authResult = authClient.signInWithGoogleIdToken(idToken, effectiveRawNonce)
             if (authResult.isFailure) {
                 return@withContext Result.failure(authResult.exceptionOrNull() ?: Exception("Supabase Auth failed"))
             }
@@ -376,6 +380,181 @@ class SupabaseSyncManager private constructor(
             Result.failure(e)
         }
     }
+
+    /**
+     * Multi-tier Google Sign-In flow tuned for Samsung One UI / Android 13+ compatibility:
+     * 1. Explicit Sign in with Google bottom-sheet ([GetSignInWithGoogleOption]) on Main dispatcher
+     * 2. Universal One-Tap credential request ([GetGoogleIdOption]) if Tier 1 fails non-cancelled
+     * 3. Legacy Play Services [GoogleSignIn] intent fallback (no nonce) for devices where
+     *    Credential Manager / third-party credential providers (e.g. Samsung Pass) fail.
+     */
+    private suspend fun acquireGoogleIdToken(
+        activity: Activity,
+        serverClientId: String,
+        rawNonce: String,
+        hashedNonce: String
+    ): Result<Pair<String, String?>> {
+        val credentialOptions: List<CredentialOption> = listOf(
+            GetSignInWithGoogleOption.Builder(serverClientId)
+                .setNonce(hashedNonce)
+                .build(),
+            GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(serverClientId)
+                .setAutoSelectEnabled(false)
+                .setNonce(hashedNonce)
+                .build()
+        )
+
+        var lastCredentialFailure: Exception? = null
+        for (option in credentialOptions) {
+            val attempt = requestCredentialOption(activity, option)
+            if (attempt.isSuccess) {
+                val idToken = extractGoogleIdToken(attempt.getOrThrow())
+                if (idToken != null) {
+                    return Result.success(idToken to rawNonce)
+                }
+                lastCredentialFailure = IllegalStateException("Unrecognized credential format returned.")
+                continue
+            }
+            val err = attempt.exceptionOrNull()
+            if (err is GetCredentialCancellationException) {
+                return Result.failure(Exception("Sign in cancelled by user"))
+            }
+            if (err is Exception) {
+                Log.w(TAG, "CredentialManager tier (${option::class.java.simpleName}) failed; trying next fallback", err)
+                lastCredentialFailure = err
+            }
+        }
+
+        // Tier 3: Legacy Play Services fallback (crucial for Samsung S20 Ultra / One UI 5.1)
+        val componentActivity = activity as? ComponentActivity
+        if (componentActivity != null) {
+            val legacyResult = signInWithLegacyPlayServices(componentActivity, serverClientId)
+            if (legacyResult.isSuccess) {
+                return Result.success(legacyResult.getOrThrow() to null)
+            }
+            val legacyErr = legacyResult.exceptionOrNull()
+            if (legacyErr is LegacySignInCancelledException) {
+                return Result.failure(Exception("Sign in cancelled by user"))
+            }
+            if (legacyErr != null) {
+                Log.w(TAG, "Legacy GoogleSignIn fallback also failed", legacyErr)
+                return Result.failure(legacyErr)
+            }
+        }
+
+        val friendlyMessage = when (lastCredentialFailure) {
+            is NoCredentialException ->
+                "No Google account found on this device or Google Play Services credential provider is unavailable. Add a Google account in Android Settings and try again."
+            is GetCredentialException ->
+                "Google sign-in unavailable: ${lastCredentialFailure.message ?: "Credential Manager error"}"
+            else -> lastCredentialFailure?.message ?: "Google sign-in unavailable"
+        }
+        return Result.failure(Exception(friendlyMessage, lastCredentialFailure))
+    }
+
+    private suspend fun requestCredentialOption(
+        activity: Activity,
+        option: CredentialOption
+    ): Result<GetCredentialResponse> = withContext(Dispatchers.Main) {
+        try {
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(option)
+                .setPreferImmediatelyAvailableCredentials(false)
+                .build()
+            val credentialManager = CredentialManager.create(activity)
+            val response = credentialManager.getCredential(
+                request = request,
+                context = activity
+            )
+            Result.success(response)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun extractGoogleIdToken(response: GetCredentialResponse): String? {
+        val credential = response.credential
+        return if (credential is CustomCredential &&
+            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            GoogleIdTokenCredential.createFrom(credential.data).idToken
+        } else {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun signInWithLegacyPlayServices(
+        activity: ComponentActivity,
+        serverClientId: String
+    ): Result<String> = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            val finished = AtomicBoolean(false)
+            val key = "euthopiar_legacy_google_${SystemClock.elapsedRealtime()}"
+            var launcher: ActivityResultLauncher<Intent>? = null
+
+            fun complete(result: Result<String>) {
+                if (finished.compareAndSet(false, true)) {
+                    runCatching { launcher?.unregister() }
+                    if (cont.isActive) {
+                        cont.resume(result)
+                    }
+                }
+            }
+
+            try {
+                val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                    .requestIdToken(serverClientId)
+                    .requestEmail()
+                    .build()
+                val client = GoogleSignIn.getClient(activity, gso)
+
+                launcher = activity.activityResultRegistry.register(
+                    key,
+                    ActivityResultContracts.StartActivityForResult()
+                ) { activityResult ->
+                    try {
+                        val task = GoogleSignIn.getSignedInAccountFromIntent(activityResult.data)
+                        val account = task.getResult(ApiException::class.java)
+                        val token = account.idToken
+                        if (!token.isNullOrBlank()) {
+                            complete(Result.success(token))
+                        } else {
+                            complete(Result.failure(IllegalStateException("Google account returned an empty ID token.")))
+                        }
+                    } catch (e: ApiException) {
+                        if (e.statusCode == CommonStatusCodes.CANCELED ||
+                            e.statusCode == GoogleSignInStatusCodes.SIGN_IN_CANCELLED
+                        ) {
+                            complete(Result.failure(LegacySignInCancelledException()))
+                        } else {
+                            complete(
+                                Result.failure(
+                                    Exception("Google Play Services sign-in failed (code ${e.statusCode}). Please check your Google account and Play Services.")
+                                )
+                            )
+                        }
+                    } catch (e: Exception) {
+                        complete(Result.failure(e))
+                    }
+                }
+
+                cont.invokeOnCancellation {
+                    if (finished.compareAndSet(false, true)) {
+                        runCatching { launcher?.unregister() }
+                    }
+                }
+
+                launcher.launch(client.signInIntent)
+            } catch (e: Exception) {
+                complete(Result.failure(e))
+            }
+        }
+    }
+
+    private class LegacySignInCancelledException : Exception("Sign in cancelled by user")
 
     suspend fun signOut(): Result<Unit> = withContext(Dispatchers.IO) {
         sessionGeneration.incrementAndGet()

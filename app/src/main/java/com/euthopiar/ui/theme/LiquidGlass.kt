@@ -446,15 +446,17 @@ private const val LIQUID_REFRACTION_AGSL = """
         }
 
         // Backdrop-adaptive luminance balance + Fresnel inner rim color bleed
-        half luma = dot(sampleColor.rgb, half3(0.2126, 0.7152, 0.0722));
+        float luma = dot(float3(sampleColor.rgb), float3(0.2126, 0.7152, 0.0722));
         float brightAtten = smoothstep(0.52, 0.92, luma) * adaptiveDarken;
         float darkLift = (1.0 - smoothstep(0.02, 0.18, luma)) * adaptiveLift;
         float fresnel = pow(activeBevel, 3.0);
-        half3 rimGlow = sampleColor.rgb * (innerRimBleed * fresnel);
+        half3 rimGlow = sampleColor.rgb * half(innerRimBleed * fresnel);
 
         float tirDist = (activeBevel - 0.925) / 0.070;
         float tirBand = exp(-tirDist * tirDist);
-        half3 balanced = sampleColor.rgb * (1.0 - brightAtten - 0.11 * tirBand) + half3(darkLift + rippleCrest) + rimGlow;
+        half lumaScale = half(clamp(1.0 - brightAtten - 0.11 * tirBand, 0.0, 2.0));
+        half liftScalar = half(darkLift + rippleCrest);
+        half3 balanced = sampleColor.rgb * lumaScale + half3(liftScalar) + rimGlow;
         return half4(clamp(balanced, half3(0.0), half3(1.0)), sampleColor.a);
     }
 """
@@ -508,13 +510,14 @@ private const val SINGLE_DIRECTION_HIGHLIGHT_AGSL = """
         if (prismStrength > 0.001) {
             float2 tangent = float2(-lightDir.y, lightDir.x);
             float spectralPhase = clamp(dot(grad, tangent), -1.0, 1.0);
-            float prismMask = clamp(inCorner * max(primary, counter) * prismStrength, 0.0, 0.35);
+            half prismMask = half(clamp(inCorner * max(primary, counter) * prismStrength, 0.0, 0.35));
             half3 coolIce = half3(0.84, 0.94, 1.00);
             half3 warmPearl = half3(1.00, 0.91, 0.87);
-            half3 tintColor = mix(coolIce, warmPearl, spectralPhase * 0.5 + 0.5);
+            half3 tintColor = mix(coolIce, warmPearl, half(spectralPhase * 0.5 + 0.5));
             finalRgb = mix(color.rgb, color.rgb * tintColor, prismMask);
         }
-        return half4(finalRgb * intensity, intensity);
+        half hIntensity = half(intensity);
+        return half4(finalRgb * hIntensity, hIntensity);
     }
 """
 
@@ -736,8 +739,13 @@ private class PaddedLiquidBackdropNode(
     private var selfCoords: LayoutCoordinates? = null
     private var backdropLayer: GraphicsLayer? = null
 
-    private val refractionShader = RuntimeShader(LIQUID_REFRACTION_AGSL)
-    private val highlightShader = RuntimeShader(SINGLE_DIRECTION_HIGHLIGHT_AGSL)
+    private val refractionShader: RuntimeShader? = runCatching {
+        RuntimeShader(LIQUID_REFRACTION_AGSL)
+    }.getOrNull()
+    private val highlightShader: RuntimeShader? = runCatching {
+        RuntimeShader(SINGLE_DIRECTION_HIGHLIGHT_AGSL)
+    }.getOrNull()
+    private var shaderExecutionFailed = false
     private val highlightPaint = Paint().apply {
         style = PaintingStyle.Stroke
         color = Color.White
@@ -833,11 +841,12 @@ private class PaddedLiquidBackdropNode(
     }
 
     private fun updateHighlightPaintMask() {
+        val hlShader = highlightShader
         highlightPaint.strokeWidth = strokeWidthPx * 2f
         if (cachedStrokeBlurPx != strokeBlurPx) {
             cachedStrokeBlurPx = strokeBlurPx
             highlightPaint.asFrameworkPaint().apply {
-                shader = highlightShader
+                shader = hlShader
                 maskFilter = if (strokeBlurPx >= 0.4f) {
                     BlurMaskFilter(strokeBlurPx, BlurMaskFilter.Blur.NORMAL)
                 } else {
@@ -850,7 +859,7 @@ private class PaddedLiquidBackdropNode(
         if (cachedInnerStrokeBlurPx != innerBevelBlur) {
             cachedInnerStrokeBlurPx = innerBevelBlur
             innerBevelPaint.asFrameworkPaint().apply {
-                shader = highlightShader
+                shader = hlShader
                 maskFilter = BlurMaskFilter(innerBevelBlur, BlurMaskFilter.Blur.NORMAL)
             }
         }
@@ -922,12 +931,48 @@ private class PaddedLiquidBackdropNode(
         val w = size.width
         val h = size.height
         val layer = backdropLayer
+        val refShader = refractionShader
+        val hlShader = highlightShader
         if (w < 2f || h < 2f || layer == null || controller.isRecording) {
             drawContent()
             return
         }
 
-        val pad = ceil(paddingPx).toInt().coerceAtLeast(1)
+        val outline: Outline = if (
+            cachedOutline != null &&
+            cachedOutlineW == w &&
+            cachedOutlineH == h &&
+            cachedOutlineShape == shape &&
+            cachedOutlineDir == layoutDirection
+        ) {
+            cachedOutline!!
+        } else {
+            shape.createOutline(size, layoutDirection, this).also { created ->
+                cachedOutline = created
+                cachedOutlineW = w
+                cachedOutlineH = h
+                cachedOutlineShape = shape
+                cachedOutlineDir = layoutDirection
+                clipPath.reset()
+                clipPath.addOutline(created)
+            }
+        }
+
+        if (refShader == null || shaderExecutionFailed) {
+            clipPath(clipPath) {
+                drawRect(color = backgroundFill)
+                drawRect(color = surfaceTint)
+                drawOutline(
+                    outline = outline,
+                    color = (if (isHeaderBar) headerRimColor else Color.White).copy(alpha = (highlightAlpha * 0.35f).coerceIn(0.08f, 0.32f)),
+                    style = Stroke(width = strokeWidthPx.coerceAtLeast(1f))
+                )
+            }
+            drawContent()
+            return
+        }
+
+        val pad = ceil(paddingPx).toInt().coerceIn(1, 256)
         val padF = pad.toFloat()
 
         val nextHeaderFlag = if (isHeaderBar) 1f else 0f
@@ -974,29 +1019,41 @@ private class PaddedLiquidBackdropNode(
             cachedRippleY = rippleCenter.y
             cachedRippleProgress = rippleProgress
 
-            layer.renderEffect = buildLiquidBackdropRenderEffect(
-                refractionShader = refractionShader,
-                widthPx = w,
-                heightPx = h,
-                paddingPx = padF,
-                cornerRadiiTlTrBrBl = cornerRadii,
-                refractionHeightPx = refractionHeightPx,
-                refractionAmountPx = refractionAmountPx,
-                preBlurPx = preBlurPx,
-                depthEffect = depthEffect,
-                chromaticAberration = chromaticAberration,
-                lensCenter = lensCenter,
-                lensVelocity = lensVelocity,
-                pressEnergy = pressEnergy,
-                isHeaderBar = isHeaderBar,
-                rippleCenter = rippleCenter,
-                rippleProgress = rippleProgress
-            ).asComposeRenderEffect()
+            val effectRes = runCatching {
+                buildLiquidBackdropRenderEffect(
+                    refractionShader = refShader,
+                    widthPx = w,
+                    heightPx = h,
+                    paddingPx = padF,
+                    cornerRadiiTlTrBrBl = cornerRadii,
+                    refractionHeightPx = refractionHeightPx,
+                    refractionAmountPx = refractionAmountPx,
+                    preBlurPx = preBlurPx,
+                    depthEffect = depthEffect,
+                    chromaticAberration = chromaticAberration,
+                    lensCenter = lensCenter,
+                    lensVelocity = lensVelocity,
+                    pressEnergy = pressEnergy,
+                    isHeaderBar = isHeaderBar,
+                    rippleCenter = rippleCenter,
+                    rippleProgress = rippleProgress
+                ).asComposeRenderEffect()
+            }
+            if (effectRes.isFailure) {
+                shaderExecutionFailed = true
+                clipPath(clipPath) {
+                    drawRect(color = backgroundFill)
+                    drawRect(color = surfaceTint)
+                }
+                drawContent()
+                return
+            }
+            layer.renderEffect = effectRes.getOrNull()
         }
 
         val paddedSize = IntSize(
-            width = ceil(w).toInt() + pad * 2,
-            height = ceil(h).toInt() + pad * 2
+            width = (ceil(w).toInt() + pad * 2).coerceIn(2, 4096),
+            height = (ceil(h).toInt() + pad * 2).coerceIn(2, 4096)
         )
 
         val bgCoords = controller.backdropCoordinates
@@ -1014,8 +1071,11 @@ private class PaddedLiquidBackdropNode(
                 cursor = cursor.parentLayoutCoordinates
             }
             if (!isInsideSource) {
-                rel = bgCoords.localPositionOf(coords, Offset.Zero)
-                canSampleSource = true
+                val relAttempt = runCatching { bgCoords.localPositionOf(coords, Offset.Zero) }.getOrNull()
+                if (relAttempt != null) {
+                    rel = relAttempt
+                    canSampleSource = true
+                }
             }
         }
 
@@ -1053,26 +1113,6 @@ private class PaddedLiquidBackdropNode(
                 }
             } finally {
                 controller.isRecording = false
-            }
-        }
-
-        val outline: Outline = if (
-            cachedOutline != null &&
-            cachedOutlineW == w &&
-            cachedOutlineH == h &&
-            cachedOutlineShape == shape &&
-            cachedOutlineDir == layoutDirection
-        ) {
-            cachedOutline!!
-        } else {
-            shape.createOutline(size, layoutDirection, this).also { created ->
-                cachedOutline = created
-                cachedOutlineW = w
-                cachedOutlineH = h
-                cachedOutlineShape = shape
-                cachedOutlineDir = layoutDirection
-                clipPath.reset()
-                clipPath.addOutline(created)
             }
         }
 
@@ -1118,90 +1158,98 @@ private class PaddedLiquidBackdropNode(
             }
 
             // 3. Perimeter specular catchlights (360° dual-caustic + prismatic corners; bottom-only grey for top header)
-            val activeLightDir = lightState.direction
-            val effectivePrism = if (isHeaderBar) 0f else prismStrength
-            val hlDirty = cachedHlWidth != w ||
-                cachedHlHeight != h ||
-                cachedHlCornerTL != cornerRadii[0] ||
-                cachedHlCornerTR != cornerRadii[1] ||
-                cachedHlCornerBR != cornerRadii[2] ||
-                cachedHlCornerBL != cornerRadii[3] ||
-                cachedHlLightX != activeLightDir.x ||
-                cachedHlLightY != activeLightDir.y ||
-                cachedHlLensX != lensCenter.x ||
-                cachedHlLensY != lensCenter.y ||
-                cachedHlPress != pressEnergy ||
-                cachedHlIsHeader != nextHeaderFlag ||
-                cachedHlPrism != effectivePrism ||
-                (isHeaderBar && cachedHlHeaderColor != headerRimColor)
+            if (hlShader != null) {
+                val activeLightDir = lightState.direction
+                val effectivePrism = if (isHeaderBar) 0f else prismStrength
+                val hlDirty = cachedHlWidth != w ||
+                    cachedHlHeight != h ||
+                    cachedHlCornerTL != cornerRadii[0] ||
+                    cachedHlCornerTR != cornerRadii[1] ||
+                    cachedHlCornerBR != cornerRadii[2] ||
+                    cachedHlCornerBL != cornerRadii[3] ||
+                    cachedHlLightX != activeLightDir.x ||
+                    cachedHlLightY != activeLightDir.y ||
+                    cachedHlLensX != lensCenter.x ||
+                    cachedHlLensY != lensCenter.y ||
+                    cachedHlPress != pressEnergy ||
+                    cachedHlIsHeader != nextHeaderFlag ||
+                    cachedHlPrism != effectivePrism ||
+                    (isHeaderBar && cachedHlHeaderColor != headerRimColor)
 
-            if (hlDirty) {
-                cachedHlWidth = w
-                cachedHlHeight = h
-                cachedHlCornerTL = cornerRadii[0]
-                cachedHlCornerTR = cornerRadii[1]
-                cachedHlCornerBR = cornerRadii[2]
-                cachedHlCornerBL = cornerRadii[3]
-                cachedHlLightX = activeLightDir.x
-                cachedHlLightY = activeLightDir.y
-                cachedHlLensX = lensCenter.x
-                cachedHlLensY = lensCenter.y
-                cachedHlPress = pressEnergy
-                cachedHlIsHeader = nextHeaderFlag
-                cachedHlPrism = effectivePrism
-                cachedHlHeaderColor = headerRimColor
+                if (hlDirty) {
+                    cachedHlWidth = w
+                    cachedHlHeight = h
+                    cachedHlCornerTL = cornerRadii[0]
+                    cachedHlCornerTR = cornerRadii[1]
+                    cachedHlCornerBR = cornerRadii[2]
+                    cachedHlCornerBL = cornerRadii[3]
+                    cachedHlLightX = activeLightDir.x
+                    cachedHlLightY = activeLightDir.y
+                    cachedHlLensX = lensCenter.x
+                    cachedHlLensY = lensCenter.y
+                    cachedHlPress = pressEnergy
+                    cachedHlIsHeader = nextHeaderFlag
+                    cachedHlPrism = effectivePrism
+                    cachedHlHeaderColor = headerRimColor
 
-                highlightShader.setFloatUniform("size", w, h)
-                highlightShader.setFloatUniform(
-                    "cornerRadii",
-                    cornerRadii[0],
-                    cornerRadii[1],
-                    cornerRadii[2],
-                    cornerRadii[3]
-                )
+                    hlShader.setFloatUniform("size", w, h)
+                    hlShader.setFloatUniform(
+                        "cornerRadii",
+                        cornerRadii[0],
+                        cornerRadii[1],
+                        cornerRadii[2],
+                        cornerRadii[3]
+                    )
+                    if (isHeaderBar) {
+                        hlShader.setColorUniform("color", headerRimColor.toArgb())
+                        hlShader.setFloatUniform("lightDir", 0.0f, 1.0f)
+                        hlShader.setFloatUniform("falloff", EuthopiarHeaderLiquidTokens.BottomRimFalloff)
+                        hlShader.setFloatUniform("counterScale", 0.0f)
+                        hlShader.setFloatUniform("counterFalloff", 2.0f)
+                        hlShader.setFloatUniform("ambientRim", 0.0f)
+                        hlShader.setFloatUniform("touchPos", 0.5f, 0.5f)
+                        hlShader.setFloatUniform("pressEnergy", 0.0f)
+                        hlShader.setFloatUniform("cornerBoost", 0.0f)
+                        hlShader.setFloatUniform("prismStrength", 0.0f)
+                    } else {
+                        hlShader.setColorUniform("color", Color.White.toArgb())
+                        hlShader.setFloatUniform("lightDir", activeLightDir.x, activeLightDir.y)
+                        hlShader.setFloatUniform("falloff", EuthopiarLiquidGlassTokens.KeyLightFalloff)
+                        hlShader.setFloatUniform("counterScale", EuthopiarLiquidGlassTokens.CounterLightScale)
+                        hlShader.setFloatUniform("counterFalloff", EuthopiarLiquidGlassTokens.CounterLightFalloff)
+                        hlShader.setFloatUniform("ambientRim", EuthopiarLiquidGlassTokens.AmbientPerimeterRim)
+                        hlShader.setFloatUniform("touchPos", lensCenter.x, lensCenter.y)
+                        hlShader.setFloatUniform("pressEnergy", pressEnergy)
+                        hlShader.setFloatUniform("cornerBoost", EuthopiarLiquidGlassTokens.CornerSpecularBoost)
+                        hlShader.setFloatUniform("prismStrength", effectivePrism)
+                    }
+                }
+
                 if (isHeaderBar) {
-                    highlightShader.setColorUniform("color", headerRimColor.toArgb())
-                    highlightShader.setFloatUniform("lightDir", 0.0f, 1.0f)
-                    highlightShader.setFloatUniform("falloff", EuthopiarHeaderLiquidTokens.BottomRimFalloff)
-                    highlightShader.setFloatUniform("counterScale", 0.0f)
-                    highlightShader.setFloatUniform("counterFalloff", 2.0f)
-                    highlightShader.setFloatUniform("ambientRim", 0.0f)
-                    highlightShader.setFloatUniform("touchPos", 0.5f, 0.5f)
-                    highlightShader.setFloatUniform("pressEnergy", 0.0f)
-                    highlightShader.setFloatUniform("cornerBoost", 0.0f)
-                    highlightShader.setFloatUniform("prismStrength", 0.0f)
+                    hlShader.setFloatUniform("alphaScale", highlightAlpha * 0.18f)
+                    drawIntoCanvas { canvas ->
+                        canvas.drawOutline(outline, innerBevelPaint)
+                    }
+                    hlShader.setFloatUniform("alphaScale", highlightAlpha)
+                    drawIntoCanvas { canvas ->
+                        canvas.drawOutline(outline, highlightPaint)
+                    }
                 } else {
-                    highlightShader.setColorUniform("color", Color.White.toArgb())
-                    highlightShader.setFloatUniform("lightDir", activeLightDir.x, activeLightDir.y)
-                    highlightShader.setFloatUniform("falloff", EuthopiarLiquidGlassTokens.KeyLightFalloff)
-                    highlightShader.setFloatUniform("counterScale", EuthopiarLiquidGlassTokens.CounterLightScale)
-                    highlightShader.setFloatUniform("counterFalloff", EuthopiarLiquidGlassTokens.CounterLightFalloff)
-                    highlightShader.setFloatUniform("ambientRim", EuthopiarLiquidGlassTokens.AmbientPerimeterRim)
-                    highlightShader.setFloatUniform("touchPos", lensCenter.x, lensCenter.y)
-                    highlightShader.setFloatUniform("pressEnergy", pressEnergy)
-                    highlightShader.setFloatUniform("cornerBoost", EuthopiarLiquidGlassTokens.CornerSpecularBoost)
-                    highlightShader.setFloatUniform("prismStrength", effectivePrism)
-                }
-            }
-
-            if (isHeaderBar) {
-                highlightShader.setFloatUniform("alphaScale", highlightAlpha * 0.18f)
-                drawIntoCanvas { canvas ->
-                    canvas.drawOutline(outline, innerBevelPaint)
-                }
-                highlightShader.setFloatUniform("alphaScale", highlightAlpha)
-                drawIntoCanvas { canvas ->
-                    canvas.drawOutline(outline, highlightPaint)
+                    hlShader.setFloatUniform("alphaScale", highlightAlpha * 0.14f)
+                    drawIntoCanvas { canvas ->
+                        canvas.drawOutline(outline, innerBevelPaint)
+                    }
+                    hlShader.setFloatUniform("alphaScale", highlightAlpha)
+                    drawIntoCanvas { canvas ->
+                        canvas.drawOutline(outline, highlightPaint)
+                    }
                 }
             } else {
-                highlightShader.setFloatUniform("alphaScale", highlightAlpha * 0.14f)
-                drawIntoCanvas { canvas ->
-                    canvas.drawOutline(outline, innerBevelPaint)
-                }
-                highlightShader.setFloatUniform("alphaScale", highlightAlpha)
-                drawIntoCanvas { canvas ->
-                    canvas.drawOutline(outline, highlightPaint)
-                }
+                drawOutline(
+                    outline = outline,
+                    color = (if (isHeaderBar) headerRimColor else Color.White).copy(alpha = (highlightAlpha * 0.35f).coerceIn(0.08f, 0.32f)),
+                    style = Stroke(width = strokeWidthPx.coerceAtLeast(1f))
+                )
             }
         }
 

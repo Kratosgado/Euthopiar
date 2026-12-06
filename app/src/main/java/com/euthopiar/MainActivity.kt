@@ -116,7 +116,17 @@ class MainActivity : ComponentActivity() {
                     Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
-                requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                lifecycleScope.launch {
+                    var waitedMs = 0L
+                    while (com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.value && waitedMs < 6_000L) {
+                        kotlinx.coroutines.delay(50L)
+                        waitedMs += 50L
+                    }
+                    kotlinx.coroutines.delay(350L)
+                    runCatching {
+                        requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
             }
         }
 

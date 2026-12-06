@@ -157,9 +157,14 @@ fun HomeScreen(
         }
     }
 
-    // Automatic update check on app launch
+    // Automatic update check on app launch (deferred until ignition curtain clears)
     LaunchedEffect(autoCheckUpdates) {
         if (autoCheckUpdates && updateState is UpdateCheckState.Idle) {
+            var waitedMs = 0L
+            while (com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.value && waitedMs < 6_000L) {
+                kotlinx.coroutines.delay(50L)
+                waitedMs += 50L
+            }
             updateManager.checkForUpdates(forceManual = false)
         }
     }

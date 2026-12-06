@@ -1,3 +1,19 @@
+### Hotfix Highlights
+
+- **Startup Stability & Android 13 Shader Fixes:** Fixed SkSL `float`/`half` type mismatches on Android 13 (`API 33`) GPUs, added safe fallbacks around `RuntimeShader`, `RenderEffect`, offscreen backdrop recording, and window blur attributes, and added R8 keep rules for Creator Gift models (`com.euthopiar.core.gifts.**`).
+- **Smooth, Lighter Start Ignition:** Replaced the heavy full-screen fluted-glass pixel shader on Ignition's shimmering vertical lines with lightweight native-DPI hardware gradient lines that continue shimmering across the pitch-black backdrop alongside the overhead volumetric beam, while sharing wordmark geometry and deferring startup popups until ignition completes (leaving Liquid Glass untouched across the navbar, header, and Home).
+- **Google Sign-In Compatibility (Samsung One UI & Android 13+):** Moved Credential Manager calls onto `Dispatchers.Main`, switched primary sign-in to `GetSignInWithGoogleOption` (bypassing One-Tap cooldowns and disabled One-Tap toggles), added `GetGoogleIdOption` + Legacy Play Services `GoogleSignIn` intent fallbacks, added R8 keep rules for Credentials & Play Services Identity, and fixed `findActivity()` context unwrapping across Onboarding, Settings, and GiftBox.
+- **APK Size Fix (~11.45 MB Saved):** Re-encoded all 22 bundled `512x512` profile & supporter avatars from uncompressed PNGs (`12.20 MB`) to lossless-crisp RGBA WebP (`0.75 MB`), restoring release APK size back down to `~30 MB` alongside full R8 code & resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`).
+---
+
+### Hotfix Highlights
+
+- **Startup Stability & Android 13 Shader Fixes:** Fixed SkSL `float`/`half` type mismatches on Android 13 (`API 33`) GPUs, added safe fallbacks around `RuntimeShader`, `RenderEffect`, offscreen backdrop recording, and window blur attributes, and added R8 keep rules for Creator Gift models (`com.euthopiar.core.gifts.**`).
+- **Smooth, Lighter Start Ignition:** Halved initial wordmark path slicing, downsampled the non-glass fluted reveal shader to `0.5x`, and paused background Liquid Glass/Haze blurs, tilt sensors, Coil preloads, update checks, and notification permission prompts while the pitch-black ignition curtain is active — keeping the exact same visual sequence with dramatically lower startup frame compute.
+- **Google Sign-In Compatibility (Samsung One UI & Android 13+):** Moved Credential Manager calls onto `Dispatchers.Main`, switched primary sign-in to `GetSignInWithGoogleOption` (bypassing One-Tap cooldowns and disabled One-Tap toggles), added `GetGoogleIdOption` + Legacy Play Services `GoogleSignIn` intent fallbacks, added R8 keep rules for Credentials & Play Services Identity, and fixed `findActivity()` context unwrapping across Onboarding, Settings, and GiftBox.
+- **APK Size Fix (~11.45 MB Saved):** Re-encoded all 22 bundled `512x512` profile & supporter avatars from uncompressed PNGs (`12.20 MB`) to lossless-crisp RGBA WebP (`0.75 MB`), restoring release APK size back down to `~30 MB` alongside full R8 code & resource shrinking (`isMinifyEnabled = true`, `isShrinkResources = true`).
+---
+
 ![Euthopiar Mobile v1.7.0](https://raw.githubusercontent.com/TheARCreactorGUY/Euthopiar/main/screenshots/release_v1.7.0.jpg)
 
 ## Euthopiar v1.7.0

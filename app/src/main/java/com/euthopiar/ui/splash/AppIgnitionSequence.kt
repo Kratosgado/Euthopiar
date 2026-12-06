@@ -267,120 +267,6 @@ internal fun computeTargetPortalZoomScale(
     return maxOf(AppIgnitionTokens.MaxPortalZoomScale, (halfDiag / minR) * 1.12f)
 }
 
-// Unified cinema fluted glass + overhead directional light shafts + organic solar caustic lens flare (API 33+)
-@Language("AGSL")
-private const val FLUTED_OPTICAL_CURTAIN_AGSL = """
-uniform float2 uRes;
-uniform float uAwaken;
-uniform float uTime;
-uniform float uSweep;
-uniform float uZoom;
-uniform float uFluteEnv;
-uniform float uRayEnv;
-uniform float uFlareEnv;
-
-half4 main(float2 fragCoord) {
-    if (uFluteEnv <= 0.001 && uRayEnv <= 0.001 && uFlareEnv <= 0.001) {
-        return half4(0.0);
-    }
-    float2 safeRes = max(uRes, float2(1.0, 1.0));
-    float u = fragCoord.x / safeRes.x;
-    float v = fragCoord.y / safeRes.y;
-
-    float zoomRatio = clamp(uZoom / 0.30, 0.0, 1.0);
-    float uGlass = 0.5 + (u - 0.5) / (1.0 + 0.28 * zoomRatio);
-    float centerPart = (uZoom > 0.001)
-        ? smoothstep(0.02, 0.26, abs(uGlass - 0.5) - zoomRatio * 0.44)
-        : 1.0;
-    if (centerPart <= 0.001) {
-        return half4(0.0);
-    }
-    float edgeMask = smoothstep(0.02, 0.22, uGlass) * smoothstep(0.98, 0.78, uGlass);
-
-    float reedCoord = uGlass * 17.5
-        + 0.38 * sin(uGlass * 12.56636 + 0.65)
-        + 0.15 * cos(uGlass * 31.41590 - 0.40);
-    float reedIdx = floor(reedCoord);
-    float reedFrac = fract(reedCoord);
-    float phi = reedFrac * 6.2831853;
-
-    float nx = -cos(phi);
-    float ridgeRaw = max(0.0, 0.5 + 0.5 * sin(phi - 0.35));
-    float ridge2 = ridgeRaw * ridgeRaw;
-    float ridge = ridge2 * ridge2;
-    float pulseRaw = max(0.0, 0.5 + 0.5 * sin(reedIdx * 1.9 + uTime * 0.95 - abs(uGlass - 0.5) * 4.2));
-    float reedPulse = pulseRaw * sqrt(max(pulseRaw, 0.0001));
-
-    float reach = 0.16 + 0.44 * uAwaken;
-    float colBoost = 0.06 * sin(reedIdx * 2.41);
-    float dy = abs(v - 0.50);
-    float vReveal = smoothstep(reach + colBoost + 0.22, max(0.0, reach * 0.24 - 0.04), dy);
-    float hReveal = smoothstep(0.0, 0.78, uAwaken - abs(uGlass - 0.5) * 0.52);
-    float fluteBase = ridge * edgeMask * vReveal * hReveal * (0.42 + 0.58 * reedPulse);
-
-    float2 sunApex = float2(safeRes.x * (0.38 + 0.04 * sin(uTime * 0.50)), -safeRes.y * 0.28);
-    float2 rayV = fragCoord - sunApex;
-    float slope = rayV.x / max(rayV.y, 1.0);
-    float mainAxis = 0.075 + 0.045 * sin(uSweep * 3.14159 + uTime * 0.35);
-    float ang = slope - mainAxis;
-
-    float broadBeam = exp(-ang * ang * 16.0);
-    float fineRays = 0.55 + 0.45 * (
-        0.55 * sin(ang * 26.0 + uTime * 0.65) +
-        0.45 * cos(ang * 44.0 - uTime * 0.40)
-    );
-    float shaftAtten = exp(-clamp(v, 0.0, 1.0) * 1.45)
-        * smoothstep(0.92, 0.32, v)
-        * smoothstep(0.0, 0.10, v);
-    float rayField = clamp(broadBeam * fineRays * shaftAtten * uRayEnv * 2.35, 0.0, 0.26);
-
-    float lDirX = clamp(-slope * 1.5, -0.85, 0.85);
-    float waveY = 0.495 - 0.055 * (uGlass - 0.5) - 0.02 * sin(uSweep * 6.28318);
-    float waveDy = (v - waveY) * 7.4074;
-    float waveBand = exp(-waveDy * waveDy);
-    float specBase = clamp(0.54 + 0.46 * (nx * (lDirX + 0.35)), 0.0, 1.0);
-    float spec2 = specBase * specBase;
-    float spec4 = spec2 * spec2;
-    float fluteSpec = spec4 * spec4 * ridge;
-    float fluteSolarShine = fluteSpec * broadBeam * shaftAtten * (0.45 + 1.85 * waveBand) * uFlareEnv * uFluteEnv * 5.2;
-
-    float totalFlute = clamp((fluteBase * uFluteEnv * 1.15 + fluteSolarShine) * centerPart, 0.0, 0.68);
-
-    float fx = 0.44 + 0.09 * sin(uSweep * 6.28318 - 0.50);
-    float fy = 0.495 - 0.055 * (fx - 0.5);
-    float2 fd = (fragCoord - float2(safeRes.x * fx, safeRes.y * fy)) / safeRes.x;
-    float bloomGlow = exp(-dot(fd, fd) * 20.0) * 0.18;
-    float anamorphicVeil = exp(-abs(fd.y) * 44.0) * exp(-abs(fd.x) * 4.2) * 0.20 * (0.72 + 0.28 * ridge);
-    float flareTerm = (bloomGlow + anamorphicVeil) * uFlareEnv * centerPart;
-
-    half3 silver = half3(0.93, 0.96, 1.00);
-    half3 sapphire = half3(0.45, 0.70, 1.00);
-    half3 crimson = half3(0.89, 0.07, 0.13);
-
-    half sapphW = half(clamp(nx, 0.0, 1.0) * 0.22);
-    half crimW  = half(clamp(-nx, 0.0, 1.0) * 0.12);
-    half3 fluteColor = mix(silver, sapphire, sapphW);
-    fluteColor = mix(fluteColor, crimson, crimW);
-
-    half3 rayColor = half3(0.90, 0.94, 0.99) * half(rayField);
-    half3 flareColor = mix(
-        half3(0.96, 0.98, 1.00),
-        half3(0.55, 0.76, 1.00),
-        half(clamp(abs(fd.x) * 1.4, 0.0, 0.35))
-    ) * half(flareTerm);
-
-    float wordDu = (u - 0.5) * 2.9412;
-    float wordDv = (v - 0.50) * 11.7647;
-    float wordShadow = 1.0 - 0.22 * exp(-wordDu * wordDu - wordDv * wordDv) * uAwaken;
-
-    half3 rawRgb = (fluteColor * half(totalFlute) + rayColor) * half(wordShadow) + flareColor;
-    rawRgb = rawRgb / (half3(1.0) + rawRgb * half(0.40));
-    float maxC = max(max(rawRgb.r, rawRgb.g), rawRgb.b);
-    float outA = clamp(maxC * 1.15, 0.0, 1.0);
-    return half4(clamp(rawRgb, half3(0.0), half3(outA)), half(outA));
-}
-"""
-
 // Fast elliptical SDF with cohesive velocity-softened single silver-glass iris ring (zero bullseye splits or notches)
 @Language("AGSL")
 private const val O_APERTURE_PORTAL_AGSL = """
@@ -464,11 +350,9 @@ fun AppIgnitionSequence(
 ) {
     val reduceMotion = LocalReduceMotion.current
     val isAmoled = LocalAmoledMode.current
-    val uiBlurEnabled = LocalUiBlurEnabled.current
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
-    val isLowEnd = remember(context) { context.isLowEndHardware() }
 
     val baseBg = if (isAmoled) EuthopiarColors.AmoledBackground else EuthopiarColors.Background
     val typeface = remember(context) {
@@ -678,21 +562,25 @@ fun AppIgnitionSequence(
             .then(blockInputModifier)
     ) {
         val densityPx = density.density
-        val canApi31Blur = uiBlurEnabled && !isLowEnd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
         val portalShaderHolder = remember {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                RuntimeShader(O_APERTURE_PORTAL_AGSL)
+                runCatching { RuntimeShader(O_APERTURE_PORTAL_AGSL) }.getOrNull()
             } else {
                 null
             }
         }
-        val curtainShaderHolder = remember {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                RuntimeShader(FLUTED_OPTICAL_CURTAIN_AGSL)
-            } else {
-                null
-            }
+        var portalShaderFailed by remember { mutableStateOf(false) }
+
+        // Compute sliced EUTHOPIAR geometry ONCE per viewport size & share across Plane 2A and Plane 2B.
+        val containerSize = remember(constraints.maxWidth, constraints.maxHeight) {
+            Size(
+                width = constraints.maxWidth.toFloat().coerceAtLeast(100f),
+                height = constraints.maxHeight.toFloat().coerceAtLeast(60f)
+            )
+        }
+        val sharedGeom = remember(containerSize, densityPx, typeface) {
+            buildWordmarkGeometry(size = containerSize, densityPx = densityPx, typeface = typeface)
         }
 
         // Plane 2B: Owns #000000 backdrop + fast early-out AGSL / Radial DstOut 'O' Iris Portal
@@ -707,26 +595,18 @@ fun AppIgnitionSequence(
                         scaleX = s
                         scaleY = s
                         alpha = (1f - f).coerceIn(0f, 1f)
-                        if (canApi31Blur) {
-                            val blurPx = (6f * f).dp.toPx()
-                            renderEffect = if (blurPx >= 0.5f) {
-                                android.graphics.RenderEffect.createBlurEffect(
-                                    blurPx,
-                                    blurPx,
-                                    Shader.TileMode.DECAL
-                                ).asComposeRenderEffect()
-                            } else {
-                                null
-                            }
-                        }
-                    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && phase == AppIgnitionPhase.PORTAL_ZOOM) {
+                    } else if ((Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || portalShaderHolder == null || portalShaderFailed) && phase == AppIgnitionPhase.PORTAL_ZOOM) {
                         compositingStrategy = CompositingStrategy.Offscreen
                     }
                 }
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
-                    val geom = buildWordmarkGeometry(size = size, densityPx = densityPx, typeface = typeface)
+                    val geom = if (w == containerSize.width && h == containerSize.height) {
+                        sharedGeom
+                    } else {
+                        buildWordmarkGeometry(size = size, densityPx = densityPx, typeface = typeface)
+                    }
                     val targetMaxScale = computeTargetPortalZoomScale(w, h, geom.oInnerMinRadius)
                     val shaderBrush = portalShaderHolder?.let { ShaderBrush(it) }
                     val oMidRadius = maxOf(geom.oRadii.width, geom.oRadii.height)
@@ -754,20 +634,33 @@ fun AppIgnitionSequence(
                         }
                         val scrimAlpha = 1f - ((z - 0.58f) / 0.42f).coerceIn(0f, 1f)
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && portalShaderHolder != null && shaderBrush != null) {
-                            updateOPortalUniforms(
-                                shader = portalShaderHolder,
-                                oCenter = geom.oCenter,
-                                oRadii = geom.oRadii,
-                                oStrokeHalf = geom.oStrokeHalf,
-                                zoom = zoomScale,
-                                velocity = vel,
-                                holeOpen = holeOpen,
-                                rimAlpha = rimAlpha,
-                                scrimAlpha = scrimAlpha
-                            )
-                            drawRect(brush = shaderBrush)
-                        } else {
+                        val usePortalShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            portalShaderHolder != null &&
+                            shaderBrush != null &&
+                            !portalShaderFailed
+
+                        var drewPortalShader = false
+                        if (usePortalShader) {
+                            drewPortalShader = runCatching {
+                                updateOPortalUniforms(
+                                    shader = portalShaderHolder!!,
+                                    oCenter = geom.oCenter,
+                                    oRadii = geom.oRadii,
+                                    oStrokeHalf = geom.oStrokeHalf,
+                                    zoom = zoomScale,
+                                    velocity = vel,
+                                    holeOpen = holeOpen,
+                                    rimAlpha = rimAlpha,
+                                    scrimAlpha = scrimAlpha
+                                )
+                                drawRect(brush = shaderBrush!!)
+                            }.isSuccess
+                            if (!drewPortalShader) {
+                                portalShaderFailed = true
+                            }
+                        }
+
+                        if (!drewPortalShader) {
                             if (scrimAlpha > 0.005f) {
                                 drawRect(color = baseBg, alpha = scrimAlpha)
                                 if (holeOpen > 0.005f) {
@@ -818,7 +711,7 @@ fun AppIgnitionSequence(
                 }
         )
 
-        // Plane 0 & 1: Unified AGSL fluted optical glass + cohesive sunbeam shafts + natural solar shimmer (API 33+)
+        // Plane 0 & 1: Non-glass hardware shimmering vertical lines + overhead sunbeams (zero AGSL glass shader over #000000)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -838,48 +731,60 @@ fun AppIgnitionSequence(
                 .drawWithCache {
                     val w = size.width
                     val h = size.height
-                    val curtainBrush = curtainShaderHolder?.let { ShaderBrush(it) }
+
                     val beamBrush = Brush.linearGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0xFF9EB6DC).copy(alpha = 0.22f),
-                            Color(0xFFEEF4FF).copy(alpha = 0.36f),
-                            Color(0xFF9EB6DC).copy(alpha = 0.22f),
+                            Color(0xFF9EB6DC).copy(alpha = 0.14f),
+                            Color(0xFFEEF4FF).copy(alpha = 0.24f),
+                            Color(0xFF9EB6DC).copy(alpha = 0.14f),
                             Color.Transparent
                         ),
-                        start = Offset(w * 0.18f, -h * 0.15f),
-                        end = Offset(w * 0.85f, h * 0.85f)
+                        start = Offset(w * 0.20f, -h * 0.15f),
+                        end = Offset(w * 0.84f, h * 0.85f)
                     )
-                    val pureFluteBrush = Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color(0xFF17202E).copy(alpha = 0.42f),
-                            Color(0xFF9FB2CF).copy(alpha = 0.78f),
-                            Color(0xFFF3F6FF),
-                            Color(0xFF8CA0BD).copy(alpha = 0.58f),
-                            Color.Transparent
-                        )
+                    val rayShaftBrush = Brush.radialGradient(
+                        0.00f to Color(0xFFF0F6FF).copy(alpha = 0.34f),
+                        0.32f to Color(0xFF9AB7E4).copy(alpha = 0.15f),
+                        0.72f to Color(0xFF1A2538).copy(alpha = 0.05f),
+                        1.00f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f
                     )
-                    val sapphireFluteBrush = Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color(0xFF152238).copy(alpha = 0.44f),
-                            Color(0xFF79AEFF).copy(alpha = 0.46f),
-                            Color(0xFFEEF4FF),
-                            Color(0xFF93A7C7).copy(alpha = 0.62f),
-                            Color.Transparent
-                        )
+
+                    // Pre-cached 2D vertical reed brushes (radius = 1f, stretched via GPU matrix cleanly at native DPI)
+                    val pureReedBrush = Brush.radialGradient(
+                        0.00f to Color(0xFFF5F8FF),
+                        0.26f to Color(0xFFA6BAD8).copy(alpha = 0.64f),
+                        0.60f to Color(0xFF283750).copy(alpha = 0.20f),
+                        1.00f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f
                     )
-                    val crimsonFluteBrush = Brush.horizontalGradient(
-                        listOf(
-                            Color.Transparent,
-                            Color(0xFF211218).copy(alpha = 0.42f),
-                            Color(0xFFE50914).copy(alpha = 0.34f),
-                            Color(0xFFF3F6FF),
-                            Color(0xFF9AA9C4).copy(alpha = 0.62f),
-                            Color.Transparent
-                        )
+                    val sapphireReedBrush = Brush.radialGradient(
+                        0.00f to Color(0xFFF2F7FF),
+                        0.26f to Color(0xFF79AEFF).copy(alpha = 0.62f),
+                        0.60f to Color(0xFF192B4A).copy(alpha = 0.22f),
+                        1.00f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f
                     )
+                    val crimsonReedBrush = Brush.radialGradient(
+                        0.00f to Color(0xFFF5F6FF),
+                        0.26f to Color(0xFFE52836).copy(alpha = 0.44f),
+                        0.60f to Color(0xFF2E1622).copy(alpha = 0.20f),
+                        1.00f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f
+                    )
+                    val shimmerSpecBrush = Brush.radialGradient(
+                        0.00f to Color(0xFFFFFFFF),
+                        0.34f to Color(0xFFD6E6FF).copy(alpha = 0.56f),
+                        1.00f to Color.Transparent,
+                        center = Offset.Zero,
+                        radius = 1f
+                    )
+
                     val solarGlowRadius = (w * 0.46f).coerceAtLeast(160.dp.toPx())
                     val solarVeilBrush = Brush.radialGradient(
                         0.00f to Color.White.copy(alpha = 0.16f),
@@ -896,88 +801,153 @@ fun AppIgnitionSequence(
                         } else {
                             0f
                         }
-                        if (z >= 0.30f) return@onDrawBehind
+                        if (z >= 0.28f || (phase == AppIgnitionPhase.NON_HOME_EXIT && nonHomeExitProgress.floatValue >= 0.99f)) {
+                            return@onDrawBehind
+                        }
 
                         val a = awakenProgress.value
                         val wakeEased = AppIgnitionTokens.AwakenEase.transform(a.coerceIn(0f, 1f))
                         val tSec = elapsedSecState.floatValue
+                        val sweep = shimmerPhase.floatValue
                         val fluteEnv = evaluateFluteEnvelope(a, z)
                         val rayEnv = evaluateRayEnvelope(a, z)
                         val flareEnv = (wakeEased * (1f - (z / 0.24f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && curtainShaderHolder != null && curtainBrush != null) {
-                            curtainShaderHolder.setFloatUniform("uRes", w, h)
-                            curtainShaderHolder.setFloatUniform("uAwaken", wakeEased)
-                            curtainShaderHolder.setFloatUniform("uTime", tSec)
-                            curtainShaderHolder.setFloatUniform("uSweep", shimmerPhase.floatValue)
-                            curtainShaderHolder.setFloatUniform("uZoom", z)
-                            curtainShaderHolder.setFloatUniform("uFluteEnv", fluteEnv)
-                            curtainShaderHolder.setFloatUniform("uRayEnv", rayEnv)
-                            curtainShaderHolder.setFloatUniform("uFlareEnv", flareEnv)
-                            drawRect(brush = curtainBrush)
-                        } else {
-                            // Clean API 26-32 fallback: cohesive soft directional rays + smooth vertical glass flutes (no crosshair needles)
-                            if (rayEnv > 0.002f) {
-                                drawRect(
-                                    brush = beamBrush,
-                                    alpha = (rayEnv * 0.65f).coerceIn(0f, 0.20f)
+                        // Overhead soft diagonal volumetric beam + breathing ray shafts
+                        if (rayEnv > 0.002f) {
+                            val rayBreath = 0.80f + 0.20f * sin(tSec * 1.15f)
+                            drawRect(
+                                brush = beamBrush,
+                                alpha = (rayEnv * rayBreath * 0.85f).coerceIn(0f, 0.24f)
+                            )
+                            val apexX = w * (0.38f + 0.04f * sin(tSec * 0.55f))
+                            val shaftY = h * 0.28f
+                            val shaftRx = w * 0.20f
+                            val shaftRy = h * 0.58f
+                            withTransform({
+                                translate(left = apexX, top = shaftY)
+                                rotate(degrees = -8.5f + 2.2f * sin(tSec * 0.70f), pivot = Offset.Zero)
+                                scale(scaleX = shaftRx, scaleY = shaftRy, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush = rayShaftBrush,
+                                    radius = 1f,
+                                    center = Offset.Zero,
+                                    alpha = (rayEnv * 1.15f).coerceIn(0f, 0.34f)
                                 )
                             }
-                            if (fluteEnv > 0.002f) {
-                                AppIgnitionTokens.FlutedBars.forEach { bar ->
-                                    val barW = bar.widthDp.dp.toPx()
-                                    val barCenterX = bar.centerFraction * w
+                        }
+
+                        // 13 crisp native-resolution shimmering vertical light lines (zero glassmorphism shader)
+                        if (fluteEnv > 0.002f) {
+                            val zoomRatio = (z / 0.28f).coerceIn(0f, 1f)
+                            val reachHalfH = h * (0.28f + 0.26f * wakeEased)
+                            val baseCenterY = h * 0.50f
+                            val lineNormScale = (fluteEnv / AppIgnitionTokens.FlutePeakAlpha).coerceIn(0f, 1.15f)
+
+                            AppIgnitionTokens.FlutedBars.forEach { bar ->
+                                val u = 0.5f + (bar.centerFraction - 0.5f) * (1f + 0.28f * zoomRatio)
+                                if (u in 0.02f..0.98f) {
                                     val centerPartFade = if (z > 0.001f) {
-                                        ((abs(bar.centerFraction - 0.50f) - z * 0.45f) / 0.14f).coerceIn(0f, 1f)
+                                        ((abs(u - 0.50f) - zoomRatio * 0.44f) / 0.16f).coerceIn(0f, 1f)
                                     } else {
                                         1f
                                     }
-                                    val harmonic = 0.48f + 0.52f * sin(
-                                        ((shimmerPhase.floatValue + bar.phaseOffset) * 2f * PI).toFloat()
+                                    val hReveal = ((wakeEased - abs(u - 0.50f) * 0.48f) / 0.55f).coerceIn(0f, 1f)
+                                    val edgeFade = minOf(
+                                        ((u - 0.02f) / 0.18f).coerceIn(0f, 1f),
+                                        ((0.98f - u) / 0.18f).coerceIn(0f, 1f)
                                     )
-                                    val raySample = evaluateRayFieldAt(bar.centerFraction, tSec)
-                                    val barAlpha = (fluteEnv * bar.baseWeight * (0.55f + 0.45f * raySample) * harmonic * centerPartFade).coerceIn(0f, 0.16f)
-                                    if (barAlpha > 0.002f) {
-                                        val fluteBrush = when (bar.tintKind) {
-                                            FluteTintKind.SILVER_PURE -> pureFluteBrush
-                                            FluteTintKind.SILVER_SAPPHIRE -> sapphireFluteBrush
-                                            FluteTintKind.SILVER_CRIMSON -> crimsonFluteBrush
-                                        }
-                                        withTransform({
-                                            translate(left = barCenterX - barW / 2f, top = 0f)
-                                            scale(scaleX = barW / w.coerceAtLeast(1f), scaleY = 1f, pivot = Offset.Zero)
-                                        }) {
-                                            drawRect(brush = fluteBrush, topLeft = Offset.Zero, size = Size(w, h), alpha = barAlpha)
+                                    if (centerPartFade > 0.004f && hReveal > 0.004f && edgeFade > 0.004f) {
+                                        // Outward traveling harmonic shimmer wave + synchronized sweep catchlight
+                                        val waveArg = tSec * 2.4f - abs(u - 0.50f) * 7.8f + bar.phaseOffset * 6.283185f
+                                        val reedPulse = 0.46f + 0.54f * sin(waveArg)
+                                        val dSweep = u - sweep
+                                        val sweepCatchlight = kotlin.math.exp((-dSweep * dSweep * 24f).toDouble()).toFloat()
+                                        val raySample = evaluateRayFieldAt(u, tSec)
+
+                                        val lineAlpha = (
+                                            lineNormScale *
+                                                bar.baseWeight *
+                                                edgeFade *
+                                                hReveal *
+                                                centerPartFade *
+                                                (0.24f + 0.22f * reedPulse + 0.18f * raySample + 0.26f * sweepCatchlight)
+                                            ).coerceIn(0f, 0.58f)
+
+                                        if (lineAlpha > 0.004f) {
+                                            val barX = u * w
+                                            val barHalfW = (bar.widthDp * 0.58f).dp.toPx()
+                                            val lineHalfH = reachHalfH * (0.86f + 0.14f * reedPulse)
+                                            val reedBrush = when (bar.tintKind) {
+                                                FluteTintKind.SILVER_PURE -> pureReedBrush
+                                                FluteTintKind.SILVER_SAPPHIRE -> sapphireReedBrush
+                                                FluteTintKind.SILVER_CRIMSON -> crimsonReedBrush
+                                            }
+                                            withTransform({
+                                                translate(left = barX, top = baseCenterY)
+                                                scale(scaleX = barHalfW, scaleY = lineHalfH, pivot = Offset.Zero)
+                                            }) {
+                                                drawCircle(
+                                                    brush = reedBrush,
+                                                    radius = 1f,
+                                                    center = Offset.Zero,
+                                                    alpha = lineAlpha
+                                                )
+                                            }
+
+                                            // Traveling solar shimmer core gliding across the vertical lines
+                                            val glintAlpha = (
+                                                lineNormScale *
+                                                    bar.baseWeight *
+                                                    edgeFade *
+                                                    centerPartFade *
+                                                    (sweepCatchlight * 0.48f + maxOf(0f, reedPulse - 0.72f) * 0.55f) *
+                                                    flareEnv
+                                                ).coerceIn(0f, 0.62f)
+                                            if (glintAlpha > 0.006f) {
+                                                val glintY = h * (0.495f - 0.05f * (u - 0.5f) - 0.025f * sin(sweep * 6.283185f))
+                                                withTransform({
+                                                    translate(left = barX, top = glintY)
+                                                    scale(scaleX = barHalfW * 0.44f, scaleY = lineHalfH * 0.34f, pivot = Offset.Zero)
+                                                }) {
+                                                    drawCircle(
+                                                        brush = shimmerSpecBrush,
+                                                        radius = 1f,
+                                                        center = Offset.Zero,
+                                                        alpha = glintAlpha
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                            if (flareEnv > 0.02f) {
-                                val fx = w * (0.44f + 0.09f * sin((shimmerPhase.floatValue * 2f * PI).toFloat()))
-                                val fy = h * 0.495f
-                                withTransform({
-                                    translate(left = fx, top = fy)
-                                    scale(scaleX = 1.6f, scaleY = 0.42f, pivot = Offset.Zero)
-                                }) {
-                                    drawCircle(
-                                        brush = solarGlowRadius.let { solarVeilBrush },
-                                        radius = solarGlowRadius,
-                                        center = Offset.Zero,
-                                        alpha = flareEnv
-                                    )
-                                }
+                        }
+
+                        if (flareEnv > 0.02f) {
+                            val fx = w * (0.44f + 0.09f * sin((sweep * 2f * PI).toFloat()))
+                            val fy = h * 0.495f
+                            withTransform({
+                                translate(left = fx, top = fy)
+                                scale(scaleX = 1.6f, scaleY = 0.42f, pivot = Offset.Zero)
+                            }) {
+                                drawCircle(
+                                    brush = solarVeilBrush,
+                                    radius = solarGlowRadius,
+                                    center = Offset.Zero,
+                                    alpha = flareEnv
+                                )
                             }
                         }
                     }
                 }
         )
 
-        // Plane 2A: Wordmark strip without dynamic RenderEffect kernel churn or clipped dark box
+        // Plane 2A: Wordmark strip reusing single pre-built wordmark geometry without RenderEffect churn
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .height(156.dp)
+                .fillMaxSize()
                 .graphicsLayer {
                     val phase = phaseState.value
                     val z = if (phase == AppIgnitionPhase.PORTAL_ZOOM || phase == AppIgnitionPhase.FINISHED) {
@@ -1003,12 +973,15 @@ fun AppIgnitionSequence(
                 }
                 .drawWithCache {
                     val fullW = size.width
-                    val stripH = size.height
-                    val geom = buildWordmarkGeometry(
-                        size = Size(fullW, stripH),
-                        densityPx = densityPx,
-                        typeface = typeface
-                    )
+                    val geom = if (fullW == containerSize.width && size.height == containerSize.height) {
+                        sharedGeom
+                    } else {
+                        buildWordmarkGeometry(
+                            size = Size(fullW, size.height),
+                            densityPx = densityPx,
+                            typeface = typeface
+                        )
+                    }
                     val targetMaxScale = computeTargetPortalZoomScale(fullW, constraints.maxHeight.toFloat(), geom.oInnerMinRadius)
 
                     val sweepSpan = (geom.wordBounds.width * 0.50f).coerceAtLeast(88.dp.toPx())
@@ -1076,7 +1049,7 @@ fun AppIgnitionSequence(
                         val wingDx = 42.dp.toPx() * AppIgnitionTokens.PortalZoomEase.transform((z / 0.20f).coerceIn(0f, 1f))
 
                         val centerZoom = evaluatePortalZoomScale(z, targetMaxScale)
-                        val oHandOffFade = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val oHandOffFade = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && portalShaderHolder != null && !portalShaderFailed) {
                             1f - ((centerZoom - 1.02f) / 0.85f).coerceIn(0f, 1f)
                         } else if (z > 0.0005f) {
                             0f

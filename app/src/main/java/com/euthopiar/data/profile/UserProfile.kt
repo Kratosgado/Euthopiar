@@ -31,7 +31,7 @@ enum class ProfileType(val displayName: String, val description: String) {
 data class ProfileAvatarPreset(
     val id: String,
     val label: String,
-    val assetPath: String = "profiles/$id.png",
+    val assetPath: String = "profiles/$id.webp",
     val drawableRes: Int = R.drawable.avatar_retro_cinephile,
 )
 
@@ -66,7 +66,7 @@ fun normalizeProfileAvatarId(rawId: String?): String {
     ) {
         return trimmed
     }
-    val lower = trimmed.removeSuffix(".png").lowercase()
+    val lower = trimmed.removeSuffix(".png").removeSuffix(".webp").lowercase()
     return if (lower in VALID_DEFAULT_AVATAR_IDS) lower else DEFAULT_AVATAR_ID
 }
 

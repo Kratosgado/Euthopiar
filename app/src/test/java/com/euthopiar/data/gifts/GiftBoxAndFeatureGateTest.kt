@@ -112,19 +112,19 @@ class GiftBoxAndFeatureGateTest {
             assertNotNull(PixelArtCatalog.resolveBundledAvatarAssetUri(key))
         }
         assertEquals(
-            "file:///android_asset/profiles/gift_neon_fox.png",
+            "file:///android_asset/profiles/gift_neon_fox.webp",
             PixelArtCatalog.resolveBundledAvatarAssetUri("gift:neon_fox"),
         )
         assertEquals(
-            "file:///android_asset/profiles/gift_astral_bot.png",
+            "file:///android_asset/profiles/gift_astral_bot.webp",
             PixelArtCatalog.resolveBundledAvatarAssetUri("gift:astral_bot"),
         )
         assertEquals(
-            "file:///android_asset/profiles/gift_crimson_oni.png",
+            "file:///android_asset/profiles/gift_crimson_oni.webp",
             PixelArtCatalog.resolveBundledAvatarAssetUri("gift:crimson_oni"),
         )
         assertEquals(
-            "file:///android_asset/profiles/gift_golden_koi.png",
+            "file:///android_asset/profiles/gift_golden_koi.webp",
             PixelArtCatalog.resolveBundledAvatarAssetUri("gift:golden_koi"),
         )
         val unknownAvatar = PixelArtCatalog.resolveAvatar("gift:future_pet")
@@ -133,7 +133,7 @@ class GiftBoxAndFeatureGateTest {
 
         for (index in 1..10) {
             assertEquals(
-                "file:///android_asset/profiles/gift_premium_avatar_${index}.png",
+                "file:///android_asset/profiles/gift_premium_avatar_${index}.webp",
                 PixelArtCatalog.resolveBundledAvatarAssetUri("gift:premium_avatar_$index"),
             )
         }

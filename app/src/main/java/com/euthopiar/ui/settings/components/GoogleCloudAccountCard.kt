@@ -66,6 +66,7 @@ import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeL
 import com.euthopiar.ui.theme.tabularNumbers
+import com.euthopiar.ui.util.findActivity
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
@@ -75,7 +76,7 @@ fun GoogleCloudAccountCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = remember(context) { context.findActivity() }
     val haptic = LocalHapticFeedback.current
     val snackbarController = LocalSnackbarController.current
     val scope = rememberCoroutineScope()
@@ -223,7 +224,10 @@ fun GoogleCloudAccountCard(
                             enabled = !isConnecting,
                             scaleDown = EuthopiarMotionTokens.PressScaleLarge,
                             onClick = {
-                                if (activity == null) return@settingsPressable
+                                if (activity == null) {
+                                    snackbarController.show("Unable to launch Google Sign-In here. Please try reopening Settings.")
+                                    return@settingsPressable
+                                }
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 isConnecting = true
                                 scope.launch {
