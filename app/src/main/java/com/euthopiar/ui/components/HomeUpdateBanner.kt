@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.data.update.AppUpdateManager
@@ -80,6 +81,7 @@ fun HomeUpdateBanner(
             ) {
                 Row(
                     modifier = Modifier
+                        .widthIn(max = 460.dp)
                         .clip(ShapeFull)
                         .then(
                             if (canBlur) {

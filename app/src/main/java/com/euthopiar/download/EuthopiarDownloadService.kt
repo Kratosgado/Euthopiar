@@ -24,7 +24,9 @@ class EuthopiarDownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int) {
-        super.onTimeout(startId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            super.onTimeout(startId)
+        }
         try {
             DownloadRepository.getInstance(this).pauseAllDownloadsForTimeout()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -80,7 +82,9 @@ class EuthopiarDownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        super.onTimeout(startId, fgsType)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            super.onTimeout(startId, fgsType)
+        }
         android.util.Log.w("DownloadService", "Foreground service timed out for startId=$startId, fgsType=$fgsType. Pausing active downloads for timeout.")
         try {
             DownloadRepository.getInstance(this).pauseAllDownloadsForTimeout()

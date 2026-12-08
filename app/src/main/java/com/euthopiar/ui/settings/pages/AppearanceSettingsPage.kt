@@ -13,7 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,11 +27,14 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,7 +48,6 @@ import com.euthopiar.ui.longpress.LongPressSheetStyle
 import com.euthopiar.ui.settings.components.*
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
-import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.LocalReduceMotion
@@ -73,12 +78,13 @@ import dev.chrisbanes.haze.HazeState
 @Composable
 fun AppearanceSettingsPage(
     onBack: () -> Unit,
+    onOpenCatalogRegions: () -> Unit = {},
     viewModel: AppearanceSettingsViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
 
-    val contentRegionPreset by viewModel.contentRegionPreset.collectAsState()
+    val contentRegionPresets by viewModel.contentRegionPresets.collectAsState()
     val cardScale by viewModel.cardScaleMode.collectAsState()
     val top10Style by viewModel.top10Style.collectAsState()
     val sectionLabelStyle by viewModel.sectionLabelStyle.collectAsState()
@@ -89,26 +95,6 @@ fun AppearanceSettingsPage(
     val glassStyle by viewModel.glassStyle.collectAsState()
 
     var showResetDialog by remember { mutableStateOf(false) }
-
-    val regionOptions = remember {
-        ContentRegionPreset.entries.map { preset ->
-            PopoverOption(
-                value = preset,
-                title = preset.displayName,
-                description = preset.subtitle
-            )
-        }
-    }
-
-    val longPressOptions = remember {
-        LongPressSheetStyle.entries.map { style ->
-            PopoverOption(
-                value = style,
-                title = style.displayName,
-                description = style.description
-            )
-        }
-    }
 
     SettingsScaffold(
         title = "Appearance",
@@ -127,17 +113,45 @@ fun AppearanceSettingsPage(
         // Section 1: Home Catalog & Scaling
         OpenSettingsSectionHeader(title = "Home Catalog & Scaling")
 
+        val regionSummary = remember(contentRegionPresets) {
+            ContentRegionPreset.formatSelectionSummary(contentRegionPresets)
+        }
+        val regionSubtitle = remember(contentRegionPresets) {
+            if (contentRegionPresets.size <= 1) {
+                contentRegionPresets.firstOrNull()?.subtitle ?: ContentRegionPreset.GLOBAL.subtitle
+            } else {
+                "Blending ${contentRegionPresets.size} regions into one Home feed"
+            }
+        }
+
         OpenSettingsRow(
-            title = "Catalog region & subregion",
-            subtitle = contentRegionPreset.subtitle,
+            title = "Catalog regions",
+            subtitle = regionSubtitle,
+            onClick = onOpenCatalogRegions,
             trailingContent = {
-                FrostedGlassDropdown(
-                    options = regionOptions,
-                    selected = contentRegionPreset,
-                    onSelected = { viewModel.setContentRegionPreset(it) },
-                    hazeState = hazeState,
-                    popoverWidth = 290.dp
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = regionSummary,
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = SettingsTokens.TextWhite72
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 148.dp)
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = SettingsTokens.TextWhite42,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         )
 
@@ -347,19 +361,52 @@ fun AppearanceSettingsPage(
             )
         }
 
-        OpenSettingsRow(
-            title = "Long-press card style",
-            subtitle = "Preview sheet when holding down any media poster",
-            trailingContent = {
-                FrostedGlassDropdown(
-                    options = longPressOptions,
-                    selected = longPressStyle,
-                    onSelected = { viewModel.setLongPressStyle(it) },
-                    hazeState = hazeState,
-                    popoverWidth = 290.dp
+        // Long-press preview style selector: Glass menu vs Trailer card (1-tap inline segmented pill)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawLine(
+                        color = SettingsTokens.HairlineDivider,
+                        start = Offset(0f, size.height),
+                        end = Offset(size.width, size.height),
+                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
+                    )
+                }
+                .padding(vertical = 15.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Long-press preview",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        lineHeight = 19.sp,
+                        color = SettingsTokens.TextWhite96
+                    )
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = longPressStyle.description,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = SettingsTokens.TextWhite54
+                    )
                 )
             }
-        )
+
+            MonochromeSegmentedPillRow(
+                options = LongPressSheetStyle.entries,
+                selected = longPressStyle,
+                onSelected = { viewModel.setLongPressStyle(it) },
+                hazeState = hazeState,
+                labelProvider = { it.displayName }
+            )
+        }
 
         OpenSettingsToggleRow(
             title = "Reduce motion",
@@ -611,28 +658,36 @@ private fun LiveInterfaceStageCard(
                                 modifier = Modifier.padding(start = 5.dp, bottom = 3.dp)
                             )
                         } else {
-                            // Frosted glass corner badge for Top 10 rank
-                            Box(
-                                modifier = Modifier
-                                    .padding(4.dp)
-                                    .settingsGlass(
-                                        shape = RoundedCornerShape(6.dp),
-                                        hazeState = hazeState,
-                                        blurRadius = 18.dp,
-                                        customFill = Color.White.copy(alpha = 0.08f)
-                                    )
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            // Architectural etched monochrome outline numeral preview
+                            val density = LocalDensity.current
+                            val miniStrokePx = with(density) { 1.35.dp.toPx() }
+                            val outlineBrush = Brush.verticalGradient(
+                                0.0f to Color.White.copy(alpha = 0.90f),
+                                0.65f to Color(0xFFC8D2E3).copy(alpha = 0.48f),
+                                1.0f to Color(0xFF7B859A).copy(alpha = 0.22f)
+                            )
+                            Box(modifier = Modifier.padding(start = 5.dp, bottom = 3.dp)) {
                                 Text(
-                                    text = "#${rankLabels[i]}",
+                                    text = rankLabels[i],
                                     style = TextStyle(
                                         fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 9.sp,
-                                        lineHeight = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 20.sp,
+                                        lineHeight = 22.sp,
                                         fontFeatureSettings = "tnum",
-                                        color = Color.White.copy(alpha = rankAlphas[i])
+                                        drawStyle = Stroke(width = miniStrokePx * 2f, join = StrokeJoin.Round),
+                                        brush = outlineBrush
+                                    )
+                                )
+                                Text(
+                                    text = rankLabels[i],
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 20.sp,
+                                        lineHeight = 22.sp,
+                                        fontFeatureSettings = "tnum",
+                                        color = Color(0xFF0A0C12).copy(alpha = 0.85f)
                                     )
                                 )
                             }

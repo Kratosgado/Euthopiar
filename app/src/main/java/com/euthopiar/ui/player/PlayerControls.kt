@@ -131,11 +131,14 @@ import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.HairlineWidth
 import com.euthopiar.ui.theme.ImdbGold
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.ShapeXS
+import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.originPopoverReveal
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.tabularNumbers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -291,21 +294,29 @@ fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Left: Back button (44dp visual glass circle inside 48dp hit target)
+            val backPressState = rememberLiquidPressState()
+            val backPressProgress = animateLiquidPressProgress(backPressState.isPressed)
             Box(
                 modifier = Modifier
                     .size(Dimens.minTouchTarget)
-                    .tvFocusable(shape = PlayerTokens.RadiusCircle)
                     .playerPressable(
+                        pressState = backPressState,
+                        liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                         role = Role.Button,
                         onClickLabel = "Back",
                         onClick = onBack
-                    ),
+                    )
+                    .tvFocusable(shape = PlayerTokens.RadiusCircle),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
                         .size(PlayerTokens.SizeHeaderButton)
-                        .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                        .videoOverlayGlass(
+                            shape = PlayerTokens.RadiusCircle,
+                            pressState = backPressState,
+                            pressProgress = backPressProgress
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -417,21 +428,29 @@ fun PlayerTopBar(
                 horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
             ) {
                 if (isPipSupported && onEnterPip != null) {
+                    val pipPressState = rememberLiquidPressState()
+                    val pipPressProgress = animateLiquidPressProgress(pipPressState.isPressed)
                     Box(
                         modifier = Modifier
                             .size(Dimens.minTouchTarget)
-                            .tvFocusable(shape = PlayerTokens.RadiusCircle)
                             .playerPressable(
+                                pressState = pipPressState,
+                                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                 role = Role.Button,
                                 onClickLabel = "Picture in Picture",
                                 onClick = onEnterPip
-                            ),
+                            )
+                            .tvFocusable(shape = PlayerTokens.RadiusCircle),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(PlayerTokens.SizeHeaderButton)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusCircle,
+                                    pressState = pipPressState,
+                                    pressProgress = pipPressProgress
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -444,21 +463,29 @@ fun PlayerTopBar(
                     }
                 }
 
+                val castPressState = rememberLiquidPressState()
+                val castPressProgress = animateLiquidPressProgress(castPressState.isPressed)
                 Box(
                     modifier = Modifier
                         .size(Dimens.minTouchTarget)
-                        .tvFocusable(shape = PlayerTokens.RadiusCircle)
                         .playerPressable(
+                            pressState = castPressState,
+                            liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                             role = Role.Button,
                             onClickLabel = "Cast and External Playback",
                             onClick = onCastClick
-                        ),
+                        )
+                        .tvFocusable(shape = PlayerTokens.RadiusCircle),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(PlayerTokens.SizeHeaderButton)
-                            .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                            .videoOverlayGlass(
+                                shape = PlayerTokens.RadiusCircle,
+                                pressState = castPressState,
+                                pressProgress = castPressProgress
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -471,21 +498,29 @@ fun PlayerTopBar(
                 }
 
                 if (onToggleLock != null) {
+                    val lockPressState = rememberLiquidPressState()
+                    val lockPressProgress = animateLiquidPressProgress(lockPressState.isPressed)
                     Box(
                         modifier = Modifier
                             .size(Dimens.minTouchTarget)
-                            .tvFocusable(shape = PlayerTokens.RadiusCircle)
                             .playerPressable(
+                                pressState = lockPressState,
+                                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                 role = Role.Button,
                                 onClickLabel = if (isScreenLocked) "Unlock Player" else "Lock Player",
                                 onClick = onToggleLock
-                            ),
+                            )
+                            .tvFocusable(shape = PlayerTokens.RadiusCircle),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(PlayerTokens.SizeHeaderButton)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusCircle,
+                                    pressState = lockPressState,
+                                    pressProgress = lockPressProgress
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -598,7 +633,12 @@ fun PlayerCenterCluster(
 
     val playSize = if (isPortrait) PlayerTokens.SizePlayPausePortrait else PlayerTokens.SizePlayPauseLandscape
     val sideSize = if (isPortrait) PlayerTokens.SizeSeekButtonPortrait else PlayerTokens.SizeSeekButtonLandscape
-    val gap = if (isPortrait) 32.dp else 44.dp
+    val hasEpisodeNav = !isLiveStream && (hasPreviousEpisode || hasNextEpisode)
+    val gap = when {
+        isPortrait -> 24.dp
+        hasEpisodeNav -> 32.dp
+        else -> 44.dp
+    }
 
     val scrubAlpha by animateFloatAsState(
         targetValue = if (isScrubbing) 0.04f else 1f,
@@ -637,18 +677,25 @@ fun PlayerCenterCluster(
                     horizontalArrangement = Arrangement.spacedBy(gap)
                 ) {
                 if (!isLiveStream) {
-                    // Optional Previous Episode (if TV series)
                     if (hasPreviousEpisode) {
+                        val prevPressState = rememberLiquidPressState()
+                        val prevPressProgress = animateLiquidPressProgress(prevPressState.isPressed, enabled = !isSpinning)
                         Box(
                             modifier = Modifier
                                 .size(sideSize)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusCircle)
-                                .tvFocusable(shape = PlayerTokens.RadiusCircle)
                                 .playerPressable(
                                     enabled = !isSpinning,
+                                    pressState = prevPressState,
+                                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                     role = Role.Button,
                                     onClickLabel = "Previous Episode",
                                     onClick = onPreviousEpisode
+                                )
+                                .tvFocusable(shape = PlayerTokens.RadiusCircle)
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusCircle,
+                                    pressState = prevPressState,
+                                    pressProgress = prevPressProgress
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -659,6 +706,8 @@ fun PlayerCenterCluster(
                                 modifier = Modifier.size(24.dp)
                             )
                         }
+                    } else if (hasNextEpisode) {
+                        Spacer(modifier = Modifier.size(sideSize))
                     }
 
                     // Rewind 10 seconds button (56 dp circle, rotates 20 deg on tap)
@@ -689,17 +738,17 @@ fun PlayerCenterCluster(
                     Box(
                         modifier = Modifier
                             .size(playSize)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .tvFocusable(shape = CircleShape)
-                            .then(if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester) else Modifier)
                             .playerPressable(
                                 enabled = !showBufferingSpinner,
                                 isWhiteElement = true,
                                 role = Role.Button,
                                 onClickLabel = if (isPlaying) "Pause" else "Play",
                                 onClick = onTogglePlayPause
-                            ),
+                            )
+                            .tvFocusable(shape = CircleShape)
+                            .then(if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester) else Modifier)
+                            .clip(CircleShape)
+                            .background(Color.White),
                         contentAlignment = Alignment.Center
                     ) {
                         if (showBufferingSpinner) {
@@ -736,18 +785,25 @@ fun PlayerCenterCluster(
                         onClick = { onSeekRelative(seekIntervalSeconds * 1000L) }
                     )
 
-                    // Optional Next Episode (if TV series)
                     if (hasNextEpisode) {
+                        val nextPressState = rememberLiquidPressState()
+                        val nextPressProgress = animateLiquidPressProgress(nextPressState.isPressed, enabled = !isSpinning)
                         Box(
                             modifier = Modifier
                                 .size(sideSize)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusCircle)
-                                .tvFocusable(shape = PlayerTokens.RadiusCircle)
                                 .playerPressable(
                                     enabled = !isSpinning,
+                                    pressState = nextPressState,
+                                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                     role = Role.Button,
                                     onClickLabel = "Next Episode",
                                     onClick = onNextEpisode
+                                )
+                                .tvFocusable(shape = PlayerTokens.RadiusCircle)
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusCircle,
+                                    pressState = nextPressState,
+                                    pressProgress = nextPressProgress
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -758,6 +814,8 @@ fun PlayerCenterCluster(
                                 modifier = Modifier.size(24.dp)
                             )
                         }
+                    } else if (hasPreviousEpisode) {
+                        Spacer(modifier = Modifier.size(sideSize))
                     }
                 }
             }
@@ -806,14 +864,20 @@ private fun SeekIntervalButton(
     val labelText = if (isForward) "Forward $intervalSeconds seconds" else "Rewind $intervalSeconds seconds"
     val shortLabel = if (isForward) "Forward ${intervalSeconds}s" else "Rewind ${intervalSeconds}s"
 
+    val seekPressState = rememberLiquidPressState()
+    val seekPressProgress = animateLiquidPressProgress(seekPressState.isPressed, enabled = !dimmed)
+
     Box(
         modifier = Modifier
             .size(size)
-            .graphicsLayer { this.alpha = alpha }
-            .videoOverlayGlass(shape = PlayerTokens.RadiusCircle)
-            .tvFocusable(shape = PlayerTokens.RadiusCircle)
+            .graphicsLayer {
+                clip = false
+                this.alpha = alpha
+            }
             .playerPressable(
                 enabled = !dimmed,
+                pressState = seekPressState,
+                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                 role = Role.Button,
                 onClickLabel = labelText,
                 onClick = {
@@ -826,6 +890,12 @@ private fun SeekIntervalButton(
                     }
                     onClick()
                 }
+            )
+            .tvFocusable(shape = PlayerTokens.RadiusCircle)
+            .videoOverlayGlass(
+                shape = PlayerTokens.RadiusCircle,
+                pressState = seekPressState,
+                pressProgress = seekPressProgress
             ),
         contentAlignment = Alignment.Center
     ) {
@@ -1213,6 +1283,7 @@ fun PlayerScrubber(
 fun PlayerActionDock(
     isTvSeries: Boolean,
     activeSidePanel: PlayerSidePanelType,
+    isEpisodeSelectorOpen: Boolean = false,
     onOpenEpisodes: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenAudio: () -> Unit = {},
@@ -1313,7 +1384,7 @@ fun PlayerActionDock(
                 DockBareIcon(
                     iconRes = R.drawable.ic_player_episodes,
                     contentDescription = "Episodes",
-                    hasDot = activeSidePanel == PlayerSidePanelType.EPISODES,
+                    hasDot = isEpisodeSelectorOpen,
                     onClick = {
                         isExpanded = false
                         onOpenEpisodes()
@@ -1402,10 +1473,14 @@ fun PlayerActionDock(
             }
 
             // Expander Chevron inside 32 dp Video-Overlay Glass circle in 48 dp touch target
+            val expanderPressState = rememberLiquidPressState()
+            val expanderPressProgress = animateLiquidPressProgress(expanderPressState.isPressed)
             Box(
                 modifier = Modifier
                     .size(PlayerTokens.TouchTargetMin)
                     .playerPressable(
+                        pressState = expanderPressState,
+                        liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                         role = Role.Button,
                         onClickLabel = if (isExpanded) "Collapse dock" else "Expand dock",
                         onClick = { isExpanded = !isExpanded }
@@ -1415,7 +1490,11 @@ fun PlayerActionDock(
                 Box(
                     modifier = Modifier
                         .size(PlayerTokens.SizeExpanderCircle)
-                        .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                        .videoOverlayGlass(
+                            shape = PlayerTokens.RadiusCircle,
+                            pressState = expanderPressState,
+                            pressProgress = expanderPressProgress
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1587,10 +1666,13 @@ fun PlayerBottomControls(
     contentRating: String? = null,
     showRemainingTime: Boolean = true,
     aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
+    videoDecoderMode: VideoDecoderMode = VideoDecoderMode.AUTO,
+    activeVideoDecoderName: String? = null,
     selectedServer: ServerSourceOption? = null,
     selectedQuality: VideoQualityOption? = null,
     availableServers: List<ServerSourceOption> = emptyList(),
     activeSidePanel: PlayerSidePanelType = PlayerSidePanelType.NONE,
+    isEpisodeSelectorOpen: Boolean = false,
     sleepTimerRemainingSeconds: Int? = null,
     onToggleRemainingTime: () -> Unit = {},
     onScrubStart: (positionMs: Long) -> Unit,
@@ -1609,11 +1691,13 @@ fun PlayerBottomControls(
     onOpenCast: (() -> Unit)? = null,
     onCycleAspectRatio: (() -> Unit)? = null,
     onSelectAspectRatio: ((AspectRatioMode) -> Unit)? = null,
+    onSelectVideoDecoderMode: ((VideoDecoderMode) -> Unit)? = null,
     onSelectSpeed: ((Float) -> Unit)? = null,
     onLockScreen: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onNextEpisode: () -> Unit,
     subtitlesActive: Boolean = false,
+    hideRightQuickPills: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -1621,6 +1705,7 @@ fun PlayerBottomControls(
 
     var isSpeedExpanded by remember { mutableStateOf(false) }
     var isAspectExpanded by remember { mutableStateOf(false) }
+    var isDecoderExpanded by remember { mutableStateOf(false) }
 
     val enterTransition = remember(reduceMotion, density) {
         if (reduceMotion) {
@@ -1657,7 +1742,7 @@ fun PlayerBottomControls(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .padding(horizontal = Dimens.spacing24, vertical = Dimens.spacing8)
+                .padding(start = Dimens.spacing24, end = Dimens.spacing24, top = Dimens.spacing2, bottom = 0.dp)
         ) {
             val bottomScrubAlpha by animateFloatAsState(
                 targetValue = if (isScrubbing) 0.04f else 1f,
@@ -1665,182 +1750,123 @@ fun PlayerBottomControls(
                 label = "bottomMetadataScrubAlpha"
             )
 
-            // Top Row above Timeline: Content Logo/Title on LEFT, Quality/Aspect/Speed on RIGHT
+            // Compact single-line strip above timeline: minimal metadata on left, Fit & Speed on right
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = Dimens.spacing4, vertical = Dimens.spacing4),
-                verticalAlignment = Alignment.Bottom,
+                    .heightIn(min = 36.dp)
+                    .padding(horizontal = Dimens.spacing4),
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // LEFT: Content Logo / Fallback Title + Content Rating + TMDB Rating + Genres
-                Box(
+                val hasRating = !rating.isNullOrBlank()
+                val hasContentRating = !contentRating.isNullOrBlank()
+                val topGenres = genres.filter { it.isNotBlank() }.take(2)
+                val hasGenres = topGenres.isNotEmpty()
+                val hasLogo = !logoUrl.isNullOrBlank()
+
+                Row(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .padding(end = Dimens.spacing12)
                         .graphicsLayer { alpha = bottomScrubAlpha },
-                    contentAlignment = Alignment.BottomStart
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
-                        horizontalAlignment = Alignment.Start
-                    ) {
-                        if (!logoUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = logoUrl,
-                                contentDescription = mediaTitle,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .heightIn(min = Dimens.spacing24, max = 52.dp)
-                                    .widthIn(max = 240.dp),
-                                alignment = Alignment.BottomStart
-                            )
-                        } else if (mediaTitle.isNotBlank()) {
-                            Text(
-                                text = mediaTitle,
-                                style = PlayerTokens.HeaderTitle.copy(
-                                    fontSize = 20.sp,
-                                    lineHeight = 24.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        val hasRating = !rating.isNullOrBlank()
-                        val hasContentRating = !contentRating.isNullOrBlank()
-                        val topGenres = genres.filter { it.isNotBlank() }.take(2)
-                        val hasGenres = topGenres.isNotEmpty()
-
-                        if (hasContentRating || hasRating || hasGenres) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                            ) {
-                                if (hasContentRating) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(ShapeXS)
-                                            .border(HairlineWidth, Color.White.copy(alpha = 0.40f), ShapeXS)
-                                            .background(EuthopiarColors.SurfacePressed)
-                                            .padding(horizontal = Dimens.spacing8, vertical = Dimens.spacing2)
-                                    ) {
-                                        Text(
-                                            text = contentRating!!,
-                                            style = TextStyle(
-                                                fontFamily = AppFontFamily,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                fontFeatureSettings = "tnum",
-                                                color = Color.White,
-                                                shadow = PlayerTokens.VideoTextShadow
-                                            ),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-
-                                if (hasRating) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Star,
-                                            contentDescription = null,
-                                            tint = ImdbGold,
-                                            modifier = Modifier.size(Dimens.iconS)
-                                        )
-                                        Text(
-                                            text = rating!!,
-                                            style = TextStyle(
-                                                fontFamily = AppFontFamily,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                fontFeatureSettings = "tnum",
-                                                color = EuthopiarColors.TextWhite96,
-                                                shadow = PlayerTokens.VideoTextShadow
-                                            ),
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-
-                                if ((hasContentRating || hasRating) && hasGenres) {
-                                    Dot()
-                                }
-
-                                if (hasGenres) {
-                                    Text(
-                                        text = topGenres.joinToString(", "),
-                                        style = TextStyle(
-                                            fontFamily = AppFontFamily,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            color = EuthopiarColors.TextWhite82,
-                                            shadow = PlayerTokens.VideoTextShadow
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // RIGHT: Quick Accordion row (Quality, Aspect Ratio & Speed) with 48dp touch wrappers
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
                 ) {
-                    if (onOpenQuality != null) {
-                        val (qIcon, qBadge) = resolveQualityIconAndLabel(selectedQuality)
+                    if (hasLogo) {
+                        AsyncImage(
+                            model = logoUrl,
+                            contentDescription = mediaTitle,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .heightIn(min = 18.dp, max = 26.dp)
+                                .widthIn(max = 132.dp),
+                            alignment = Alignment.CenterStart
+                        )
+                    }
+
+                    if (hasContentRating) {
                         Box(
                             modifier = Modifier
-                                .heightIn(min = Dimens.minTouchTarget)
-                                .playerPressable(
-                                    role = Role.Button,
-                                    onClickLabel = "Video Quality: $qBadge",
-                                    onClick = onOpenQuality
-                                ),
-                            contentAlignment = Alignment.Center
+                                .clip(ShapeXS)
+                                .border(HairlineWidth, Color.White.copy(alpha = 0.36f), ShapeXS)
+                                .background(EuthopiarColors.SurfacePressed)
+                                .padding(horizontal = 6.dp, vertical = Dimens.spacing2)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .height(Dimens.spacing32)
-                                    .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
-                                    .then(
-                                        if (reduceMotion) Modifier
-                                        else Modifier.animateContentSize(tween(durationMillis = 200, easing = PlayerTokens.EaseOut))
-                                    )
-                                    .padding(horizontal = Dimens.spacing12),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        painter = painterResource(id = qIcon),
-                                        contentDescription = "Video Quality",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(Dimens.iconS)
-                                    )
-                                    Spacer(modifier = Modifier.width(Dimens.spacing8))
-                                    Text(
-                                        text = qBadge,
-                                        color = Color.White,
-                                        style = PlayerTokens.PillText,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
+                            Text(
+                                text = contentRating!!,
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                    color = Color.White,
+                                    shadow = PlayerTokens.VideoTextShadow
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 
+                    if (hasRating) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = ImdbGold,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = rating!!,
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                    color = EuthopiarColors.TextWhite96,
+                                    shadow = PlayerTokens.VideoTextShadow
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    if (!hasLogo && hasGenres) {
+                        if (hasContentRating || hasRating) {
+                            Dot()
+                        }
+                        Text(
+                            text = topGenres.joinToString(", "),
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = EuthopiarColors.TextWhite82,
+                                shadow = PlayerTokens.VideoTextShadow
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = !hideRightQuickPills,
+                    enter = fadeIn(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else 160)),
+                    exit = fadeOut(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else 120))
+                ) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = Dimens.spacing4),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                ) {
                     // Quick Aspect Ratio Expandable Accordion
                     val aspectLabel = when (aspectRatioMode) {
                         AspectRatioMode.FIT -> "Fit"
@@ -1848,17 +1874,24 @@ fun PlayerBottomControls(
                         AspectRatioMode.FIXED_16_9 -> "16:9"
                         AspectRatioMode.STRETCH -> "Stretch"
                     }
+                    val aspectPressState = rememberLiquidPressState()
+                    val aspectPressProgress = animateLiquidPressProgress(
+                        isPressed = aspectPressState.isPressed,
+                        enabled = !isAspectExpanded
+                    )
                     Box(
                         modifier = Modifier
-                            .heightIn(min = Dimens.minTouchTarget)
+                            .heightIn(min = 38.dp)
                             .then(
                                 if (isAspectExpanded) Modifier
                                 else Modifier.playerPressable(
+                                    pressState = aspectPressState,
                                     role = Role.Button,
                                     onClickLabel = "Aspect Ratio: $aspectLabel",
                                     onClick = {
                                         if (onSelectAspectRatio != null) {
                                             isSpeedExpanded = false
+                                            isDecoderExpanded = false
                                             isAspectExpanded = true
                                         } else {
                                             onCycleAspectRatio?.invoke()
@@ -1870,8 +1903,12 @@ fun PlayerBottomControls(
                     ) {
                         Box(
                             modifier = Modifier
-                                .height(Dimens.spacing32)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
+                                .height(30.dp)
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusPill,
+                                    pressState = if (isAspectExpanded) null else aspectPressState,
+                                    pressProgress = if (isAspectExpanded) 0f else aspectPressProgress
+                                )
                                 .then(
                                     if (reduceMotion) Modifier
                                     else Modifier.animateContentSize(tween(durationMillis = 200, easing = PlayerTokens.EaseOut))
@@ -1887,10 +1924,14 @@ fun PlayerBottomControls(
                                     Box(
                                         modifier = Modifier
                                             .size(Dimens.spacing24)
-                                            .clip(CircleShape)
-                                            .playerPressable(role = Role.Button, onClickLabel = "Collapse Aspect Ratio") {
+                                            .playerPressable(
+                                                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                                                role = Role.Button,
+                                                onClickLabel = "Collapse Aspect Ratio"
+                                            ) {
                                                 isAspectExpanded = false
-                                            },
+                                            }
+                                            .clip(CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -1911,8 +1952,6 @@ fun PlayerBottomControls(
                                         Box(
                                             modifier = Modifier
                                                 .height(Dimens.spacing24)
-                                                .clip(PlayerTokens.RadiusPill)
-                                                .background(if (isSelected) Color.White else Color.Transparent)
                                                 .playerPressable(
                                                     isWhiteElement = isSelected,
                                                     role = Role.Button,
@@ -1921,6 +1960,8 @@ fun PlayerBottomControls(
                                                     onSelectAspectRatio?.invoke(mode) ?: onCycleAspectRatio?.invoke()
                                                     isAspectExpanded = false
                                                 }
+                                                .clip(PlayerTokens.RadiusPill)
+                                                .background(if (isSelected) Color.White else Color.Transparent)
                                                 .padding(horizontal = Dimens.spacing8),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -1947,7 +1988,7 @@ fun PlayerBottomControls(
                                         tint = Color.White,
                                         modifier = Modifier.size(Dimens.iconS)
                                     )
-                                    Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                    Spacer(modifier = Modifier.width(Dimens.spacing4))
                                     Text(
                                         text = aspectLabel,
                                         color = Color.White,
@@ -1962,17 +2003,24 @@ fun PlayerBottomControls(
 
                     // Quick Speed Expandable Accordion
                     val speedLabel = if (playbackSpeed == 1.0f) "Speed" else "${playbackSpeed}x"
+                    val speedPressState = rememberLiquidPressState()
+                    val speedPressProgress = animateLiquidPressProgress(
+                        isPressed = speedPressState.isPressed,
+                        enabled = !isSpeedExpanded
+                    )
                     Box(
                         modifier = Modifier
-                            .heightIn(min = Dimens.minTouchTarget)
+                            .heightIn(min = 38.dp)
                             .then(
                                 if (isSpeedExpanded) Modifier
                                 else Modifier.playerPressable(
+                                    pressState = speedPressState,
                                     role = Role.Button,
                                     onClickLabel = "Speed",
                                     onClick = {
                                         if (onSelectSpeed != null) {
                                             isAspectExpanded = false
+                                            isDecoderExpanded = false
                                             isSpeedExpanded = true
                                         } else {
                                             onOpenSpeed()
@@ -1984,8 +2032,12 @@ fun PlayerBottomControls(
                     ) {
                         Box(
                             modifier = Modifier
-                                .height(Dimens.spacing32)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
+                                .height(30.dp)
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusPill,
+                                    pressState = if (isSpeedExpanded) null else speedPressState,
+                                    pressProgress = if (isSpeedExpanded) 0f else speedPressProgress
+                                )
                                 .then(
                                     if (reduceMotion) Modifier
                                     else Modifier.animateContentSize(tween(durationMillis = 200, easing = PlayerTokens.EaseOut))
@@ -2001,10 +2053,14 @@ fun PlayerBottomControls(
                                     Box(
                                         modifier = Modifier
                                             .size(Dimens.spacing24)
-                                            .clip(CircleShape)
-                                            .playerPressable(role = Role.Button, onClickLabel = "Collapse Speed") {
+                                            .playerPressable(
+                                                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                                                role = Role.Button,
+                                                onClickLabel = "Collapse Speed"
+                                            ) {
                                                 isSpeedExpanded = false
-                                            },
+                                            }
+                                            .clip(CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -2021,8 +2077,6 @@ fun PlayerBottomControls(
                                         Box(
                                             modifier = Modifier
                                                 .height(Dimens.spacing24)
-                                                .clip(PlayerTokens.RadiusPill)
-                                                .background(if (isSelected) Color.White else Color.Transparent)
                                                 .playerPressable(
                                                     isWhiteElement = isSelected,
                                                     role = Role.Button,
@@ -2031,6 +2085,8 @@ fun PlayerBottomControls(
                                                     onSelectSpeed?.invoke(spd) ?: onOpenSpeed()
                                                     isSpeedExpanded = false
                                                 }
+                                                .clip(PlayerTokens.RadiusPill)
+                                                .background(if (isSelected) Color.White else Color.Transparent)
                                                 .padding(horizontal = Dimens.spacing8),
                                             contentAlignment = Alignment.Center
                                         ) {
@@ -2067,9 +2123,125 @@ fun PlayerBottomControls(
                             }
                         }
                     }
+
+                    // Quick HW / SW Video Decoder Expandable Accordion
+                    if (onSelectVideoDecoderMode != null) {
+                        val isRunningSoftware = videoDecoderMode == VideoDecoderMode.SOFTWARE ||
+                            (activeVideoDecoderName != null && VideoDecoderSelectorPolicy.isSoftwareCodecName(activeVideoDecoderName))
+                        val decoderCollapsedLabel = when {
+                            videoDecoderMode == VideoDecoderMode.SOFTWARE -> "SW"
+                            videoDecoderMode == VideoDecoderMode.HARDWARE -> "HW"
+                            isRunningSoftware -> "SW"
+                            else -> "HW"
+                        }
+                        val decoderPressState = rememberLiquidPressState()
+                        val decoderPressProgress = animateLiquidPressProgress(
+                            isPressed = decoderPressState.isPressed,
+                            enabled = !isDecoderExpanded
+                        )
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .then(
+                                    if (isDecoderExpanded) Modifier
+                                    else Modifier.playerPressable(
+                                        pressState = decoderPressState,
+                                        role = Role.Button,
+                                        onClickLabel = "Video Decoder: $decoderCollapsedLabel",
+                                        onClick = {
+                                            isAspectExpanded = false
+                                            isSpeedExpanded = false
+                                            isDecoderExpanded = true
+                                        }
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .videoOverlayGlass(
+                                        shape = PlayerTokens.RadiusPill,
+                                        pressState = if (isDecoderExpanded) null else decoderPressState,
+                                        pressProgress = if (isDecoderExpanded) 0f else decoderPressProgress
+                                    )
+                                    .then(
+                                        if (reduceMotion) Modifier
+                                        else Modifier.animateContentSize(tween(durationMillis = 200, easing = PlayerTokens.EaseOut))
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isDecoderExpanded) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = Dimens.spacing4),
+                                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+                                    ) {
+                                        val decoderModes = listOf(
+                                            VideoDecoderMode.AUTO to "Auto",
+                                            VideoDecoderMode.HARDWARE to "HW",
+                                            VideoDecoderMode.SOFTWARE to "SW"
+                                        )
+                                        decoderModes.forEach { (mode, label) ->
+                                            val isSelected = videoDecoderMode == mode
+                                            Box(
+                                                modifier = Modifier
+                                                    .height(Dimens.spacing24)
+                                                    .playerPressable(
+                                                        isWhiteElement = isSelected,
+                                                        role = Role.Button,
+                                                        onClickLabel = mode.label
+                                                    ) {
+                                                        onSelectVideoDecoderMode(mode)
+                                                        isDecoderExpanded = false
+                                                    }
+                                                    .clip(PlayerTokens.RadiusPill)
+                                                    .background(if (isSelected) Color.White else Color.Transparent)
+                                                    .padding(horizontal = Dimens.spacing8),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (isSelected) PlayerTokens.LabelDark else EuthopiarColors.TextWhite82,
+                                                    style = PlayerTokens.PillText.copy(
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                                    ),
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.padding(horizontal = Dimens.spacing12)
+                                    ) {
+                                        if (isRunningSoftware) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White)
+                                            )
+                                        }
+                                        Text(
+                                            text = decoderCollapsedLabel,
+                                            color = Color.White,
+                                            style = PlayerTokens.PillText,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
-            Spacer(modifier = Modifier.height(Dimens.spacing4))
+            Spacer(modifier = Modifier.height(Dimens.spacing2))
 
             // Timeline / Live Indicator
             if (isLiveStream) {
@@ -2120,12 +2292,13 @@ fun PlayerBottomControls(
                 )
             }
 
-            Spacer(modifier = Modifier.height(Dimens.spacing8))
+            Spacer(modifier = Modifier.height(1.dp))
 
             // Action Dock
             PlayerActionDock(
                 isTvSeries = isTvSeries,
                 activeSidePanel = activeSidePanel,
+                isEpisodeSelectorOpen = isEpisodeSelectorOpen,
                 onOpenEpisodes = { onOpenEpisodes?.invoke() },
                 onOpenSources = { onOpenSources?.invoke() },
                 onOpenQuality = onOpenQuality,
@@ -2166,12 +2339,14 @@ fun PlayerUnlockCircle(
         exit = fadeOut(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else PlayerTokens.ControlsHideDuration)),
         modifier = modifier
     ) {
+        val unlockPressState = rememberLiquidPressState()
+        val unlockPressProgress = animateLiquidPressProgress(unlockPressState.isPressed)
         Box(
             modifier = Modifier
                 .size(PlayerTokens.SizeLockCircle)
-                .videoOverlayGlass(shape = PlayerTokens.RadiusCircle)
-                .tvFocusable(shape = PlayerTokens.RadiusCircle)
                 .playerPressable(
+                    pressState = unlockPressState,
+                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                     role = Role.Button,
                     onClickLabel = "Unlock Player",
                     onClick = {
@@ -2183,6 +2358,12 @@ fun PlayerUnlockCircle(
                             isUnlockedState = false
                         }
                     }
+                )
+                .tvFocusable(shape = PlayerTokens.RadiusCircle)
+                .videoOverlayGlass(
+                    shape = PlayerTokens.RadiusCircle,
+                    pressState = unlockPressState,
+                    pressProgress = unlockPressProgress
                 ),
             contentAlignment = Alignment.Center
         ) {
@@ -2590,10 +2771,14 @@ fun QuickSourceSwitchPopover(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    val closePopoverPressState = rememberLiquidPressState()
+                    val closePopoverPressProgress = animateLiquidPressProgress(closePopoverPressState.isPressed)
                     Box(
                         modifier = Modifier
                             .size(Dimens.minTouchTarget)
                             .playerPressable(
+                                pressState = closePopoverPressState,
+                                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                 role = Role.Button,
                                 onClickLabel = "Close",
                                 onClick = onDismiss
@@ -2603,7 +2788,11 @@ fun QuickSourceSwitchPopover(
                         Box(
                             modifier = Modifier
                                 .size(Dimens.spacing32)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusCircle,
+                                    pressState = closePopoverPressState,
+                                    pressProgress = closePopoverPressProgress
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -2663,15 +2852,22 @@ fun QuickSourceSwitchPopover(
                 Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
                     filteredServers.take(4).forEach { srv ->
                         val isSelected = srv.id == selectedServer?.id
+                        val serverRowPressState = rememberLiquidPressState()
+                        val serverRowPressProgress = animateLiquidPressProgress(serverRowPressState.isPressed)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = Dimens.minTouchTarget)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusSmall)
                                 .playerPressable(
+                                    pressState = serverRowPressState,
                                     role = Role.Button,
                                     onClickLabel = srv.serverName,
                                     onClick = { onSelectServer(srv) }
+                                )
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusSmall,
+                                    pressState = serverRowPressState,
+                                    pressProgress = serverRowPressProgress
                                 )
                                 .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8),
                             verticalAlignment = Alignment.CenterVertically,

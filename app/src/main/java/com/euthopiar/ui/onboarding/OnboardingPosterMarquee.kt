@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +41,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -53,9 +51,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import coil3.request.error
-import coil3.request.fallback
-import com.euthopiar.R
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.LocalAmoledMode
@@ -70,7 +65,7 @@ data class ShowcasePosterItem(
     val genre: String = "",
     val year: String = "",
     val posterUrl: String,
-    val fallbackDrawableRes: Int = R.drawable.avatar_classic_director,
+    val fallbackDrawableRes: Int? = null,
 )
 
 fun com.euthopiar.core.model.MediaItem.toShowcasePosterItem(
@@ -83,17 +78,12 @@ fun com.euthopiar.core.model.MediaItem.toShowcasePosterItem(
         com.euthopiar.core.model.MediaType.LIVE_TV -> "Live TV"
         com.euthopiar.core.model.MediaType.MOVIE -> "Movie"
     }
-    val defaultRes = when (type) {
-        com.euthopiar.core.model.MediaType.ANIME -> R.drawable.avatar_anime_hero
-        com.euthopiar.core.model.MediaType.TV_SERIES, com.euthopiar.core.model.MediaType.LIVE_TV -> R.drawable.avatar_retro_cinephile
-        com.euthopiar.core.model.MediaType.MOVIE -> R.drawable.avatar_classic_director
-    }
     return ShowcasePosterItem(
         title = title,
         genre = displayGenre,
         year = year?.toString().orEmpty(),
         posterUrl = url,
-        fallbackDrawableRes = fallbackRes ?: defaultRes
+        fallbackDrawableRes = fallbackRes
     )
 }
 
@@ -106,56 +96,48 @@ internal val ShowcaseRowTop = listOf(
         genre = "Sci-Fi",
         year = "2024",
         posterUrl = "https://image.tmdb.org/t/p/w342/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg",
-        fallbackDrawableRes = R.drawable.avatar_cyber_pilot,
     ),
     ShowcasePosterItem(
         title = "Arcane",
         genre = "Animation",
         year = "2024",
         posterUrl = "https://image.tmdb.org/t/p/w342/fqldf2t8ztc9aiwn397FQ3CFOxc.jpg",
-        fallbackDrawableRes = R.drawable.avatar_anime_hero,
     ),
     ShowcasePosterItem(
         title = "Oppenheimer",
         genre = "Drama",
         year = "2023",
         posterUrl = "https://image.tmdb.org/t/p/w342/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg",
-        fallbackDrawableRes = R.drawable.avatar_noir,
     ),
     ShowcasePosterItem(
         title = "Across Spider-Verse",
         genre = "Animation",
         year = "2023",
         posterUrl = "https://image.tmdb.org/t/p/w342/8Vt6mWEReuy4Of61Lnj5Xj704m8.jpg",
-        fallbackDrawableRes = R.drawable.avatar_phantom_warrior,
     ),
     ShowcasePosterItem(
         title = "Spirited Away",
         genre = "Animation",
         year = "2001",
         posterUrl = "https://image.tmdb.org/t/p/w342/39wmItIWsg5sZMyRUHLkWBcuVCM.jpg",
-        fallbackDrawableRes = R.drawable.avatar_anime_hero,
     ),
     ShowcasePosterItem(
         title = "Inception",
         genre = "Sci-Fi",
         year = "2010",
         posterUrl = "https://image.tmdb.org/t/p/w342/edv5CZvWj09upOsy2Y6IwDhK8bt.jpg",
-        fallbackDrawableRes = R.drawable.avatar_classic_director,
     ),
     ShowcasePosterItem(
         title = "Shogun",
         genre = "Drama",
         year = "2024",
         posterUrl = "https://image.tmdb.org/t/p/w342/7O4iVfOMQmdCSxhOg1WNzG1AgYT.jpg",
-        fallbackDrawableRes = R.drawable.avatar_noir,
     ),
     ShowcasePosterItem(
         title = "Succession",
         genre = "Drama",
         year = "2023",
         posterUrl = "https://image.tmdb.org/t/p/w342/7hwVaTvd9k04Gqj6Jj8A21mH6nL.jpg",
-        fallbackDrawableRes = R.drawable.avatar_retro_cinephile,
     ),
 )
 
@@ -165,56 +147,48 @@ internal val ShowcaseRowBottom = listOf(
         genre = "Sci-Fi",
         year = "2014",
         posterUrl = "https://image.tmdb.org/t/p/w342/gEU2QniE6E77NI6lCU6MxlNBvIx.jpg",
-        fallbackDrawableRes = R.drawable.avatar_retro_cinephile,
     ),
     ShowcasePosterItem(
         title = "Blade Runner 2049",
         genre = "Sci-Fi",
         year = "2017",
         posterUrl = "https://image.tmdb.org/t/p/w342/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg",
-        fallbackDrawableRes = R.drawable.avatar_classic_director,
     ),
     ShowcasePosterItem(
         title = "Cyberpunk: Edgerunners",
         genre = "Anime",
         year = "2022",
         posterUrl = "https://image.tmdb.org/t/p/w342/7jswSQ119u1Ucu4fXQJ65mKjU3T.jpg",
-        fallbackDrawableRes = R.drawable.avatar_cyber_pilot,
     ),
     ShowcasePosterItem(
         title = "The Dark Knight",
         genre = "Action",
         year = "2008",
         posterUrl = "https://image.tmdb.org/t/p/w342/qJ2tW6WMUDux911r6m7haRef0WH.jpg",
-        fallbackDrawableRes = R.drawable.avatar_noir,
     ),
     ShowcasePosterItem(
         title = "Attack on Titan",
         genre = "Anime",
         year = "2023",
         posterUrl = "https://image.tmdb.org/t/p/w342/hTP1DtLGFamjfu8WqjnuQdP1n4i.jpg",
-        fallbackDrawableRes = R.drawable.avatar_phantom_warrior,
     ),
     ShowcasePosterItem(
         title = "The Batman",
         genre = "Action",
         year = "2022",
         posterUrl = "https://image.tmdb.org/t/p/w342/74xTEgt7R36Fpooo50r9T25onhq.jpg",
-        fallbackDrawableRes = R.drawable.avatar_noir,
     ),
     ShowcasePosterItem(
         title = "Breaking Bad",
         genre = "Crime",
         year = "2013",
         posterUrl = "https://image.tmdb.org/t/p/w342/ztkUQFLlC19CCMYHW9o1zWhJRNq.jpg",
-        fallbackDrawableRes = R.drawable.avatar_classic_director,
     ),
     ShowcasePosterItem(
         title = "Frieren",
         genre = "Anime",
         year = "2024",
         posterUrl = "https://image.tmdb.org/t/p/w342/dqNJVb7Z3QO9G2Kz9pZfIePqK8k.jpg",
-        fallbackDrawableRes = R.drawable.avatar_anime_hero,
     ),
 )
 
@@ -380,13 +354,17 @@ fun OnboardingPosterMarquee(
                 modifier = Modifier
                     .wrapContentWidth(align = Alignment.Start, unbounded = true)
                     .graphicsLayer {
-                        val factor1 = if (shouldAnimate) (driftClock1.value % 1f) else 0f
-                        val rawOffset1 = -(factor1 * cycleLength1Px)
-                        translationX = if (isRtl) -rawOffset1 - cycleLength1Px else rawOffset1
+                        if (!shouldAnimate) {
+                            translationX = 0f
+                        } else {
+                            val factor1 = driftClock1.value % 1f
+                            val rawOffset1 = -(factor1 * cycleLength1Px)
+                            translationX = if (isRtl) -rawOffset1 - cycleLength1Px else rawOffset1
+                        }
                     },
                 horizontalArrangement = Arrangement.spacedBy(tileGap),
             ) {
-                val renderItems = if (!shouldAnimate) row1Items else topItems
+                val renderItems = if (!shouldAnimate) row1Items + row1Items else topItems
                 renderItems.forEachIndexed { index, item ->
                     androidx.compose.runtime.key(index) {
                         OnboardingPosterTile(
@@ -403,13 +381,17 @@ fun OnboardingPosterMarquee(
                 modifier = Modifier
                     .wrapContentWidth(align = Alignment.Start, unbounded = true)
                     .graphicsLayer {
-                        val factor2 = if (shouldAnimate) (driftClock2.value % 1f) else 0f
-                        val rawOffset2 = -cycleLength2Px - shiftPx + (factor2 * cycleLength2Px)
-                        translationX = if (isRtl) -rawOffset2 - cycleLength2Px else rawOffset2
+                        if (!shouldAnimate) {
+                            translationX = if (isRtl) shiftPx else -shiftPx
+                        } else {
+                            val factor2 = driftClock2.value % 1f
+                            val rawOffset2 = -cycleLength2Px - shiftPx + (factor2 * cycleLength2Px)
+                            translationX = if (isRtl) -rawOffset2 - cycleLength2Px else rawOffset2
+                        }
                     },
                 horizontalArrangement = Arrangement.spacedBy(tileGap),
             ) {
-                val renderItems = if (!shouldAnimate) row2Items else bottomItems
+                val renderItems = if (!shouldAnimate) row2Items + row2Items else bottomItems
                 renderItems.forEachIndexed { index, item ->
                     androidx.compose.runtime.key(index) {
                         OnboardingPosterTile(
@@ -449,6 +431,7 @@ fun OnboardingPosterMarquee(
 
 /**
  * Individual poster tile: 96x144 dp (2:3), 12 dp (`ShapeM`) corner radius, 0.5 dp hairline border.
+ * Uses a calm obsidian poster skeleton until live TMDB artwork decodes (zero legacy illustrations).
  */
 @Composable
 private fun OnboardingPosterTile(
@@ -459,13 +442,19 @@ private fun OnboardingPosterTile(
 ) {
     val context = LocalContext.current
     val shape = ShapeM
-    var isLoaded by remember(item.posterUrl) { mutableStateOf(false) }
+    val placeholderBrush = remember {
+        Brush.verticalGradient(
+            0.0f to Color(0xFF1A1D26),
+            0.55f to Color(0xFF12141C),
+            1.0f to Color(0xFF0C0E14),
+        )
+    }
 
     Box(
         modifier = modifier
             .size(width = width, height = height)
             .clip(shape)
-            .background(OnboardingTokens.GlassFill)
+            .background(placeholderBrush)
             .border(
                 width = Dimens.HairlineWidth,
                 color = EuthopiarColors.HairlineBorder,
@@ -473,34 +462,16 @@ private fun OnboardingPosterTile(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // Fallback local illustration if offline or loading
-        if (!isLoaded || item.posterUrl.isBlank()) {
-            Image(
-                painter = painterResource(id = item.fallbackDrawableRes),
+        if (item.posterUrl.isNotBlank()) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.posterUrl)
+                    .crossfade(Motion.DurationEnter)
+                    .build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.18f)),
-            )
         }
-
-        // Real Poster Image
-        AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(item.posterUrl)
-                .crossfade(Motion.DurationEnter)
-                .error(item.fallbackDrawableRes)
-                .fallback(item.fallbackDrawableRes)
-                .build(),
-            onSuccess = { isLoaded = true },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
     }
 }

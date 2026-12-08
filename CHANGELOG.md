@@ -1,3 +1,12 @@
+### What's New in v1.8.0
+
+- **Viscoelastic Liquid Glass Physics & Luminous Porcelain Play CTA:** Added directional press-and-drag squash-and-stretch with 3D lens tilt, coupled elastic recoil springs, and caustic edge highlights across buttons, cards, and every player control. Upgraded the primary Play CTA to opaque Luminous Porcelain with poster-tinted ambient glow and fixed hero expansion clipping.
+- **Frameless Cinema Episode & Season Carousel:** Replaced the boxed episode panel with a full-width bottom-anchored Cinema Carousel featuring a live blurred backdrop veil, horizontal Season pill strip, 16:9 episode filmstrip in landscape (wide editorial cards in portrait), animated `"PLAYING"` equalizer indicator, smooth swipe-to-dismiss physics, and clean HUD yielding with zero overlap.
+- **Video Decoder Selection (Auto / HW / SW) & Player Upgrades:** Added live runtime Hardware / Software / Auto video decoder switching via a 1-tap `HW`/`SW` player HUD pill and Player Settings (with active codec readout and automatic HW -> SW fallback on playback errors), improved offline downloaded container detection, wired Previous Episode controls, persisted aspect ratio, and preserved playback speed across consecutive episodes.
+- **Premium Animated Pixel Avatars & Gift Box Improvements:** Introduced 4 exclusive looping pixel-art profile avatars (*Sakura Cyber Cat*, *Cinema Bot*, *Skyline Owl*, and *Minty Shiba*) with crisp nearest-neighbor sprite animation, unlockable via Creator codes or Studio profile grants. Eliminated Gift Box main-thread sprite lag, redesigned the Supporter Wall and unlock dialogs, and fixed duplicate gift key crashes.
+- **Long-Press Refinement, Catalog Regions & Stability:** Streamlined long-press menus to `Glass Menu` and `Trailer Card` with upright saved-checkmark animations and uniform hairline dividers, introduced `Cinema Outline` Top 10 numerals, added a dedicated **Catalog Regions** settings page with TMDB quota optimizations, and verified full Android 10+ (`API 29+`) compatibility.
+---
+
 ### Hotfix Highlights
 
 - **Startup Stability & Android 13 Shader Fixes:** Fixed SkSL `float`/`half` type mismatches on Android 13 (`API 33`) GPUs, added safe fallbacks around `RuntimeShader`, `RenderEffect`, offscreen backdrop recording, and window blur attributes, and added R8 keep rules for Creator Gift models (`com.euthopiar.core.gifts.**`).

@@ -130,6 +130,7 @@ object AppCacheManager {
     private const val DIR_P2P_ENGINE = "nuvio-engine"
     private const val DIR_P2P_META = "torrent_meta"
     private const val DIR_HTTP_CACHE = "http_cache"
+    private const val DIR_TMDB_DISK_CACHE = com.euthopiar.core.util.TmdbBridge.DISK_CACHE_DIR_NAME
     private const val DIR_UPDATES = "updates"
 
     fun getCoilDiskCacheCapBytes(context: Context): Long {
@@ -210,6 +211,7 @@ object AppCacheManager {
         // Only measure our managed HTTP cache & update APKs — never count ART oat_primary or Room .lck files
         var metadataBytes = 0L
         metadataBytes += getDirSizeFast(File(cacheRoot, DIR_HTTP_CACHE), visited, excludedCanonicalPaths)
+        metadataBytes += getDirSizeFast(File(cacheRoot, DIR_TMDB_DISK_CACHE), visited, excludedCanonicalPaths)
         metadataBytes += getDirSizeFast(File(cacheRoot, DIR_UPDATES), visited, excludedCanonicalPaths)
         for (extRoot in externalCacheRoots) {
             metadataBytes += getDirSizeFast(File(extRoot, DIR_UPDATES), visited, excludedCanonicalPaths)
@@ -264,7 +266,11 @@ object AppCacheManager {
                     try {
                         DohDns.evictHttpCache()
                     } catch (_: Throwable) {}
+                    try {
+                        com.euthopiar.core.util.TmdbBridge.clearAllDiskCache()
+                    } catch (_: Throwable) {}
                     if (cacheRoot != null) {
+                        deleteDirSafely(File(cacheRoot, DIR_TMDB_DISK_CACHE), mutableSetOf(), excludes, isRoot = true)
                         deleteDirSafely(File(cacheRoot, DIR_UPDATES), mutableSetOf(), excludes, isRoot = false)
                     }
                     try {
@@ -302,6 +308,12 @@ object AppCacheManager {
             try {
                 DohDns.evictHttpCache()
             } catch (_: Throwable) {}
+            try {
+                com.euthopiar.core.util.TmdbBridge.clearAllDiskCache()
+            } catch (_: Throwable) {}
+            if (cacheRoot != null) {
+                deleteDirSafely(File(cacheRoot, DIR_TMDB_DISK_CACHE), mutableSetOf(), excludes, isRoot = true)
+            }
 
             // 3. Managed Coil image cache (official Coil clear — never delete folder out from under ImageLoader!)
             try {

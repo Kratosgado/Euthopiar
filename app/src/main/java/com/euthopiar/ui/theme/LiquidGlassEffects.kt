@@ -7,15 +7,19 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.SystemClock
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,8 +59,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.euthopiar.data.preferences.GlassStyle
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.tanh
 
 /**
  * Stable snapshot-backed state holder for the active overhead key-light direction in Apple Liquid Glass.
@@ -149,9 +158,115 @@ fun rememberLiquidTiltLightState(enabled: Boolean): LiquidLightState {
 }
 
 /**
- * Coordinates interactive Liquid Glass / Apple Frosted button touch optics:
- * - Touch point normalized `[0..1, 0..1]` for broad soft touch highlight bloom
- * - Smooth pressed boolean driving white-tinted illumination, edge catchlight surge, and elastic scale
+ * Immutable GPU transform output computed by [LiquidDropletPhysics] for viscoelastic Liquid Glass buttons.
+ */
+@Immutable
+data class LiquidDropletTransform(
+    val scaleX: Float,
+    val scaleY: Float,
+    val translationX: Float,
+    val translationY: Float,
+    val rotationX: Float,
+    val rotationY: Float,
+    val pivotX: Float,
+    val pivotY: Float
+)
+
+/**
+ * Pure physics model for Apple iOS 26 viscoelastic Liquid Glass droplet deformation:
+ * - Hyperbolic tangent rubber-band resistance for directional finger pull
+ * - Volume-preserving anisotropic squash & stretch (stretching along pull axis thins orthogonal axis)
+ * - Subtle 3D optical lens tilt toward touch contact and drag momentum
+ * - Surface-tension pivot lag opposite the pull direction so the leading edge stretches toward the finger
+ */
+object LiquidDropletPhysics {
+    const val MaxDirectionalStretch: Float = 0.115f
+    const val OrthogonalSquashRatio: Float = 0.42f
+    const val MaxOffCenterEdgeStretch: Float = 0.028f
+    const val MaxTiltDegrees: Float = 6.2f
+
+    /**
+     * Smooth asymptotic rubber-band resistance (`maxPull * tanh(delta / maxPull)`):
+     * tracks 1:1 near zero and stiffens organically like droplet surface tension as drag grows.
+     */
+    fun rubberBand(deltaPx: Float, maxPullPx: Float): Float {
+        if (maxPullPx <= 0f) return 0f
+        return maxPullPx * tanh((deltaPx / maxPullPx).toDouble()).toFloat()
+    }
+
+    /**
+     * Normalizes a raw finger drag delta into `[-1f, 1f]` per axis through hyperbolic rubber-banding.
+     */
+    fun normalizeDragPull(deltaPx: Offset, maxPullPx: Float): Offset {
+        if (maxPullPx <= 0f) return Offset.Zero
+        return Offset(
+            x = tanh((deltaPx.x / maxPullPx).toDouble()).toFloat(),
+            y = tanh((deltaPx.y / maxPullPx).toDouble()).toFloat()
+        )
+    }
+
+    /**
+     * Evaluates anisotropic scale, directional translation, 3D tilt, and surface-tension pivot.
+     */
+    fun computeTransform(
+        pressProgress: Float,
+        pullNormalized: Offset,
+        touchNormalized: Offset,
+        baseSwell: Float,
+        maxTranslatePx: Float
+    ): LiquidDropletTransform {
+        val touchDx = (touchNormalized.x - 0.5f).coerceIn(-0.5f, 0.5f)
+        val touchDy = (touchNormalized.y - 0.5f).coerceIn(-0.5f, 0.5f)
+        val pressClamped = pressProgress.coerceIn(0f, 1.2f)
+        val swell = 1f + (baseSwell - 1f) * pressProgress
+
+        val pullX = pullNormalized.x.coerceIn(-1.35f, 1.35f)
+        val pullY = pullNormalized.y.coerceIn(-1.35f, 1.35f)
+        val absX = abs(pullX)
+        val absY = abs(pullY)
+
+        // Volume-preserving anisotropic stretch: elongation along drag axis subtly thins orthogonal axis
+        val stretchX = (MaxDirectionalStretch * absX) -
+            (MaxDirectionalStretch * OrthogonalSquashRatio * absY) +
+            (MaxOffCenterEdgeStretch * abs(touchDx) * pressClamped) -
+            (MaxOffCenterEdgeStretch * OrthogonalSquashRatio * abs(touchDy) * pressClamped)
+        val stretchY = (MaxDirectionalStretch * absY) -
+            (MaxDirectionalStretch * OrthogonalSquashRatio * absX) +
+            (MaxOffCenterEdgeStretch * abs(touchDy) * pressClamped) -
+            (MaxOffCenterEdgeStretch * OrthogonalSquashRatio * abs(touchDx) * pressClamped)
+
+        val scaleX = (swell * (1f + stretchX)).coerceIn(0.88f, 1.32f)
+        val scaleY = (swell * (1f + stretchY)).coerceIn(0.88f, 1.32f)
+
+        val translationX = (pullX * maxTranslatePx) + (touchDx * maxTranslatePx * 0.28f * pressClamped)
+        val translationY = (pullY * maxTranslatePx) + (touchDy * maxTranslatePx * 0.28f * pressClamped)
+
+        // 3D lens tilt: right pull/contact tips +Y; downward pull/contact tips -X
+        val rotationY = ((touchDx * 5.0f * pressClamped) + (pullX * 4.5f)).coerceIn(-MaxTiltDegrees, MaxTiltDegrees)
+        val rotationX = -((touchDy * 5.0f * pressClamped) + (pullY * 4.5f)).coerceIn(-MaxTiltDegrees, MaxTiltDegrees)
+
+        // Trailing-edge surface tension anchor: pivot shifts slightly opposite drag pull
+        val pivotX = (0.5f - pullX * 0.26f + touchDx * 0.18f * pressClamped).coerceIn(0.18f, 0.82f)
+        val pivotY = (0.5f - pullY * 0.26f + touchDy * 0.18f * pressClamped).coerceIn(0.18f, 0.82f)
+
+        return LiquidDropletTransform(
+            scaleX = scaleX,
+            scaleY = scaleY,
+            translationX = translationX,
+            translationY = translationY,
+            rotationX = rotationX,
+            rotationY = rotationY,
+            pivotX = pivotX,
+            pivotY = pivotY
+        )
+    }
+}
+
+/**
+ * Coordinates interactive Liquid Glass / Apple Frosted button touch optics & directional pull state:
+ * - [touchNormalized]: live finger contact `[0..1, 0..1]` for radial highlight bloom
+ * - [pullNormalized]: rubber-banded directional finger pull `[-1..1, -1..1]` driving viscoelastic stretch
+ * - [springPullNormalized]: spring-smoothed live pull vector (with elastic recoil) read inside draw phase
  */
 @Stable
 class LiquidPressState internal constructor() {
@@ -161,17 +276,26 @@ class LiquidPressState internal constructor() {
     var touchNormalized by mutableStateOf(Offset(0.5f, 0.5f))
         internal set
 
+    var pullNormalized by mutableStateOf(Offset.Zero)
+        internal set
+
+    var springPullNormalized by mutableStateOf(Offset.Zero)
+        internal set
+
     internal fun onPressStart(normalizedOffset: Offset) {
         touchNormalized = normalizedOffset
+        pullNormalized = Offset.Zero
         isPressed = true
     }
 
-    internal fun onTouchMove(normalizedOffset: Offset) {
+    internal fun onTouchMove(normalizedOffset: Offset, dragPullNormalized: Offset = Offset.Zero) {
         touchNormalized = normalizedOffset
+        pullNormalized = dragPullNormalized
     }
 
     internal fun onPressEnd() {
         isPressed = false
+        pullNormalized = Offset.Zero
     }
 }
 
@@ -204,11 +328,57 @@ fun animateLiquidPressProgress(
 }
 
 /**
- * Exaggerated, fluid Apple iOS/iPadOS 26 interactive glass button press modifier:
- * - On touch down: swells organically (`1.08x` pills / `1.16x` circles) anchored toward touch point
- *   with subtle liquid drag-pull translation tracking finger slide
- * - On release: rebounds with buoyant elastic bounce ([SpringLiquidButtonRelease])
- * - Drives finger-tracked radial shine & edge halo surge via [LiquidPressState]
+ * Material-aware press modifier that strictly separates Liquid Glass and Frosted Glass interaction physics:
+ * - [GlassStyle.LIQUID]: Elastic droplet swell + finger-tracked drag pull + luminous radial press shine.
+ * - [GlassStyle.FROSTED]: Calm, matte tactile press-in (`scaleDown`) without elastic swell.
+ */
+fun Modifier.adaptiveGlassPressable(
+    pressState: LiquidPressState? = null,
+    enabled: Boolean = true,
+    liquidSwellScale: Float = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
+    frostedScaleDown: Float = EuthopiarMotionTokens.PressScaleLarge,
+    pressedAlpha: Float = 1.0f,
+    role: Role? = Role.Button,
+    onClickLabel: String? = null,
+    interactionSource: MutableInteractionSource? = null,
+    debounceIntervalMs: Long = 300L,
+    onClick: () -> Unit
+): Modifier = composed {
+    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    if (isLiquidGlass) {
+        val activePressState = pressState ?: rememberLiquidPressState()
+        this.liquidGlassPressable(
+            pressState = activePressState,
+            enabled = enabled,
+            swellScale = liquidSwellScale,
+            pressedAlpha = pressedAlpha,
+            role = role,
+            onClickLabel = onClickLabel,
+            interactionSource = interactionSource,
+            debounceIntervalMs = debounceIntervalMs,
+            onClick = onClick
+        )
+    } else {
+        this.pressable(
+            enabled = enabled,
+            scaleDown = frostedScaleDown,
+            pressedAlpha = pressedAlpha,
+            interactionSource = interactionSource,
+            role = role,
+            onClickLabel = onClickLabel,
+            debounceIntervalMs = debounceIntervalMs,
+            onClick = onClick
+        )
+    }
+}
+
+/**
+ * Viscoelastic Apple iOS/iPadOS 26 interactive Liquid Glass droplet press modifier:
+ * - On touch down: swells organically (`1.075x` pills / `1.15x` circles) and tips subtly toward contact
+ * - On directional finger drag: stretches anisotropically along pull axis while thinning orthogonally
+ *   (volume-preserving surface tension) with hyperbolic rubber-band resistance
+ * - On release: snaps back with coupled 2D underdamped liquid recoil ([SpringLiquidElasticRecoil])
+ * - Drives finger-tracked radial shine & leading-edge caustic flow via [LiquidPressState]
  */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.liquidGlassPressable(
@@ -220,6 +390,7 @@ fun Modifier.liquidGlassPressable(
     onClickLabel: String? = null,
     interactionSource: MutableInteractionSource? = null,
     debounceIntervalMs: Long = 300L,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val reduceMotion = LocalReduceMotion.current
@@ -234,7 +405,34 @@ fun Modifier.liquidGlassPressable(
         },
         label = "liquidButtonSwellScale"
     )
-    val scale = 1f + (swellScale - 1f) * pressFloat
+
+    val pullXAnim = remember(pressState) { Animatable(0f) }
+    val pullYAnim = remember(pressState) { Animatable(0f) }
+
+    LaunchedEffect(pressState.isPressed, pressState.pullNormalized, enabled, reduceMotion) {
+        if (reduceMotion || !enabled) {
+            pullXAnim.snapTo(0f)
+            pullYAnim.snapTo(0f)
+            pressState.springPullNormalized = Offset.Zero
+            return@LaunchedEffect
+        }
+        val target = if (pressState.isPressed) pressState.pullNormalized else Offset.Zero
+        val spec = if (pressState.isPressed) {
+            EuthopiarMotionTokens.SpringLiquidDragFollow
+        } else {
+            EuthopiarMotionTokens.SpringLiquidElasticRecoil
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            pullXAnim.animateTo(target.x, animationSpec = spec) {
+                pressState.springPullNormalized = Offset(value, pullYAnim.value)
+            }
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            pullYAnim.animateTo(target.y, animationSpec = spec) {
+                pressState.springPullNormalized = Offset(pullXAnim.value, value)
+            }
+        }
+    }
 
     val alpha by animateFloatAsState(
         targetValue = if (pressState.isPressed && enabled) pressedAlpha else 1f,
@@ -254,42 +452,69 @@ fun Modifier.liquidGlassPressable(
         }
     }
 
+    val isActivePhysics = pressState.isPressed || pressFloat > 0.003f
+
     this
-        .zIndex(if (pressState.isPressed || pressFloat > 0.005f) 12f else 0f)
+        .zIndex(if (isActivePhysics) 12f else 0f)
         .graphicsLayer {
-            val touchDx = (pressState.touchNormalized.x - 0.5f).coerceIn(-0.5f, 0.5f)
-            val touchDy = (pressState.touchNormalized.y - 0.5f).coerceIn(-0.5f, 0.5f)
-            val pullWeight = pressFloat.coerceIn(0f, 1.15f)
-            val pullMaxPx = 2.6.dp.toPx()
-            scaleX = scale
-            scaleY = scale
-            translationX = touchDx * pullMaxPx * pullWeight
-            translationY = touchDy * pullMaxPx * pullWeight
-            transformOrigin = TransformOrigin(
-                pivotFractionX = (0.5f + touchDx * 0.24f * pullWeight).coerceIn(0.25f, 0.75f),
-                pivotFractionY = (0.5f + touchDy * 0.24f * pullWeight).coerceIn(0.25f, 0.75f)
-            )
+            clip = false
+            if (!reduceMotion) {
+                val transform = LiquidDropletPhysics.computeTransform(
+                    pressProgress = pressFloat,
+                    pullNormalized = Offset(pullXAnim.value, pullYAnim.value),
+                    touchNormalized = pressState.touchNormalized,
+                    baseSwell = swellScale,
+                    maxTranslatePx = 8.dp.toPx()
+                )
+                scaleX = transform.scaleX
+                scaleY = transform.scaleY
+                translationX = transform.translationX
+                translationY = transform.translationY
+                rotationX = transform.rotationX
+                rotationY = transform.rotationY
+                cameraDistance = 12f * density
+                transformOrigin = TransformOrigin(
+                    pivotFractionX = transform.pivotX,
+                    pivotFractionY = transform.pivotY
+                )
+            }
             this.alpha = alpha
         }
-        .clickable(
-            interactionSource = actualInteractionSource,
-            indication = null,
-            enabled = enabled,
-            role = role,
-            onClickLabel = onClickLabel,
-            onClick = debouncedOnClick
+        .then(
+            if (onLongClick != null) {
+                Modifier.combinedClickable(
+                    interactionSource = actualInteractionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = role,
+                    onClickLabel = onClickLabel,
+                    onLongClick = onLongClick,
+                    onClick = debouncedOnClick
+                )
+            } else {
+                Modifier.clickable(
+                    interactionSource = actualInteractionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = role,
+                    onClickLabel = onClickLabel,
+                    onClick = debouncedOnClick
+                )
+            }
         )
         .pointerInput(enabled, pressState) {
             if (!enabled) return@pointerInput
-            val exitSlopPx = 20.dp.toPx()
+            val exitSlopPx = 42.dp.toPx()
+            val rubberBandRadiusPx = 28.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val w = size.width.coerceAtLeast(1).toFloat()
                 val h = size.height.coerceAtLeast(1).toFloat()
+                val downPos = down.position
                 pressState.onPressStart(
                     Offset(
-                        x = (down.position.x / w).coerceIn(0f, 1f),
-                        y = (down.position.y / h).coerceIn(0f, 1f)
+                        x = (downPos.x / w).coerceIn(0f, 1f),
+                        y = (downPos.y / h).coerceIn(0f, 1f)
                     )
                 )
                 try {
@@ -305,16 +530,23 @@ fun Modifier.liquidGlassPressable(
                         if (active.positionChanged() && active.isConsumed) break
                         val px = active.position.x
                         val py = active.position.y
+                        val dragDelta = active.position - downPos
                         if (px < -exitSlopPx || px > w + exitSlopPx ||
-                            py < -exitSlopPx || py > h + exitSlopPx
+                            py < -exitSlopPx || py > h + exitSlopPx ||
+                            hypot(dragDelta.x.toDouble(), dragDelta.y.toDouble()) > exitSlopPx * 1.45
                         ) {
                             break
                         }
+                        val normalizedPull = LiquidDropletPhysics.normalizeDragPull(
+                            deltaPx = dragDelta,
+                            maxPullPx = rubberBandRadiusPx
+                        )
                         pressState.onTouchMove(
-                            Offset(
+                            normalizedOffset = Offset(
                                 x = (px / w).coerceIn(0f, 1f),
                                 y = (py / h).coerceIn(0f, 1f)
-                            )
+                            ),
+                            dragPullNormalized = normalizedPull
                         )
                     }
                 } finally {
@@ -501,14 +733,19 @@ private fun ContentDrawScope.drawGlassTouchShineAndRim(
     rimSurgeAlpha: Float,
     baseSheenBrush: Brush? = null,
     innerTopBevelBrush: Brush? = null,
-    innerBevelStrokePx: Float = 0f
+    innerBevelStrokePx: Float = 0f,
+    directionalPull: Offset = Offset.Zero
 ) {
     val w = size.width
     val h = size.height
     val t = pressProgress.coerceIn(0f, 1f)
-    val cx = (w * touchNormalized.x.coerceIn(0f, 1f))
-    val cy = (h * touchNormalized.y.coerceIn(0f, 1f))
-    val bloomRadius = (maxOf(w, h) * 0.92f).coerceAtLeast(24f)
+    val pullMag = hypot(directionalPull.x.toDouble(), directionalPull.y.toDouble()).toFloat().coerceIn(0f, 1.25f)
+    val energy = maxOf(t, (pullMag * 0.72f).coerceIn(0f, 1f))
+    val focusNormX = (touchNormalized.x + directionalPull.x * 0.28f).coerceIn(0f, 1f)
+    val focusNormY = (touchNormalized.y + directionalPull.y * 0.28f).coerceIn(0f, 1f)
+    val cx = w * focusNormX
+    val cy = h * focusNormY
+    val bloomRadius = (maxOf(w, h) * (0.92f + 0.14f * pullMag)).coerceAtLeast(24f)
 
     clipPath(path) {
         if (baseSheenBrush != null) {
@@ -521,16 +758,16 @@ private fun ContentDrawScope.drawGlassTouchShineAndRim(
                 style = Stroke(width = innerBevelStrokePx)
             )
         }
-        if (t > 0.002f) {
+        if (energy > 0.002f) {
             // Translucent glass illumination lift (keeps backdrop glow visible, never opaque paper)
             if (liftAlpha > 0f) {
-                drawRect(color = Color.White.copy(alpha = liftAlpha * t))
+                drawRect(color = Color.White.copy(alpha = liftAlpha * energy))
             }
-            // Radial touch-centered liquid shine bloom tracking live finger coordinate
+            // Radial touch-centered liquid shine bloom tracking live finger + stretch vector
             drawRect(
                 brush = Brush.radialGradient(
-                    0.0f to Color.White.copy(alpha = glowCenterAlpha * t),
-                    0.42f to Color.White.copy(alpha = glowMidAlpha * t),
+                    0.0f to Color.White.copy(alpha = glowCenterAlpha * energy),
+                    0.42f to Color.White.copy(alpha = glowMidAlpha * energy),
                     1.0f to Color.Transparent,
                     center = Offset(cx, cy),
                     radius = bloomRadius
@@ -553,19 +790,19 @@ private fun ContentDrawScope.drawGlassTouchShineAndRim(
                 brush = rimBrush,
                 style = Stroke(width = borderPx * 2f)
             )
-            if (t > 0.002f && rimSurgeAlpha > 0f) {
-                // Edge lighting surges brightly around touch contact + wraps across full perimeter
+            if (energy > 0.002f && rimSurgeAlpha > 0f) {
+                // Edge lighting pools brightly along the stretched leading edge + wraps full perimeter
                 val edgeFlareBrush = Brush.radialGradient(
-                    0.0f to Color.White.copy(alpha = rimSurgeAlpha * t),
-                    0.55f to Color.White.copy(alpha = (rimSurgeAlpha * 0.58f) * t),
-                    1.0f to Color.White.copy(alpha = (rimSurgeAlpha * 0.34f) * t),
+                    0.0f to Color.White.copy(alpha = (rimSurgeAlpha * (1f + 0.28f * pullMag)).coerceAtMost(0.88f) * energy),
+                    0.55f to Color.White.copy(alpha = (rimSurgeAlpha * 0.58f) * energy),
+                    1.0f to Color.White.copy(alpha = (rimSurgeAlpha * 0.30f) * energy),
                     center = Offset(cx, cy),
                     radius = (maxOf(w, h) * 1.05f).coerceAtLeast(28f)
                 )
                 drawPath(
                     path = path,
                     brush = edgeFlareBrush,
-                    style = Stroke(width = borderPx * (2.2f + 0.9f * t))
+                    style = Stroke(width = borderPx * (2.2f + 1.1f * energy))
                 )
             }
         }
@@ -661,7 +898,8 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
     pressProgress: Float = 0f,
     touchNormalized: Offset = Offset(0.5f, 0.5f),
     lightDir: Offset = Offset(EuthopiarLiquidGlassTokens.KeyLightDirX, EuthopiarLiquidGlassTokens.KeyLightDirY),
-    lightState: LiquidLightState? = null
+    lightState: LiquidLightState? = null,
+    pressState: LiquidPressState? = null
 ): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
@@ -717,11 +955,13 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
                 cachedRimBrush = it
             }
         }
+        val liveTouch = pressState?.touchNormalized ?: touchNormalized
+        val livePull = pressState?.springPullNormalized ?: Offset.Zero
         drawGlassTouchShineAndRim(
             path = path,
             borderPx = strokePx,
             pressProgress = pressProgress,
-            touchNormalized = touchNormalized,
+            touchNormalized = liveTouch,
             rimBrush = crystalRim,
             liftAlpha = if (isProminent) 0.10f else EuthopiarLiquidGlassTokens.PressGlassLiftAlpha,
             glowCenterAlpha = if (isProminent) 0.30f else EuthopiarLiquidGlassTokens.TouchGlowCenterAlpha,
@@ -729,7 +969,8 @@ fun Modifier.liquidGlassButtonEdgeOverlay(
             rimSurgeAlpha = if (isProminent) 0.28f else EuthopiarLiquidGlassTokens.TouchRimBoostAlpha,
             baseSheenBrush = specularSheen,
             innerTopBevelBrush = innerLensArc,
-            innerBevelStrokePx = bevelPx
+            innerBevelStrokePx = bevelPx,
+            directionalPull = livePull
         )
     }
 }
@@ -755,15 +996,15 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
 
     val outline = shape.createOutline(size, layoutDirection, this)
     val path = Path().apply { addOutline(outline) }
-    val rimStrokePx = 0.90.dp.toPx()
-    val innerLipPx = 1.0.dp.toPx()
+    val rimStrokePx = 1.05.dp.toPx()
+    val innerLipPx = 1.55.dp.toPx()
     val darkEdgePx = 0.55.dp.toPx()
 
     val domeBrush = Brush.verticalGradient(
         colors = listOf(
             Color.White.copy(
                 alpha = if (isSeparateWindow) {
-                    EuthopiarLiquidGlassTokens.DialogDomeTopAlpha + 0.02f
+                    EuthopiarLiquidGlassTokens.DialogDomeTopAlpha + 0.025f
                 } else {
                     EuthopiarLiquidGlassTokens.DialogDomeTopAlpha
                 }
@@ -771,20 +1012,20 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
             Color.Transparent
         ),
         startY = 0f,
-        endY = (h * 0.28f).coerceAtLeast(1f)
+        endY = (h * 0.30f).coerceAtLeast(1f)
     )
 
     val innerMeniscusBrush = Brush.verticalGradient(
         0.0f to Color.White.copy(
             alpha = if (isAmoled) {
-                EuthopiarLiquidGlassTokens.DialogInnerTopLipAlpha * 0.85f
+                EuthopiarLiquidGlassTokens.DialogInnerTopLipAlpha * 0.88f
             } else {
                 EuthopiarLiquidGlassTokens.DialogInnerTopLipAlpha
             }
         ),
-        0.18f to Color.Transparent,
-        0.88f to Color.Transparent,
-        1.0f to Color.White.copy(alpha = if (isAmoled) 0.04f else 0.06f),
+        0.22f to Color.Transparent,
+        0.84f to Color.Transparent,
+        1.0f to Color.White.copy(alpha = if (isAmoled) 0.08f else 0.12f),
         startY = 0f,
         endY = h
     )
@@ -852,6 +1093,49 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
                 style = Stroke(width = rimStrokePx * 2f)
             )
         }
+    }
+}
+
+/**
+ * Specular top-edge meniscus highlight for modal bottom sheets in Liquid Glass mode.
+ * Draws a crisp curved optical top rim and delicate top Fresnel dome without extra layer allocations.
+ */
+fun Modifier.liquidGlassSheetTopRim(
+    isAmoled: Boolean = false,
+    lightState: LiquidLightState? = null
+): Modifier = drawWithCache {
+    val w = size.width
+    val h = size.height
+    if (w < 2f || h < 2f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
+    val strokePx = 1.05.dp.toPx()
+    val domeHeight = h.coerceAtMost(36.dp.toPx())
+    val domeBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = if (isAmoled) 0.065f else 0.09f),
+            Color.Transparent
+        ),
+        startY = 0f,
+        endY = domeHeight
+    )
+
+    onDrawWithContent {
+        val dirX = (lightState?.direction?.x ?: EuthopiarLiquidGlassTokens.KeyLightDirX).coerceIn(-0.85f, 0.85f)
+        val peakFraction = (0.5f + dirX * 0.34f).coerceIn(0.14f, 0.86f)
+        val topRimBrush = Brush.horizontalGradient(
+            0.00f to Color(0xFFDCEBFF).copy(alpha = if (isAmoled) 0.20f else 0.28f),
+            peakFraction to Color(0xFFEAF3FF).copy(alpha = if (isAmoled) 0.56f else 0.68f),
+            1.00f to Color(0xFFF3E8FF).copy(alpha = if (isAmoled) 0.18f else 0.26f)
+        )
+        drawRect(brush = domeBrush, size = Size(w, domeHeight))
+        drawContent()
+        drawLine(
+            brush = topRimBrush,
+            start = Offset(0f, strokePx * 0.5f),
+            end = Offset(w, strokePx * 0.5f),
+            strokeWidth = strokePx
+        )
     }
 }
 

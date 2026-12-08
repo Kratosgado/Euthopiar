@@ -52,10 +52,13 @@ enum class Top10Style(
     val description: String = ""
 ) {
     PosterTinted("poster_tinted", "Poster-tinted", "Dynamic poster color bleed and glowing numerals"),
-    GlassTab("glass_tab", "Glass tab", "Frosted acrylic tab container with bold numeral");
+    CinemaOutline("cinema_outline", "Cinema outline", "Architectural etched monochrome numerals with clean OLED contrast");
 
     companion object {
-        fun fromId(id: String?): Top10Style = entries.firstOrNull { it.id == id } ?: PosterTinted
+        fun fromId(id: String?): Top10Style = when (id) {
+            CinemaOutline.id, "glass_tab" -> CinemaOutline
+            else -> PosterTinted
+        }
     }
 }
 
@@ -96,6 +99,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val AUTO_PLAY_NEXT_EPISODE = booleanPreferencesKey("auto_play_next_episode")
         val SEEK_INTERVAL_SECONDS = intPreferencesKey("seek_interval_seconds")
         val ASK_SOURCE_BEFORE_PLAY = booleanPreferencesKey("ask_source_before_play")
+        val PLAYER_ASPECT_RATIO = stringPreferencesKey("player_aspect_ratio")
         val SUBTITLE_SIZE_SP = intPreferencesKey("subtitle_size_sp")
         val SUBTITLE_BACKGROUND_ENABLED = booleanPreferencesKey("subtitle_background_enabled")
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
@@ -159,6 +163,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val MEDIA_REACTIONS = stringPreferencesKey("media_reactions")
         val PLAYBACK_BUFFER_SIZE_MB = intPreferencesKey("playback_buffer_size_mb")
         val HARDWARE_ACCELERATION_ENABLED = booleanPreferencesKey("hardware_acceleration_enabled")
+        val PLAYER_DECODER_MODE = stringPreferencesKey("player_decoder_mode")
         val AMOLED_MODE = booleanPreferencesKey("amoled_mode")
         val UI_BLUR_ENABLED = booleanPreferencesKey("ui_blur_enabled")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
@@ -186,6 +191,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val AUTO_CLEAR_P2P_ON_EXIT = booleanPreferencesKey("auto_clear_p2p_on_exit")
         val LAST_CACHE_CLEANUP_TIMESTAMP = longPreferencesKey("last_cache_cleanup_timestamp")
         val LAST_CACHE_RECLAIMED_BYTES = longPreferencesKey("last_cache_reclaimed_bytes")
+        val CONTENT_REGION_PRESETS = stringPreferencesKey("content_region_presets")
     }
     val dohProvider: Flow<String> = context.preferencesDataStore.data
         .catch { exception ->
@@ -399,6 +405,14 @@ class PreferencesRepository private constructor(private val context: Context) {
             preferences[PreferencesKeys.SEEK_INTERVAL_SECONDS] ?: 10
         }
 
+    val playerAspectRatio: Flow<String> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.PLAYER_ASPECT_RATIO] ?: "FIT"
+        }
+
     val subtitleSizeSp: Flow<Int> = context.preferencesDataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
@@ -471,18 +485,33 @@ class PreferencesRepository private constructor(private val context: Context) {
             preferences[PreferencesKeys.EXTRA_CONTENT_ENABLED] ?: false
         }
 
-    val contentRegionPreset: Flow<ContentRegionPreset> = context.preferencesDataStore.data
+    val contentRegionPresets: Flow<List<ContentRegionPreset>> = context.preferencesDataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            ContentRegionPreset.fromId(preferences[PreferencesKeys.CONTENT_REGION_PRESET])
+            ContentRegionPreset.parseList(
+                rawCsv = preferences[PreferencesKeys.CONTENT_REGION_PRESETS],
+                fallbackSingleId = preferences[PreferencesKeys.CONTENT_REGION_PRESET]
+            )
         }
         .distinctUntilChanged()
 
+    val contentRegionPreset: Flow<ContentRegionPreset> = contentRegionPresets
+        .map { it.firstOrNull() ?: ContentRegionPreset.GLOBAL }
+        .distinctUntilChanged()
+
     suspend fun setContentRegionPreset(preset: ContentRegionPreset) {
+        setContentRegionPresets(listOf(preset))
+    }
+
+    suspend fun setContentRegionPresets(presets: List<ContentRegionPreset>) {
+        val normalized = presets.distinct()
+            .take(ContentRegionPreset.MAX_SELECTED_REGIONS)
+            .ifEmpty { listOf(ContentRegionPreset.GLOBAL) }
         context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.CONTENT_REGION_PRESET] = preset.id
+            preferences[PreferencesKeys.CONTENT_REGION_PRESET] = normalized.first().id
+            preferences[PreferencesKeys.CONTENT_REGION_PRESETS] = ContentRegionPreset.encodeList(normalized)
         }
     }
 
@@ -647,6 +676,12 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setSeekIntervalSeconds(seconds: Int) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.SEEK_INTERVAL_SECONDS] = seconds
+        }
+    }
+
+    suspend fun setPlayerAspectRatio(modeName: String) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.PLAYER_ASPECT_RATIO] = modeName
         }
     }
 
@@ -1195,6 +1230,26 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setHardwareAccelerationEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.HARDWARE_ACCELERATION_ENABLED] = enabled
+            preferences[PreferencesKeys.PLAYER_DECODER_MODE] = if (enabled) "AUTO" else "SOFTWARE"
+        }
+    }
+
+    val playerDecoderMode: Flow<String> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            val explicit = preferences[PreferencesKeys.PLAYER_DECODER_MODE]
+            val hwEnabled = preferences[PreferencesKeys.HARDWARE_ACCELERATION_ENABLED] ?: true
+            com.euthopiar.ui.player.VideoDecoderMode.fromPreference(explicit, hwEnabled).prefValue
+        }
+        .distinctUntilChanged()
+
+    suspend fun setPlayerDecoderMode(mode: String) {
+        val normalized = com.euthopiar.ui.player.VideoDecoderMode.fromPreference(mode).prefValue
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.PLAYER_DECODER_MODE] = normalized
+            preferences[PreferencesKeys.HARDWARE_ACCELERATION_ENABLED] = normalized != "SOFTWARE"
         }
     }
 

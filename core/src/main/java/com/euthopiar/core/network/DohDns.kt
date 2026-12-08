@@ -361,23 +361,50 @@ class DohDns(
     }
 }
 
+private val TMDB_DETAIL_PATH_REGEX = Regex("""^/3/(movie|tv)/\d+$""")
+
+/**
+ * Resolves the HTTP `Cache-Control` `max-age` (in seconds) for cacheable metadata endpoints,
+ * or returns `null` if the host should not be forcibly cached by [ForceCacheInterceptor].
+ */
+internal fun resolveMetadataCacheMaxAgeSeconds(host: String, path: String): Int? {
+    val normalizedHost = host.lowercase(java.util.Locale.US)
+    return when (normalizedHost) {
+        "catalog.nuvio.tv", "v3-cinemeta.strem.io", "thearcreactorguy.github.io" -> 21_600
+        "euthopiar-vault.sehgalvansh716.workers.dev", "api.themoviedb.org" -> {
+            val p = path.lowercase(java.util.Locale.US)
+            when {
+                p.endsWith("/external_ids") || p.contains("/find/") -> 2_592_000
+                p.endsWith("/images") -> 1_209_600
+                p.contains("/season/") -> 86_400
+                p.contains("/search/") -> 3_600
+                p.contains("/trending/") -> 21_600
+                p.contains("/discover/") ||
+                    p.endsWith("/popular") ||
+                    p.endsWith("/top_rated") ||
+                    p.endsWith("/now_playing") ||
+                    p.endsWith("/upcoming") -> 43_200
+                TMDB_DETAIL_PATH_REGEX.matches(p) -> 86_400
+                else -> 21_600
+            }
+        }
+        else -> null
+    }
+}
+
 private object ForceCacheInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val req = chain.request()
         val resp = chain.proceed(req)
-        val host = req.url.host
-        val isCacheableMetadataHost = host == "api.themoviedb.org" ||
-            host == "euthopiar-vault.sehgalvansh716.workers.dev" ||
-            host == "v3-cinemeta.strem.io"
-        if (req.method != "GET" || !isCacheableMetadataHost || !resp.isSuccessful) return resp
-        // Strip upstream CloudFront/CDN `Age`, `Expires`, and `Pragma` headers!
-        // Upstream CloudFront often sends `Age: 15000+` which causes OkHttp's RFC 7234 freshness check
-        // to mark newly-cached responses as immediately expired (100% cache miss on every page).
+        if (req.method != "GET" || !resp.isSuccessful) return resp
+        val maxAgeSec = resolveMetadataCacheMaxAgeSeconds(req.url.host, req.url.encodedPath) ?: return resp
+        // Strip upstream CloudFront/CDN `Age`, `Expires`, and `Pragma` headers so OkHttp's
+        // RFC 7234 freshness check honors the resolved per-endpoint TTL.
         return resp.newBuilder()
             .removeHeader("Pragma")
             .removeHeader("Age")
             .removeHeader("Expires")
-            .header("Cache-Control", "public, max-age=1800, stale-while-revalidate=86400")
+            .header("Cache-Control", "public, max-age=$maxAgeSec, stale-while-revalidate=86400")
             .build()
     }
 }

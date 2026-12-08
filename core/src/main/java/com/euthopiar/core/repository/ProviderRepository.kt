@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.OkHttpClient
 
 private const val GLOBAL_TMDB_SEARCH_TIMEOUT_MS = 6_000L
 private const val GLOBAL_PLUGIN_SEARCH_TIMEOUT_MS = 3_500L
@@ -61,6 +62,7 @@ open class ProviderRepository(
     val registry: PluginRegistry = PluginRegistry.Default
 ) {
     private val searchGate = Semaphore(permits = 6)
+    internal var metadataClientFactory: () -> OkHttpClient = { DohDns.metadataClient }
     val activePlugin: StateFlow<UniversalPlugin> get() = registry.activePlugin
     val plugins: StateFlow<List<UniversalPlugin>> get() = registry.plugins
 
@@ -72,13 +74,13 @@ open class ProviderRepository(
         coroutineScope {
             val tmdbDeferred = async {
                 try {
-                    TmdbBridge.fetchHomeCatalog(DohDns.metadataClient)
+                    TmdbBridge.fetchHomeCatalogForRegions(metadataClientFactory())
                 } catch (_: Exception) {
                     emptyList<CatalogRow>()
                 }
             }
             val stremioDeferred = async {
-                if (TmdbBridge.activeRegionPreset == com.euthopiar.core.model.ContentRegionPreset.GLOBAL) {
+                if (TmdbBridge.activeRegionPresets == listOf(com.euthopiar.core.model.ContentRegionPreset.GLOBAL)) {
                     withTimeoutOrNull(5_000L) {
                         fetchStremioCatalogRails(offset = 0, limit = 6, perCatalogTimeoutMs = 4_500L)
                     } ?: emptyList()
@@ -88,8 +90,14 @@ open class ProviderRepository(
             }
             val tmdbRows = tmdbDeferred.await()
             val stremioRows = stremioDeferred.await()
-            val combined = tmdbRows + stremioRows
-            if (combined.isNotEmpty()) combined else tmdbRows
+            val fallbackRows = if (tmdbRows.isEmpty() && stremioRows.isEmpty()) {
+                withTimeoutOrNull(5_000L) {
+                    fetchStremioCatalogRails(offset = 0, limit = 6, perCatalogTimeoutMs = 4_500L)
+                } ?: emptyList()
+            } else {
+                emptyList()
+            }
+            tmdbRows + stremioRows + fallbackRows
         }
     }
 
@@ -100,7 +108,7 @@ open class ProviderRepository(
         coroutineScope {
             val tmdbDeferred = async {
                 try {
-                    TmdbBridge.fetchAnimeCatalog(DohDns.metadataClient)
+                    TmdbBridge.fetchAnimeCatalog(metadataClientFactory())
                 } catch (_: Exception) {
                     emptyList<CatalogRow>()
                 }
@@ -155,11 +163,11 @@ open class ProviderRepository(
      * Supports both progressive TMDB genres and Stremio catalog pagination.
      */
     suspend fun getProgressiveHomeRails(offset: Int, limit: Int = 4): List<CatalogRow> = withContext(Dispatchers.IO) {
-        if (TmdbBridge.activeRegionPreset != com.euthopiar.core.model.ContentRegionPreset.GLOBAL) {
+        if (TmdbBridge.activeRegionPresets != listOf(com.euthopiar.core.model.ContentRegionPreset.GLOBAL)) {
             return@withContext emptyList()
         }
         val tmdbRails = try {
-            TmdbBridge.fetchProgressiveRails(DohDns.metadataClient, offset, limit)
+            TmdbBridge.fetchProgressiveRails(metadataClientFactory(), offset, limit)
         } catch (_: Exception) {
             emptyList<CatalogRow>()
         }
@@ -304,7 +312,7 @@ open class ProviderRepository(
         async(Dispatchers.IO) {
             try {
                 withTimeoutOrNull(GLOBAL_TMDB_SEARCH_TIMEOUT_MS) {
-                    TmdbBridge.searchMulti(DohDns.metadataClient, query, includeAdult = includeAdult)
+                    TmdbBridge.searchMulti(metadataClientFactory(), query, includeAdult = includeAdult)
                 } ?: emptyList()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -411,7 +419,8 @@ open class ProviderRepository(
         mediaItem: MediaItem,
         providerName: String? = null,
         fallbackTitle: String? = null,
-        fallbackPosterUrl: String? = null
+        fallbackPosterUrl: String? = null,
+        preferredSeason: Int? = null
     ): MediaDetail = withContext(Dispatchers.IO) {
         val targetName = providerName ?: mediaItem.provider
         val cleanId = mediaItem.id.removePrefix("tmdb:").removePrefix("tmdb/").trim()
@@ -479,18 +488,27 @@ open class ProviderRepository(
 
                         if (!effectiveImdb.isNullOrBlank() && mediaItem.type != MediaType.LIVE_TV) {
                             val isTv = parsed.type == MediaType.TV_SERIES || parsed.type == MediaType.ANIME
-                            runCatching {
-                                val tmdbId = TmdbBridge.findTmdbIdByImdb(DohDns.metadataClient, effectiveImdb, isTv) ?: effectiveImdb
-                                val enriched = TmdbBridge.fetchEnrichedDetails(DohDns.metadataClient, tmdbId, isTv, "tmdb")
-                                if (enriched != null) {
-                                    return@withContext parsed.copy(
-                                        cast = if (parsed.cast.isNotEmpty()) parsed.cast else enriched.cast,
-                                        recommendations = if (parsed.recommendations.isNotEmpty()) parsed.recommendations else enriched.recommendations,
-                                        trailerUrl = parsed.trailerUrl ?: enriched.trailerUrl,
-                                        logoUrl = parsed.logoUrl ?: enriched.logoUrl,
-                                        genres = if (parsed.genres.isNotEmpty()) parsed.genres else enriched.genres,
-                                        directors = if (parsed.directors.isNotEmpty()) parsed.directors else enriched.directors
-                                    )
+                            val needsTmdbSupplement = parsed.cast.isEmpty() ||
+                                parsed.logoUrl.isNullOrBlank() ||
+                                parsed.recommendations.isEmpty()
+                            if (needsTmdbSupplement) {
+                                runCatching {
+                                    val cached = TmdbBridge.getCachedEnrichedDetails(effectiveImdb, isTv)
+                                    val enriched = cached ?: if (!TmdbBridge.isQuotaLimited()) {
+                                        val client = metadataClientFactory()
+                                        val tmdbId = TmdbBridge.findTmdbIdByImdb(client, effectiveImdb, isTv) ?: effectiveImdb
+                                        TmdbBridge.fetchEnrichedDetails(client, tmdbId, isTv, "tmdb")
+                                    } else null
+                                    if (enriched != null) {
+                                        return@withContext parsed.copy(
+                                            cast = if (parsed.cast.isNotEmpty()) parsed.cast else enriched.cast,
+                                            recommendations = if (parsed.recommendations.isNotEmpty()) parsed.recommendations else enriched.recommendations,
+                                            trailerUrl = parsed.trailerUrl ?: enriched.trailerUrl,
+                                            logoUrl = parsed.logoUrl ?: enriched.logoUrl,
+                                            genres = if (parsed.genres.isNotEmpty()) parsed.genres else enriched.genres,
+                                            directors = if (parsed.directors.isNotEmpty()) parsed.directors else enriched.directors
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -547,9 +565,10 @@ open class ProviderRepository(
 
         if (isTmdbTarget) {
             val isTv = mediaItem.type == MediaType.TV_SERIES || mediaItem.type == MediaType.ANIME
+            val metadataClient = metadataClientFactory()
             val resolvedTmdbId = if (baseId.startsWith("tt")) {
                 TmdbBridge.findTmdbIdByImdb(
-                    client = DohDns.metadataClient,
+                    client = metadataClient,
                     imdbId = baseId,
                     isTv = isTv
                 ) ?: baseId
@@ -558,16 +577,42 @@ open class ProviderRepository(
             }
 
             var enriched = TmdbBridge.fetchEnrichedDetails(
-                client = DohDns.metadataClient,
+                client = metadataClient,
                 tmdbId = resolvedTmdbId,
                 isTv = isTv,
                 providerName = "tmdb"
             )
 
-            // Cinemeta fallback if TMDB returns null and ID is tt...
+            // Addon catalog fallback (Nuvio Catalog first, Cinemeta secondary) if TMDB returns null and ID is tt...
             if (enriched == null && baseId.startsWith("tt")) {
-                val cinemetaType = if (isTv) "series" else "movie"
-                val cinemetaUrl = "https://v3-cinemeta.strem.io/meta/$cinemetaType/$baseId.json"
+                val addonType = if (isTv) "series" else "movie"
+                val nuvioCatalogAddon = enabledAddons.firstOrNull { addon ->
+                    addon.manifestUrl.contains("catalog.nuvio", ignoreCase = true) ||
+                        addon.displayTitle.contains("Nuvio Catalog", ignoreCase = true) ||
+                        addon.manifest?.name?.contains("Nuvio Catalog", ignoreCase = true) == true
+                }
+                val nuvioUrl = com.euthopiar.core.addons.buildAddonResourceUrl(
+                    manifestUrl = nuvioCatalogAddon?.manifestUrl ?: com.euthopiar.core.addons.AddonRepository.DEFAULT_CATALOG_MANIFEST_URL,
+                    resource = "meta",
+                    type = addonType,
+                    id = baseId
+                )
+                val nuvioResp = runCatching {
+                    com.euthopiar.core.js.network.httpRequestRaw("GET", nuvioUrl, emptyMap(), "", followRedirects = true)
+                }.getOrNull()
+                if (nuvioResp != null && nuvioResp.status in 200..299 && nuvioResp.body.isNotBlank()) {
+                    val nuvioDetail = runCatching {
+                        com.euthopiar.core.addons.AddonMetaParser.parseMeta(
+                            payload = nuvioResp.body,
+                            addonName = "Nuvio Catalog"
+                        )
+                    }.getOrNull()
+                    if (nuvioDetail != null) {
+                        return@withContext nuvioDetail
+                    }
+                }
+
+                val cinemetaUrl = "https://v3-cinemeta.strem.io/meta/$addonType/$baseId.json"
                 val cinemetaResp = runCatching {
                     com.euthopiar.core.js.network.httpRequestRaw("GET", cinemetaUrl, emptyMap(), "", followRedirects = true)
                 }.getOrNull()
@@ -587,25 +632,49 @@ open class ProviderRepository(
             if (enriched != null) {
                 val safeTmdbId = enriched.tmdbId.ifBlank { resolvedTmdbId }
                 val episodes: List<EpisodeItem> = if (isTv) {
-                    val seasonsMap = TmdbBridge.fetchTmdbSeasons(
-                        client = DohDns.metadataClient,
-                        tmdbId = safeTmdbId,
-                        seasons = enriched.seasonNumbers
-                    )
+                    val targetSeason = preferredSeason?.takeIf { it in enriched.seasonNumbers }
+                        ?: if (1 in enriched.seasonNumbers) 1 else enriched.seasonNumbers.firstOrNull()
+                    val seasonsMap = if (targetSeason != null) {
+                        TmdbBridge.fetchTmdbSeasons(
+                            client = metadataClient,
+                            tmdbId = safeTmdbId,
+                            seasons = listOf(targetSeason)
+                        )
+                    } else emptyMap()
                     val epList = mutableListOf<EpisodeItem>()
-                    for ((sNum, eps) in seasonsMap) {
-                        for ((eNum, epDetail) in eps) {
-                            epList.add(
-                                EpisodeItem(
-                                    id = "$safeTmdbId:$sNum:$eNum",
-                                    title = epDetail.name.ifBlank { "Episode $eNum" },
-                                    seasonNumber = sNum,
-                                    episodeNumber = eNum,
-                                    data = "$safeTmdbId:$sNum:$eNum",
-                                    thumbnail = epDetail.stillUrl,
-                                    description = epDetail.overview
+                    for (sNum in enriched.seasonNumbers.sorted()) {
+                        val seasonEpisodes = seasonsMap[sNum] ?: TmdbBridge.getCachedSeason(safeTmdbId, sNum)
+                        if (!seasonEpisodes.isNullOrEmpty()) {
+                            for ((eNum, epDetail) in seasonEpisodes.entries.sortedBy { it.key }) {
+                                epList.add(
+                                    EpisodeItem(
+                                        id = "$safeTmdbId:$sNum:$eNum",
+                                        title = epDetail.name.ifBlank { "Episode $eNum" },
+                                        seasonNumber = sNum,
+                                        episodeNumber = eNum,
+                                        data = "$safeTmdbId:$sNum:$eNum",
+                                        thumbnail = epDetail.stillUrl,
+                                        description = epDetail.overview,
+                                        duration = epDetail.duration
+                                    )
                                 )
-                            )
+                            }
+                        } else {
+                            val epCount = (enriched.seasonEpisodeCounts[sNum] ?: 1).coerceAtLeast(1)
+                            for (eNum in 1..epCount) {
+                                epList.add(
+                                    EpisodeItem(
+                                        id = "$safeTmdbId:$sNum:$eNum",
+                                        title = "Episode $eNum",
+                                        seasonNumber = sNum,
+                                        episodeNumber = eNum,
+                                        data = "$safeTmdbId:$sNum:$eNum",
+                                        thumbnail = enriched.backdropUrl,
+                                        description = null,
+                                        duration = null
+                                    )
+                                )
+                            }
                         }
                     }
                     epList
@@ -677,17 +746,18 @@ open class ProviderRepository(
                 val rawBaseId = cleanRawId.substringBefore(':').trim()
                 val mediaBaseId = cleanMediaId.substringBefore(':').trim()
 
+                val metadataClient = metadataClientFactory()
                 var tmdbId = if (rawBaseId.all { it.isDigit() } && rawBaseId.isNotEmpty()) {
                     rawBaseId
                 } else if (mediaBaseId.all { it.isDigit() } && mediaBaseId.isNotEmpty()) {
                     mediaBaseId
                 } else if (rawBaseId.startsWith("tt")) {
-                    TmdbBridge.findTmdbIdByImdb(DohDns.metadataClient, rawBaseId, isTv)
+                    TmdbBridge.findTmdbIdByImdb(metadataClient, rawBaseId, isTv)
                 } else if (mediaBaseId.startsWith("tt")) {
-                    TmdbBridge.findTmdbIdByImdb(DohDns.metadataClient, mediaBaseId, isTv)
+                    TmdbBridge.findTmdbIdByImdb(metadataClient, mediaBaseId, isTv)
                 } else {
                     TmdbBridge.searchTmdbId(
-                        client = DohDns.metadataClient,
+                        client = metadataClient,
                         title = cleanTitle,
                         year = year,
                         isTv = isTv
@@ -696,7 +766,7 @@ open class ProviderRepository(
 
                 var enriched = if (!tmdbId.isNullOrBlank()) {
                     TmdbBridge.fetchEnrichedDetails(
-                        client = DohDns.metadataClient,
+                        client = metadataClient,
                         tmdbId = tmdbId,
                         isTv = isTv,
                         providerName = targetName ?: "unknown"
@@ -707,7 +777,7 @@ open class ProviderRepository(
                 // fall back to searchTmdbId by title and year!
                 if (enriched == null) {
                     val searchedId = TmdbBridge.searchTmdbId(
-                        client = DohDns.metadataClient,
+                        client = metadataClient,
                         title = cleanTitle,
                         year = year,
                         isTv = isTv
@@ -715,7 +785,7 @@ open class ProviderRepository(
                     if (!searchedId.isNullOrBlank() && searchedId != tmdbId) {
                         tmdbId = searchedId
                         enriched = TmdbBridge.fetchEnrichedDetails(
-                            client = DohDns.metadataClient,
+                            client = metadataClient,
                             tmdbId = searchedId,
                             isTv = isTv,
                             providerName = targetName ?: "unknown"
@@ -725,43 +795,72 @@ open class ProviderRepository(
 
                 if (enriched != null) {
                     val safeTmdbId = enriched.tmdbId.ifBlank { tmdbId ?: rawDetail.id }
-                    // Bridge episodes with TMDB metadata & thumbnails
+                    // Bridge episodes with TMDB metadata & thumbnails (lazy single-season fetch + placeholders)
                     val episodes: List<EpisodeItem> = if (isTv && enriched.seasonNumbers.isNotEmpty()) {
                         try {
-                            val seasonsMap = TmdbBridge.fetchTmdbSeasons(
-                                client = DohDns.metadataClient,
-                                tmdbId = safeTmdbId,
-                                seasons = enriched.seasonNumbers
-                            )
+                            val targetSeason = preferredSeason?.takeIf { it in enriched.seasonNumbers }
+                                ?: if (1 in enriched.seasonNumbers) 1 else enriched.seasonNumbers.firstOrNull()
+                            val seasonsMap = if (targetSeason != null) {
+                                TmdbBridge.fetchTmdbSeasons(
+                                    client = metadataClient,
+                                    tmdbId = safeTmdbId,
+                                    seasons = listOf(targetSeason)
+                                )
+                            } else emptyMap()
                             if (rawDetail.episodes.size > 1 && rawDetail.episodes.any { it.episodeNumber > 1 }) {
-                                // Enrich existing scraped episodes with canonical TMDB stills, titles, and overviews
+                                // Enrich existing scraped episodes whose season is fetched or cached
                                 rawDetail.episodes.map { ep ->
-                                    val epDetail = seasonsMap[ep.seasonNumber]?.get(ep.episodeNumber)
-                                    ep.copy(
-                                        title = epDetail?.name?.ifBlank { ep.title } ?: ep.title,
-                                        thumbnail = epDetail?.stillUrl ?: ep.thumbnail ?: enriched.backdropUrl,
-                                        description = epDetail?.overview ?: ep.description ?: enriched.synopsis,
-                                        duration = epDetail?.duration ?: ep.duration
-                                    )
+                                    val epMap = seasonsMap[ep.seasonNumber]
+                                        ?: TmdbBridge.getCachedSeason(safeTmdbId, ep.seasonNumber)
+                                    val epDetail = epMap?.get(ep.episodeNumber)
+                                    if (epDetail != null) {
+                                        ep.copy(
+                                            title = epDetail.name.ifBlank { ep.title },
+                                            thumbnail = epDetail.stillUrl ?: ep.thumbnail ?: enriched.backdropUrl,
+                                            description = epDetail.overview ?: ep.description ?: enriched.synopsis,
+                                            duration = epDetail.duration ?: ep.duration
+                                        )
+                                    } else {
+                                        ep
+                                    }
                                 }
                             } else {
                                 // Scraped page had only batch pack or single dummy ep; populate full episodic list from TMDB
                                 val baseData = rawDetail.episodes.firstOrNull()?.data ?: rawDetail.url.ifBlank { rawDetail.id }
                                 val generated = mutableListOf<EpisodeItem>()
-                                for ((sNum, eps) in seasonsMap) {
-                                    for ((eNum, epDetail) in eps) {
-                                        generated.add(
-                                            EpisodeItem(
-                                                id = "${rawDetail.id}_${sNum}_$eNum",
-                                                title = epDetail.name.ifBlank { "Episode $eNum" },
-                                                seasonNumber = sNum,
-                                                episodeNumber = eNum,
-                                                data = "$baseData?season=$sNum&episode=$eNum",
-                                                thumbnail = epDetail.stillUrl ?: enriched.backdropUrl,
-                                                description = epDetail.overview ?: enriched.synopsis,
-                                                duration = epDetail.duration
+                                for (sNum in enriched.seasonNumbers.sorted()) {
+                                    val seasonEpisodes = seasonsMap[sNum] ?: TmdbBridge.getCachedSeason(safeTmdbId, sNum)
+                                    if (!seasonEpisodes.isNullOrEmpty()) {
+                                        for ((eNum, epDetail) in seasonEpisodes.entries.sortedBy { it.key }) {
+                                            generated.add(
+                                                EpisodeItem(
+                                                    id = "${rawDetail.id}_${sNum}_$eNum",
+                                                    title = epDetail.name.ifBlank { "Episode $eNum" },
+                                                    seasonNumber = sNum,
+                                                    episodeNumber = eNum,
+                                                    data = "$baseData?season=$sNum&episode=$eNum",
+                                                    thumbnail = epDetail.stillUrl ?: enriched.backdropUrl,
+                                                    description = epDetail.overview ?: enriched.synopsis,
+                                                    duration = epDetail.duration
+                                                )
                                             )
-                                        )
+                                        }
+                                    } else {
+                                        val epCount = (enriched.seasonEpisodeCounts[sNum] ?: 1).coerceAtLeast(1)
+                                        for (eNum in 1..epCount) {
+                                            generated.add(
+                                                EpisodeItem(
+                                                    id = "${rawDetail.id}_${sNum}_$eNum",
+                                                    title = "Episode $eNum",
+                                                    seasonNumber = sNum,
+                                                    episodeNumber = eNum,
+                                                    data = "$baseData?season=$sNum&episode=$eNum",
+                                                    thumbnail = enriched.backdropUrl,
+                                                    description = null,
+                                                    duration = null
+                                                )
+                                            )
+                                        }
                                     }
                                 }
                                 if (generated.isNotEmpty()) generated else rawDetail.episodes
@@ -819,7 +918,8 @@ open class ProviderRepository(
         type: MediaType = MediaType.MOVIE,
         providerName: String? = null,
         fallbackTitle: String? = null,
-        fallbackPosterUrl: String? = null
+        fallbackPosterUrl: String? = null,
+        preferredSeason: Int? = null
     ): MediaDetail {
         val dummy = MediaItem(
             id = mediaId,
@@ -829,7 +929,121 @@ open class ProviderRepository(
             type = type,
             provider = providerName
         )
-        return getDetails(dummy, providerName, fallbackTitle, fallbackPosterUrl)
+        return getDetails(dummy, providerName, fallbackTitle, fallbackPosterUrl, preferredSeason)
+    }
+
+    /**
+     * Checks whether [seasonNumber] for [detail] already has real episode metadata cached or populated.
+     */
+    fun isSeasonLoaded(detail: MediaDetail, seasonNumber: Int): Boolean {
+        val cleanId = detail.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").substringBefore(':').substringBefore('/').trim()
+        val resolvedCachedId = if (cleanId.isNotEmpty() && cleanId.all { it.isDigit() }) {
+            cleanId
+        } else {
+            detail.imdbId?.let { TmdbBridge.getCachedEnrichedDetails(it, isTv = true)?.tmdbId } ?: cleanId
+        }
+        if (TmdbBridge.getCachedSeason(resolvedCachedId, seasonNumber) != null ||
+            TmdbBridge.getCachedSeason(cleanId, seasonNumber) != null
+        ) {
+            return true
+        }
+        return detail.episodes.any { ep ->
+            ep.seasonNumber == seasonNumber && (
+                !ep.description.isNullOrBlank() ||
+                    (ep.title.isNotBlank() && ep.title != "Episode ${ep.episodeNumber}")
+                )
+        }
+    }
+
+    /**
+     * Lazily fetches TMDB episode metadata for [seasonNumber] and merges it into [detail].
+     */
+    suspend fun loadSeasonEpisodes(
+        detail: MediaDetail,
+        seasonNumber: Int
+    ): MediaDetail = withContext(Dispatchers.IO) {
+        if (seasonNumber <= 0) return@withContext detail
+        if (detail.type != MediaType.TV_SERIES && detail.type != MediaType.ANIME) return@withContext detail
+
+        val metadataClient = metadataClientFactory()
+        val cleanId = detail.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").substringBefore(':').substringBefore('/').trim()
+        val numericTmdbId = if (cleanId.isNotEmpty() && cleanId.all { it.isDigit() }) {
+            cleanId
+        } else {
+            val imdbCandidate = detail.imdbId?.trim()?.takeIf { it.startsWith("tt") }
+                ?: cleanId.takeIf { it.startsWith("tt") }
+            if (!imdbCandidate.isNullOrBlank()) {
+                TmdbBridge.getCachedEnrichedDetails(imdbCandidate, isTv = true)?.tmdbId
+                    ?.takeIf { it.isNotBlank() && it.all { c -> c.isDigit() } }
+                    ?: if (!TmdbBridge.isQuotaLimited()) {
+                        TmdbBridge.findTmdbIdByImdb(metadataClient, imdbCandidate, isTv = true)
+                    } else null
+            } else null
+        }
+
+        if (numericTmdbId.isNullOrBlank()) return@withContext detail
+
+        val seasonsMap = TmdbBridge.fetchTmdbSeasons(metadataClient, numericTmdbId, listOf(seasonNumber))
+        val epMap = seasonsMap[seasonNumber] ?: return@withContext detail
+        if (epMap.isEmpty()) return@withContext detail
+
+        val existingForSeason = detail.episodes.filter { it.seasonNumber == seasonNumber }
+        val updatedEpisodes = if (existingForSeason.isNotEmpty()) {
+            val existingEpNums = existingForSeason.map { it.episodeNumber }.toSet()
+            val mapped = detail.episodes.map { ep ->
+                if (ep.seasonNumber == seasonNumber) {
+                    val epDetail = epMap[ep.episodeNumber]
+                    if (epDetail != null) {
+                        ep.copy(
+                            title = epDetail.name.ifBlank { ep.title },
+                            thumbnail = epDetail.stillUrl ?: ep.thumbnail,
+                            description = epDetail.overview ?: ep.description,
+                            duration = epDetail.duration ?: ep.duration
+                        )
+                    } else {
+                        ep
+                    }
+                } else {
+                    ep
+                }
+            }
+            val extra = epMap.entries
+                .filter { it.key !in existingEpNums }
+                .sortedBy { it.key }
+                .map { (eNum, epDetail) ->
+                    EpisodeItem(
+                        id = "$numericTmdbId:$seasonNumber:$eNum",
+                        title = epDetail.name.ifBlank { "Episode $eNum" },
+                        seasonNumber = seasonNumber,
+                        episodeNumber = eNum,
+                        data = "$numericTmdbId:$seasonNumber:$eNum",
+                        thumbnail = epDetail.stillUrl ?: detail.backdropUrl,
+                        description = epDetail.overview,
+                        duration = epDetail.duration
+                    )
+                }
+            mapped + extra
+        } else {
+            val generated = epMap.entries
+                .sortedBy { it.key }
+                .map { (eNum, epDetail) ->
+                    EpisodeItem(
+                        id = "$numericTmdbId:$seasonNumber:$eNum",
+                        title = epDetail.name.ifBlank { "Episode $eNum" },
+                        seasonNumber = seasonNumber,
+                        episodeNumber = eNum,
+                        data = "$numericTmdbId:$seasonNumber:$eNum",
+                        thumbnail = epDetail.stillUrl ?: detail.backdropUrl,
+                        description = epDetail.overview,
+                        duration = epDetail.duration
+                    )
+                }
+            detail.episodes + generated
+        }
+
+        detail.copy(
+            episodes = updatedEpisodes.sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+        )
     }
 
     /**
@@ -1110,18 +1324,19 @@ open class ProviderRepository(
 
         // Fallback to TMDB Bridge
         try {
+            val metadataClient = metadataClientFactory()
             val isTv = mediaItem.type == MediaType.TV_SERIES || mediaItem.type == MediaType.ANIME
             val cleanId = mediaItem.id.removePrefix("tmdb:").removePrefix("tmdb/").trim()
             val tmdbId = if (cleanId.all { it.isDigit() } && cleanId.isNotEmpty()) {
                 cleanId
             } else if (cleanId.startsWith("tt")) {
-                TmdbBridge.findTmdbIdByImdb(DohDns.metadataClient, cleanId, isTv)
+                TmdbBridge.findTmdbIdByImdb(metadataClient, cleanId, isTv)
             } else {
                 val clean = cleanReleaseTitle(mediaItem.title)
-                TmdbBridge.searchTmdbId(DohDns.metadataClient, clean, mediaItem.year, isTv)
+                TmdbBridge.searchTmdbId(metadataClient, clean, mediaItem.year, isTv)
             }
             if (!tmdbId.isNullOrBlank()) {
-                val logo = TmdbBridge.resolveLogo(DohDns.metadataClient, tmdbId, isTv)
+                val logo = TmdbBridge.resolveLogo(metadataClient, tmdbId, isTv)
                 if (!logo.isNullOrBlank()) return@withContext logo
             }
         } catch (_: Throwable) {}
@@ -1138,42 +1353,22 @@ open class ProviderRepository(
         val targetPlugin = targetName?.let { registry.getPlugin(it) } ?: registry.activePlugin.value
         var currentItem = mediaItem
 
+        val metadataClient = metadataClientFactory()
         val isTv = currentItem.type == MediaType.TV_SERIES || currentItem.type == MediaType.ANIME
         val cleanId = currentItem.id.removePrefix("tmdb:").removePrefix("tmdb/").trim()
         val tmdbId = if (cleanId.all { it.isDigit() } && cleanId.isNotEmpty()) {
             cleanId
         } else if (cleanId.startsWith("tt")) {
-            TmdbBridge.findTmdbIdByImdb(DohDns.metadataClient, cleanId, isTv)
+            TmdbBridge.findTmdbIdByImdb(metadataClient, cleanId, isTv)
         } else {
             val clean = cleanReleaseTitle(currentItem.title)
-            TmdbBridge.searchTmdbId(DohDns.metadataClient, clean, currentItem.year, isTv)
+            TmdbBridge.searchTmdbId(metadataClient, clean, currentItem.year, isTv)
         }
 
-        // 1. Immediately fetch transparent clear logo from TMDB images cache or endpoint (<100ms)
-        if (currentItem.logoUrl.isNullOrBlank() && !tmdbId.isNullOrBlank()) {
-            try {
-                val directLogo = TmdbBridge.resolveLogo(DohDns.metadataClient, tmdbId, isTv)
-                if (!directLogo.isNullOrBlank()) {
-                    currentItem = currentItem.copy(logoUrl = directLogo)
-                }
-            } catch (_: Throwable) {}
-        }
-
-        // 2. Fallback to plugin resolveLogo if needed
-        if (currentItem.logoUrl.isNullOrBlank()) {
-            try {
-                val logo = targetPlugin.resolveLogo(currentItem)
-                val isBogusMetahub = logo?.contains(Regex("""metahub\.space/logo/medium/\d+/img\.png""")) == true
-                if (!logo.isNullOrBlank() && !isBogusMetahub) {
-                    currentItem = currentItem.copy(logoUrl = logo)
-                }
-            } catch (_: Throwable) {}
-        }
-
-        // 3. Enrich additional metadata (rating, year) if missing
+        // 1. Enrich metadata & clear logo in a single TMDB call (append_to_response includes images)
         if (!tmdbId.isNullOrBlank()) {
             try {
-                val enriched = TmdbBridge.fetchEnrichedDetails(DohDns.metadataClient, tmdbId, isTv, targetPlugin.name)
+                val enriched = TmdbBridge.fetchEnrichedDetails(metadataClient, tmdbId, isTv, targetPlugin.name)
                 if (enriched != null) {
                     val currentPoster = currentItem.posterUrl
                     val upgradedPoster = if (!currentPoster.isNullOrBlank()) {
@@ -1197,6 +1392,17 @@ open class ProviderRepository(
                         backdropUrl = upgradedBackdrop,
                         genres = if (currentItem.genres.isEmpty()) enriched.genres else currentItem.genres
                     )
+                }
+            } catch (_: Throwable) {}
+        }
+
+        // 2. Fallback to plugin resolveLogo only if logoUrl is still blank
+        if (currentItem.logoUrl.isNullOrBlank()) {
+            try {
+                val logo = targetPlugin.resolveLogo(currentItem)
+                val isBogusMetahub = logo?.contains(Regex("""metahub\.space/logo/medium/\d+/img\.png""")) == true
+                if (!logo.isNullOrBlank() && !isBogusMetahub) {
+                    currentItem = currentItem.copy(logoUrl = logo)
                 }
             } catch (_: Throwable) {}
         }

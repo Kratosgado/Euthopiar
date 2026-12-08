@@ -17,7 +17,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -85,6 +91,26 @@ fun PosterCard(
                 .clip(cardShape)
                 .background(SurfaceLow)
                 .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, cardShape)
+                .drawWithCache {
+                    val outline = cardShape.createOutline(size, layoutDirection, this)
+                    val path = Path().apply { addOutline(outline) }
+                    val strokePx = 0.85.dp.toPx()
+                    val topCatchlight = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.13f),
+                        0.26f to Color.White.copy(alpha = 0.02f),
+                        1.0f to Color.Transparent
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        clipPath(path) {
+                            drawPath(
+                                path = path,
+                                brush = topCatchlight,
+                                style = Stroke(width = strokePx * 2f)
+                            )
+                        }
+                    }
+                }
         ) {
             AppAsyncImage(
                 model = posterUrl,

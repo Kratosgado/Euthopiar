@@ -618,11 +618,12 @@ class ConfigurationBackupManager(private val context: Context) {
                 }
             }
 
-            // 10. Synchronize Content Region Preset in TmdbBridge
+            // 10. Synchronize Content Region Presets in TmdbBridge
+            val restoredPresetListRaw = jsonPrefs?.optString("content_region_presets", "")
             val restoredPresetId = jsonPrefs?.optString("content_region_preset", "")
-            if (!restoredPresetId.isNullOrBlank()) {
-                val preset = ContentRegionPreset.fromId(restoredPresetId)
-                TmdbBridge.activeRegionPreset = preset
+            if (!restoredPresetListRaw.isNullOrBlank() || !restoredPresetId.isNullOrBlank()) {
+                val presets = ContentRegionPreset.parseList(restoredPresetListRaw, restoredPresetId)
+                TmdbBridge.activeRegionPresets = presets
                 TmdbBridge.clearHomeCatalogCache()
             }
 

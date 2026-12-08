@@ -3,6 +3,7 @@ package com.euthopiar.core.model
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
+@Serializable
 enum class MediaType { MOVIE, TV_SERIES, ANIME, LIVE_TV }
 
 @Serializable

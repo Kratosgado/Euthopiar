@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -50,15 +48,18 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.window.DialogProperties
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.profile.ProfileRepository
 import com.euthopiar.data.profile.UserProfile
+import com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals
+import com.euthopiar.ui.components.RegisterInWindowGlassOverlay
+import com.euthopiar.ui.components.rememberWindowSafeGlassOverlayHost
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
@@ -68,11 +69,14 @@ import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeDialog
-import com.euthopiar.ui.theme.ShapeM
+import com.euthopiar.ui.theme.ShapeFull
+import com.euthopiar.ui.theme.ShapeL
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.euthopiarGlassCard
 import com.euthopiar.ui.theme.glassElevationShadow
@@ -92,6 +96,7 @@ fun QuickProfileSwitcherDialog(
 ) {
     val profiles by ProfileRepository.profiles.collectAsState()
     val activeProfileId by ProfileRepository.activeProfileId.collectAsState()
+    val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
 
     var pendingUnlockProfile by remember { mutableStateOf<UserProfile?>(null) }
     val reduceMotion = LocalReduceMotion.current
@@ -134,12 +139,7 @@ fun QuickProfileSwitcherDialog(
     val cardScale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animVal
     val cardTranslationY = if (reduceMotion) 0f else (1f - animVal) * (if (isLiquidGlass) 28f else 24f)
 
-    Dialog(
-        onDismissRequest = { animateDismiss { onDismissRequest() } },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        com.euthopiar.ui.components.RegisterSeparateOverlayWindow()
-        ApplyWindowBlurEffect(dismissing = isClosing)
+    val renderSwitcherBody: @Composable (HazeState?) -> Unit = { activeHaze ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -172,7 +172,8 @@ fun QuickProfileSwitcherDialog(
                     )
                     .euthopiarGlassCard(
                         shape = ShapeDialog,
-                        hazeState = hazeState
+                        hazeState = activeHaze ?: hazeState,
+                        useSpecularBrush = true
                     )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -214,8 +215,9 @@ fun QuickProfileSwitcherDialog(
                         Box(
                             modifier = Modifier
                                 .size(Dimens.minTouchTarget)
-                                .pressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                .adaptiveGlassPressable(
+                                    liquidSwellScale = 1.08f,
+                                    frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
                                     role = Role.Button,
                                     onClickLabel = "Close",
                                     onClick = { animateDismiss { onDismissRequest() } }
@@ -249,18 +251,38 @@ fun QuickProfileSwitcherDialog(
                             .padding(horizontal = Dimens.spacing24, vertical = Dimens.spacing20),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing16),
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            items(profiles, key = { it.id }) { item ->
+                            profiles.forEach { item ->
                                 val isActive = item.id == activeProfileId
+                                val rawBannerKey = item.equippedPixelBannerKey()
+                                val hasUnlockedBanner = !rawBannerKey.isNullOrBlank() &&
+                                    entitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, rawBannerKey)
+                                val resolvedBanner = remember(rawBannerKey, hasUnlockedBanner) {
+                                    if (hasUnlockedBanner) {
+                                        com.euthopiar.data.gifts.PixelArtCatalog.resolveBanner(rawBannerKey!!)
+                                    } else {
+                                        null
+                                    }
+                                }
 
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                Box(
                                     modifier = Modifier
-                                        .width(76.dp)
-                                        .clip(ShapeM)
+                                        .fillMaxWidth()
+                                        .height(68.dp)
+                                        .clip(ShapeL)
+                                        .background(if (isActive) EuthopiarColors.SurfaceHigh else EuthopiarColors.SurfaceSubtle)
+                                        .border(
+                                            width = if (isActive) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                            color = when {
+                                                isActive -> Color.White
+                                                hasUnlockedBanner -> GoldAccent.copy(alpha = 0.35f)
+                                                else -> EuthopiarGlassTokens.HairlineBorder
+                                            },
+                                            shape = ShapeL,
+                                        )
                                         .pressable(
                                             scaleDown = EuthopiarMotionTokens.PressScaleLarge,
                                             role = Role.Tab,
@@ -278,63 +300,150 @@ fun QuickProfileSwitcherDialog(
                                                 } else {
                                                     animateDismiss { onDismissRequest() }
                                                 }
-                                            }
+                                            },
                                         )
-                                        .padding(vertical = Dimens.spacing8)
                                         .semantics {
                                             this.role = Role.Tab
                                             this.selected = isActive
                                         }
-                                        .tvFocusable(shape = ShapeM),
+                                        .tvFocusable(shape = ShapeL),
                                 ) {
-                                    Box(contentAlignment = Alignment.BottomEnd) {
+                                    if (hasUnlockedBanner) {
+                                        com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                                            bannerKey = rawBannerKey,
+                                            animate = isActive,
+                                            topScrimAlpha = 0.22f,
+                                            bottomScrimAlpha = 0.62f,
+                                            horizontalLeftScrimAlpha = 0.74f,
+                                            showBottomAccentHairline = isActive,
+                                            modifier = Modifier.matchParentSize(),
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         AvatarWithThinRing(
                                             avatarId = item.avatarId,
-                                            avatarSize = Dimens.spacing56,
-                                            ringGap = Dimens.spacing2,
+                                            avatarSize = 44.dp,
+                                            ringGap = 2.dp,
+                                            ringBorderWidth = if (isActive) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                            ringColor = if (item.avatarId.startsWith("gift:")) {
+                                                GoldAccent.copy(alpha = 0.65f)
+                                            } else {
+                                                Color.White.copy(alpha = 0.28f)
+                                            },
                                             isSelected = isActive,
-                                            showSelectedCheck = false
+                                            showSelectedCheck = false,
                                         )
-                                        if (item.isPinLocked) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(Dimens.spacing16)
-                                                    .aspectRatio(1f)
-                                                    .clip(CircleShape)
-                                                    .background(EuthopiarColors.Background)
-                                                    .border(EuthopiarGlassTokens.HairlineWidth, Color.White.copy(alpha = 0.25f), CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Lock,
-                                                    contentDescription = "PIN",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(10.dp),
+
+                                        Spacer(modifier = Modifier.width(12.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = item.name,
+                                                style = TextStyle(
+                                                    fontFamily = AppFontFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 15.sp,
+                                                    color = if (isActive) Color.White else EuthopiarColors.TextWhite88,
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            if (resolvedBanner != null) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(5.dp)
+                                                            .clip(CircleShape)
+                                                            .background(GoldAccent),
+                                                    )
+                                                    Text(
+                                                        text = resolvedBanner.title,
+                                                        style = AppGlassTypography.caption.copy(
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = EuthopiarColors.TextWhite82,
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = if (item.isKids) "Kids profile" else item.type.displayName,
+                                                    style = AppGlassTypography.caption.copy(
+                                                        fontSize = 11.sp,
+                                                        color = EuthopiarColors.TextWhite54,
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
                                                 )
                                             }
                                         }
-                                    }
 
-                                    Spacer(modifier = Modifier.height(Dimens.spacing8))
-
-                                    Text(
-                                        text = item.name,
-                                        style = TextStyle(
-                                            fontFamily = AppFontFamily,
-                                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                            fontSize = 12.sp,
-                                            color = if (isActive) Color.White else EuthopiarColors.TextWhite54,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    val bannerKey = item.equippedPixelBannerKey()
-                                    if (!bannerKey.isNullOrBlank()) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        com.euthopiar.ui.gifts.PixelSceneBadgeChip(
-                                            bannerKey = bannerKey,
-                                        )
+                                        if (item.isPinLocked || isActive) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (item.isPinLocked) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .background(Color.Black.copy(alpha = 0.52f))
+                                                            .border(
+                                                                EuthopiarGlassTokens.HairlineWidth,
+                                                                EuthopiarGlassTokens.HairlineBorder,
+                                                                CircleShape,
+                                                            ),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Lock,
+                                                            contentDescription = "PIN",
+                                                            tint = EuthopiarColors.TextWhite82,
+                                                            modifier = Modifier.size(13.dp),
+                                                        )
+                                                    }
+                                                }
+                                                if (isActive) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .clip(ShapeFull)
+                                                            .background(Color.Black.copy(alpha = 0.56f))
+                                                            .border(
+                                                                EuthopiarGlassTokens.HairlineWidth,
+                                                                Color.White.copy(alpha = 0.26f),
+                                                                ShapeFull,
+                                                            )
+                                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            text = "Active",
+                                                            style = TextStyle(
+                                                                fontFamily = AppFontFamily,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                fontSize = 10.sp,
+                                                                color = Color.White,
+                                                            ),
+                                                            maxLines = 1,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -346,8 +455,9 @@ fun QuickProfileSwitcherDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(Dimens.buttonHeight)
-                                .pressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                                .adaptiveGlassPressable(
+                                    liquidSwellScale = 1.03f,
+                                    frostedScaleDown = EuthopiarMotionTokens.PressScaleLarge,
                                     role = Role.Button,
                                     onClick = {
                                         animateDismiss {
@@ -357,7 +467,7 @@ fun QuickProfileSwitcherDialog(
                                     }
                                 )
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(if (isLiquidGlass) Color.White.copy(alpha = 0.95f) else Color.White)
                                 .tvFocusable(shape = CircleShape, onClick = {
                                     animateDismiss {
                                         onDismissRequest()
@@ -387,6 +497,30 @@ fun QuickProfileSwitcherDialog(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    val overlayHost = rememberWindowSafeGlassOverlayHost()
+    val overlayKey = remember { Any() }
+
+    if (overlayHost != null) {
+        BackHandler { animateDismiss { onDismissRequest() } }
+        RegisterInWindowGlassOverlay(
+            host = overlayHost,
+            key = overlayKey,
+            visible = true
+        ) { hostHaze ->
+            renderSwitcherBody(hostHaze)
+        }
+    } else {
+        Dialog(
+            onDismissRequest = { animateDismiss { onDismissRequest() } },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            IsolateSeparateWindowOverlayLocals {
+                ApplyWindowBlurEffect(dismissing = isClosing)
+                renderSwitcherBody(null)
             }
         }
     }

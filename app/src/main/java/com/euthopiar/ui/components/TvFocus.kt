@@ -65,6 +65,7 @@ fun Modifier.tvFocusable(
         )
         .focusable(enabled = enabled)
         .graphicsLayer {
+            clip = false
             scaleX = scale
             scaleY = scale
         }

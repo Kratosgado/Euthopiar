@@ -62,6 +62,7 @@ import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarHeaderHazeTokens
 import com.euthopiar.ui.theme.EuthopiarHeaderTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.LiquidBackdropController
 import com.euthopiar.ui.theme.LiquidGlassBackdropLayer
 import com.euthopiar.ui.theme.LiquidGlassPreset
@@ -70,6 +71,7 @@ import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.ShapeFull
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.adaptiveGlassSurface
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.animateHeaderVisibilityProgress
@@ -200,13 +202,13 @@ fun BoxScope.EuthopiarHeaderBackdrop(
             if (!pixelBannerKey.isNullOrBlank()) {
                 com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
                     bannerKey = pixelBannerKey,
-                    topScrimAlpha = 0.14f,
-                    bottomScrimAlpha = 0.34f,
-                    horizontalLeftScrimAlpha = 0.36f,
-                    showBottomAccentHairline = false,
+                    topScrimAlpha = 0.56f,
+                    bottomScrimAlpha = 0.36f,
+                    horizontalLeftScrimAlpha = 0.78f,
+                    showBottomAccentHairline = true,
                     modifier = Modifier
                         .matchParentSize()
-                        .graphicsLayer { alpha = 0.78f }
+                        .graphicsLayer { alpha = 0.46f }
                 )
             }
             if (!canUseHeaderLiquidGpu) {
@@ -450,6 +452,13 @@ fun TopHeaderBar(
                     }
                 }
 
+                val headerEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
+                val hasCollectorLook = (activeProfile.avatarId.startsWith("gift:") &&
+                    headerEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, activeProfile.avatarId)) ||
+                    (activeProfile.equippedPixelBannerKey()?.let { key ->
+                        headerEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, key)
+                    } == true)
+
                 HeaderGlassActionButton(
                     onClickLabel = "Profile: ${activeProfile.name}",
                     onClick = { showProfileSheet = true },
@@ -470,8 +479,8 @@ fun TopHeaderBar(
                                 scaleBoost = 0.05f,
                                 reduceMotion = reduceMotion
                             ),
-                        borderColor = Color.Transparent,
-                        borderWidth = 0.dp,
+                        borderColor = if (hasCollectorLook) GoldAccent.copy(alpha = 0.72f) else Color.Transparent,
+                        borderWidth = if (hasCollectorLook) 1.25.dp else 0.dp,
                         contentDescription = "Profile: ${activeProfile.name}"
                     )
                 }
@@ -541,17 +550,19 @@ fun HeaderGlassActionButton(
             },
             pressProgress = pressProgress,
             isAmoled = isAmoled,
-            touchPointNormalized = pressState.touchNormalized
+            touchPointNormalized = pressState.touchNormalized,
+            pressState = pressState
         )
 
     Box(
         modifier = modifier
             .size(Dimens.minTouchTarget)
             .aspectRatio(1f)
-            .liquidGlassPressable(
+            .adaptiveGlassPressable(
                 pressState = pressState,
                 enabled = enabled,
-                swellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
                 onClickLabel = onClickLabel,
                 onClick = onClick
             )

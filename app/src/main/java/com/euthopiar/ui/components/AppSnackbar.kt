@@ -164,7 +164,7 @@ fun AppSnackbar(
                 blurRadius = EuthopiarGlassTokens.BlurRadiusCompact,
                 useSpecularBrush = true,
                 cornerRadius = 16.dp,
-                useLiveRefraction = false,
+                useLiveRefraction = true,
                 surfaceRole = GlassSurfaceRole.COMPACT_PILL
             )
             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12)
@@ -189,7 +189,9 @@ fun AppSnackbar(
                 modifier = Modifier
                     .clip(ShapeS)
                     .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
-                    .pressable(
+                    .adaptiveGlassPressable(
+                        liquidSwellScale = 1.04f,
+                        frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
                         role = Role.Button,
                         onClickLabel = snackbarData.actionLabel
                     ) {

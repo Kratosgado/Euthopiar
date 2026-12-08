@@ -36,6 +36,7 @@ android {
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${localProperties.getProperty("GOOGLE_WEB_CLIENT_ID", "")}\"")
         buildConfigField("String", "GIFT_RECEIPT_PUBLIC_KEY", "\"${localProperties.getProperty("GIFT_RECEIPT_PUBLIC_KEY", "")}\"")
         buildConfigField("String", "GIFT_WORKER_BASE_URL", "\"${localProperties.getProperty("GIFT_WORKER_BASE_URL", "https://euthopiar-gifts.sehgalvansh716.workers.dev")}\"")
+        buildConfigField("String", "STATIC_CATALOG_BASE_URL", "\"${localProperties.getProperty("STATIC_CATALOG_BASE_URL", "https://thearcreactorguy.github.io/Euthopiar-Catalogs")}\"")
     }
 
     buildFeatures {

@@ -109,23 +109,25 @@ object EuthopiarLiquidGlassTokens {
     const val CrystalNoiseFactor: Float = 0f
     val OverlayCrystalBlurRadius: Dp = 8.dp
 
-    // Dedicated Apple Modal / Dialog Liquid Glass tokens (rich smoked crystal with high legibility)
-    val DialogCrystalBlurRadius: Dp = 26.dp
-    const val DialogCrystalNoiseFactor: Float = 0.008f
-    const val DialogScrimAlpha: Float = 0.54f
+    // Dedicated Apple Modal / Dialog Liquid Glass tokens (crisp optical crystal clearly distinct from Frosted Haze)
+    val DialogCrystalBlurRadius: Dp = 16.dp
+    const val DialogCrystalNoiseFactor: Float = 0f
+    const val DialogScrimAlpha: Float = 0.48f
     val DialogScrimTint: Color = Color(0xFF04060B)
-    const val DialogOverlayLiftAlpha: Float = 0.10f
-    const val DialogBodyGlazeDarkAlpha: Float = 0.54f
-    const val DialogBodyGlazeAmoledAlpha: Float = 0.62f
-    const val DialogWindowFillDarkAlpha: Float = 0.68f
-    const val DialogWindowFillAmoledAlpha: Float = 0.74f
-    const val DialogRimTopLeftDark: Float = 0.42f
-    const val DialogRimTopLeftAmoled: Float = 0.36f
-    const val DialogRimSideAlpha: Float = 0.11f
-    const val DialogRimBottomRightDark: Float = 0.24f
-    const val DialogRimBottomRightAmoled: Float = 0.20f
-    const val DialogInnerTopLipAlpha: Float = 0.16f
-    const val DialogDomeTopAlpha: Float = 0.045f
+    const val DialogOverlayLiftAlpha: Float = 0.16f
+    const val DialogBodyGlazeDarkAlpha: Float = 0.38f
+    const val DialogBodyGlazeAmoledAlpha: Float = 0.48f
+    const val DialogWindowFillDarkAlpha: Float = 0.48f
+    const val DialogWindowFillAmoledAlpha: Float = 0.56f
+    const val SheetWindowFillDarkAlpha: Float = 0.42f
+    const val SheetWindowFillAmoledAlpha: Float = 0.50f
+    const val DialogRimTopLeftDark: Float = 0.64f
+    const val DialogRimTopLeftAmoled: Float = 0.54f
+    const val DialogRimSideAlpha: Float = 0.18f
+    const val DialogRimBottomRightDark: Float = 0.44f
+    const val DialogRimBottomRightAmoled: Float = 0.36f
+    const val DialogInnerTopLipAlpha: Float = 0.24f
+    const val DialogDomeTopAlpha: Float = 0.06f
 
     // API 31–32 / Disabled Fallback Haze (preserves Apple clarity when AGSL unavailable)
     val FallbackHazeTint: Color = Color(0xFF0E1016).copy(alpha = 0.38f)
@@ -178,6 +180,14 @@ object EuthopiarLiquidGlassTokens {
             }
         )
     )
+
+    fun sheetWindowFill(isAmoled: Boolean, blurEnabled: Boolean): Color =
+        if (blurEnabled) {
+            if (isAmoled) Color(0xFF0A0D14).copy(alpha = SheetWindowFillAmoledAlpha)
+            else Color(0xFF121622).copy(alpha = SheetWindowFillDarkAlpha)
+        } else {
+            if (isAmoled) EuthopiarColors.GlassFallbackAmoled else EuthopiarColors.GlassFallbackDark
+        }
 
     fun dialogWindowFill(isAmoled: Boolean, blurEnabled: Boolean): Color =
         if (blurEnabled) {

@@ -37,11 +37,15 @@ import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.SurfaceMid
 import com.euthopiar.ui.theme.TextPrimary
 import com.euthopiar.ui.theme.isLowEndHardware
+import com.euthopiar.ui.theme.adaptiveGlassPressable
+import com.euthopiar.ui.theme.animateLiquidPressProgress
+import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.LocalLiquidLightState
 import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
-import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -67,6 +71,12 @@ fun SecondaryButton(
     val isAmoled = LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     val isLowEnd = remember(context) { context.isLowEndHardware() }
+    val pressState = rememberLiquidPressState()
+    val pressProgress = animateLiquidPressProgress(
+        isPressed = pressState.isPressed,
+        enabled = enabled && isLiquidGlass
+    )
+    val lightState = LocalLiquidLightState.current
     val canBlur = hazeState != null && uiBlurEnabled && !isLowEnd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val backgroundModifier = if (hazeState != null) {
         (if (canBlur) {
@@ -80,7 +90,8 @@ fun SecondaryButton(
                 tints = if (isLiquidGlass) {
                     EuthopiarLiquidGlassTokens.crystalHazeTints(
                         isAmoled = isAmoled,
-                        variant = LiquidGlassVariant.DARK_CRYSTAL
+                        variant = LiquidGlassVariant.DARK_CRYSTAL,
+                        pressProgress = pressProgress
                     )
                 } else {
                     GlassDefaults.appleChromeTints(
@@ -98,7 +109,10 @@ fun SecondaryButton(
                 if (isLiquidGlass) {
                     Modifier.liquidGlassButtonEdgeOverlay(
                         shape = ShapeFull,
-                        isAmoled = isAmoled
+                        isAmoled = isAmoled,
+                        pressProgress = pressProgress,
+                        touchNormalized = pressState.touchNormalized,
+                        lightState = lightState
                     )
                 } else {
                     Modifier.appleFrostedEdgeIllumination(
@@ -110,6 +124,16 @@ fun SecondaryButton(
                     )
                 }
             )
+    } else if (isLiquidGlass) {
+        Modifier
+            .background(SurfaceMid)
+            .liquidGlassButtonEdgeOverlay(
+                shape = ShapeFull,
+                isAmoled = isAmoled,
+                pressProgress = pressProgress,
+                touchNormalized = pressState.touchNormalized,
+                lightState = lightState
+            )
     } else {
         Modifier
             .background(SurfaceMid)
@@ -120,9 +144,16 @@ fun SecondaryButton(
         modifier = modifier
             .height(Dimens.buttonHeight)
             .defaultMinSize(minWidth = 80.dp)
+            .adaptiveGlassPressable(
+                pressState = pressState,
+                enabled = enabled,
+                liquidSwellScale = 1.04f,
+                frostedScaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                onClickLabel = text,
+                onClick = onClick
+            )
             .clip(ShapeFull)
             .then(backgroundModifier)
-            .pressable(enabled = enabled, onClickLabel = text, onClick = onClick)
             .tvFocusable(shape = ShapeFull)
             .padding(horizontal = Dimens.spacing16),
         verticalAlignment = Alignment.CenterVertically,

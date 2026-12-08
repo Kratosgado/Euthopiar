@@ -3,12 +3,14 @@ package com.euthopiar
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowHardware
 import coil3.request.bitmapConfig
 import coil3.request.crossfade
 import com.euthopiar.app.plugin.PluginRepositoryService
@@ -35,11 +37,14 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
 
         // Initialize 50MB HTTP disk cache and connection pool immediately
         DohDns.initHttpCache(cacheDir)
+        com.euthopiar.core.util.TmdbBridge.initDiskCache(cacheDir)
+        com.euthopiar.core.util.TmdbBridge.configureStaticCatalog(com.euthopiar.core.BuildConfig.STATIC_CATALOG_BASE_URL)
 
         // Immediately warm DNS in parallel for all critical media, poster CDN, and metadata hosts
         // BEFORE any UI, catalog, or Coil image requests fire!
         DohDns.DEFAULT.prefetch(
             "euthopiar-vault.sehgalvansh716.workers.dev",
+            "thearcreactorguy.github.io",
             "image.tmdb.org",
             "api.themoviedb.org",
             "graphql.anilist.co"
@@ -226,7 +231,14 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(com.euthopiar.data.cache.AppCacheManager.getCoilDiskCacheCapBytes(this))
                     .build()
             }
-            .bitmapConfig(Bitmap.Config.HARDWARE)
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    allowHardware(true)
+                } else {
+                    bitmapConfig(Bitmap.Config.ARGB_8888)
+                    allowHardware(false)
+                }
+            }
             .crossfade(220)
             .build()
     }

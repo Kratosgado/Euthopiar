@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.imageLoader
 import coil3.request.ImageRequest
+import coil3.request.transformations
+import com.euthopiar.ui.util.TrimTransparentTransformation
 import com.euthopiar.core.model.CatalogRow
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.repository.ProviderRepository
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -97,7 +100,7 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.euthopiar.data.preferences.SectionLabelStyle.AccentBar)
 
     val longPressStyle: StateFlow<com.euthopiar.ui.longpress.LongPressSheetStyle> = preferencesRepository.longPressStyle
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.euthopiar.ui.longpress.LongPressSheetStyle.HERO_PEEK)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.euthopiar.ui.longpress.LongPressSheetStyle.GLASS_MENU)
 
     val mediaReactions: StateFlow<Map<String, String>> = preferencesRepository.mediaReactions
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -113,15 +116,15 @@ class HomeViewModel(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val universalTopTen: StateFlow<List<MediaItem>> =
-        combine(_selectedTab, preferencesRepository.contentRegionPreset) { tab, preset ->
-            tab to preset
-        }.flatMapLatest { (tab, preset) ->
+        combine(_selectedTab, preferencesRepository.contentRegionPresets) { tab, presets ->
+            tab to presets
+        }.flatMapLatest { (tab, presets) ->
             val mediaType = when (tab) {
                 HomeFilterTab.ANIME -> com.euthopiar.core.model.MediaType.ANIME
                 HomeFilterTab.TV_SHOWS -> com.euthopiar.core.model.MediaType.TV_SERIES
                 else -> com.euthopiar.core.model.MediaType.MOVIE
             }
-            topTenRepository.observeTopTen(mediaType, preset = preset)
+            topTenRepository.observeTopTen(mediaType, presets = presets)
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
@@ -364,20 +367,24 @@ class HomeViewModel(
         classifyCatalogItem(item, rowTitle)
 
     init {
-        var lastPluginName: String? = null
         viewModelScope.launch {
-            combine(
-                repository.activePlugin,
-                preferencesRepository.contentRegionPreset
-            ) { plugin, preset ->
-                plugin.name to preset
-            }.collect { (pluginName, preset) ->
-                if (lastPluginName != pluginName) {
-                    lastPluginName = pluginName
-                    _selectedTab.value = HomeFilterTab.ALL
+            preferencesRepository.contentRegionPresets
+                .distinctUntilChanged()
+                .collect { presets ->
+                    com.euthopiar.core.util.TmdbBridge.activeRegionPresets = presets
+                    loadCatalog()
                 }
-                com.euthopiar.core.util.TmdbBridge.activeRegionPreset = preset
-                loadCatalog()
+        }
+        viewModelScope.launch {
+            var lastRealPluginName: String? = null
+            repository.activePlugin.collect { plugin ->
+                val pluginName = plugin.name.trim()
+                if (pluginName.isNotBlank() && !pluginName.equals("No Provider", ignoreCase = true)) {
+                    if (lastRealPluginName != null && lastRealPluginName != pluginName) {
+                        _selectedTab.value = HomeFilterTab.ALL
+                    }
+                    lastRealPluginName = pluginName
+                }
             }
         }
     }
@@ -638,8 +645,10 @@ class HomeViewModel(
     }
 
     private var loadCatalogJob: kotlinx.coroutines.Job? = null
+    private var heroLogoBackfillJob: kotlinx.coroutines.Job? = null
 
     fun loadCatalog() {
+        heroLogoBackfillJob?.cancel()
         val prevJob = loadCatalogJob
         loadCatalogJob = viewModelScope.launch {
             prevJob?.cancelAndJoin()
@@ -678,7 +687,7 @@ class HomeViewModel(
         if (!isPullToRefresh && rawCatalogRows.isEmpty()) {
             _uiState.value = HomeUiState.Loading
         }
-        progressiveOffset = if (com.euthopiar.core.util.TmdbBridge.activeRegionPreset == com.euthopiar.core.model.ContentRegionPreset.GLOBAL) {
+        progressiveOffset = if (com.euthopiar.core.util.TmdbBridge.activeRegionPresets == listOf(com.euthopiar.core.model.ContentRegionPreset.GLOBAL)) {
             com.euthopiar.core.util.TmdbBridge.INITIAL_PROGRESSIVE_RAIL_COUNT
         } else {
             0
@@ -716,10 +725,12 @@ class HomeViewModel(
                 val providerRandom = kotlin.random.Random(combinedSeed)
 
                 // 3. Select hero candidates from the top regional/core rows so regional presets never get diluted by global progressive rails
-                val activePreset = com.euthopiar.core.util.TmdbBridge.activeRegionPreset
-                val pinnedCoreCount = when (activePreset) {
-                    com.euthopiar.core.model.ContentRegionPreset.GLOBAL -> 4
-                    com.euthopiar.core.model.ContentRegionPreset.SOUTH_INDIA_ALL -> 9
+                val activePresets = com.euthopiar.core.util.TmdbBridge.activeRegionPresets
+                val activePreset = activePresets.firstOrNull() ?: com.euthopiar.core.model.ContentRegionPreset.GLOBAL
+                val pinnedCoreCount = when {
+                    activePresets.size > 1 -> (activePresets.size * 2).coerceAtLeast(4)
+                    activePreset == com.euthopiar.core.model.ContentRegionPreset.GLOBAL -> 4
+                    activePreset == com.euthopiar.core.model.ContentRegionPreset.SOUTH_INDIA_ALL -> 9
                     else -> 5
                 }.coerceAtMost(rows.size)
 
@@ -728,15 +739,24 @@ class HomeViewModel(
                     .filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
                     .distinctBy { it.id }
 
-                val candidates = if (activePreset.isIndianRegion) {
+                val candidates = (if (activePresets.any { it.isIndianRegion }) {
                     rawCandidates.filterNot { com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(it) }
                 } else {
                     rawCandidates
+                }).map { item ->
+                    if (!item.logoUrl.isNullOrBlank()) {
+                        item
+                    } else {
+                        val isTv = item.type == com.euthopiar.core.model.MediaType.TV_SERIES ||
+                            item.type == com.euthopiar.core.model.MediaType.ANIME
+                        val cachedLogo = com.euthopiar.core.util.TmdbBridge.getCachedLogo(item.id, isTv)
+                        if (!cachedLogo.isNullOrBlank()) item.copy(logoUrl = cachedLogo) else item
+                    }
                 }
 
                 val candidatesWithLogos = candidates.filter { !it.logoUrl.isNullOrBlank() }.shuffled(providerRandom)
                 val otherCandidates = candidates.filter { it.logoUrl.isNullOrBlank() }.shuffled(providerRandom)
-                val heroCandidatesToResolve = (candidatesWithLogos + otherCandidates).take(8)
+                val heroCandidatesToResolve = (candidatesWithLogos + otherCandidates).take(6)
 
                 // 4. Concurrently resolve logos for hero candidates
                 val resolvedHeroes = coroutineScope {
@@ -746,7 +766,7 @@ class HomeViewModel(
                                 item
                             } else {
                                 try {
-                                    withTimeoutOrNull(2500L) {
+                                    withTimeoutOrNull(4500L) {
                                         repository.resolveHeroItem(item)
                                     } ?: item
                                 } catch (_: Throwable) {
@@ -758,7 +778,7 @@ class HomeViewModel(
                 }
 
                 // Prioritize items that have verified studio clear logos (up to 6 in carousel)
-                val heroCandidatesPool = if (activePreset.isIndianRegion) {
+                val heroCandidatesPool = if (activePresets.any { it.isIndianRegion }) {
                     resolvedHeroes.filterNot { com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(it) }
                 } else {
                     resolvedHeroes
@@ -769,6 +789,10 @@ class HomeViewModel(
                 } else {
                     (heroWithLogos + heroCandidatesPool.filter { it.logoUrl.isNullOrBlank() }).take(6)
                 }
+
+                val resolvedLogosById = heroItems
+                    .mapNotNull { h -> h.logoUrl?.takeIf { it.isNotBlank() }?.let { h.id to it } }
+                    .toMap()
 
                 // 5. Keep regional/core rows pinned at the top; permute secondary discovery rows and rotate item offsets
                 val processedRows = if (rows.size > pinnedCoreCount) {
@@ -787,17 +811,29 @@ class HomeViewModel(
                 }
 
                 val enrichedRows = processedRows.map { row ->
-                    val t = row.title.lowercase()
+                    val hydratedItems = row.items.map { item ->
+                        if (!item.logoUrl.isNullOrBlank()) {
+                            item
+                        } else {
+                            val isTv = item.type == com.euthopiar.core.model.MediaType.TV_SERIES ||
+                                item.type == com.euthopiar.core.model.MediaType.ANIME
+                            val cachedLogo = resolvedLogosById[item.id]
+                                ?: com.euthopiar.core.util.TmdbBridge.getCachedLogo(item.id, isTv)
+                            if (!cachedLogo.isNullOrBlank()) item.copy(logoUrl = cachedLogo) else item
+                        }
+                    }
+                    val rowWithLogos = row.copy(items = hydratedItems)
+                    val t = rowWithLogos.title.lowercase()
                     when {
-                        t.contains("trend") -> row.copy(
-                            subtitle = row.subtitle ?: "Based on recent views",
-                            eyebrow = row.eyebrow ?: "Right now"
+                        t.contains("trend") -> rowWithLogos.copy(
+                            subtitle = rowWithLogos.subtitle ?: "Based on recent views",
+                            eyebrow = rowWithLogos.eyebrow ?: "Right now"
                         )
-                        t.contains("popular") -> row.copy(
-                            subtitle = row.subtitle ?: "Most watched this week",
-                            eyebrow = row.eyebrow ?: "Featured"
+                        t.contains("popular") -> rowWithLogos.copy(
+                            subtitle = rowWithLogos.subtitle ?: "Most watched this week",
+                            eyebrow = rowWithLogos.eyebrow ?: "Featured"
                         )
-                        else -> row
+                        else -> rowWithLogos
                     }
                 }
 
@@ -825,18 +861,62 @@ class HomeViewModel(
                     rowsByTab = rowsMap
                 )
 
-                // 5. Preload above-the-fold hero & first two rows gently without flooding Coil's network queue
+                // Non-blocking backfill for any hero slide whose logo timed out during initial paint
+                val missingHeroLogos = heroItems.filter { it.logoUrl.isNullOrBlank() }
+                if (missingHeroLogos.isNotEmpty()) {
+                    heroLogoBackfillJob?.cancel()
+                    heroLogoBackfillJob = viewModelScope.launch(Dispatchers.IO) {
+                        val backfilled = coroutineScope {
+                            missingHeroLogos.map { item ->
+                                async {
+                                    val resolved = try {
+                                        withTimeoutOrNull(4500L) {
+                                            repository.resolveLogo(item, item.provider)
+                                        }
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    if (!resolved.isNullOrBlank()) item.id to resolved else null
+                                }
+                            }.awaitAll().filterNotNull().toMap()
+                        }
+                        if (backfilled.isNotEmpty() && isActive) {
+                            rawHeroItems = rawHeroItems.map { hero ->
+                                val logo = backfilled[hero.id]
+                                if (!logo.isNullOrBlank() && hero.logoUrl.isNullOrBlank()) hero.copy(logoUrl = logo) else hero
+                            }
+                            rawCatalogRows = rawCatalogRows.map { row ->
+                                row.copy(items = row.items.map { item ->
+                                    val logo = backfilled[item.id]
+                                    if (!logo.isNullOrBlank() && item.logoUrl.isNullOrBlank()) item.copy(logoUrl = logo) else item
+                                })
+                            }
+                            updateSuccessState()
+                        }
+                    }
+                }
+
+                // 7. Preload above-the-fold hero & first two rows gently without flooding Coil's network queue
                 viewModelScope.launch(Dispatchers.IO) {
                     val app = getApplication<Application>()
                     val imageLoader = app.imageLoader
 
-                    val heroUrls = heroItems.take(2).flatMap { item ->
-                        listOfNotNull(item.backdropUrl, item.logoUrl)
-                    }
+                    val heroBackdropUrls = heroItems.take(2).mapNotNull { it.backdropUrl }
+                    val heroLogoUrls = heroItems.take(4).mapNotNull { it.logoUrl }.distinct()
                     val visiblePosterUrls = rows.take(2).flatMap { it.items.take(6) }
                         .mapNotNull { it.posterUrl }
 
-                    val allPreloadUrls = (heroUrls + visiblePosterUrls).distinct()
+                    for (logoUrl in heroLogoUrls) {
+                        try {
+                            val req = ImageRequest.Builder(app)
+                                .data(logoUrl)
+                                .transformations(TrimTransparentTransformation())
+                                .build()
+                            imageLoader.enqueue(req)
+                        } catch (_: Exception) {}
+                    }
+
+                    val allPreloadUrls = (heroBackdropUrls + visiblePosterUrls).distinct()
                     for (url in allPreloadUrls) {
                         try {
                             val req = ImageRequest.Builder(app)

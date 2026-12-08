@@ -563,9 +563,9 @@ fun AppIgnitionSequence(
     ) {
         val densityPx = density.density
 
-        val portalShaderHolder = remember {
+        val portalShaderHolder: PortalShaderRenderer? = remember {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                runCatching { RuntimeShader(O_APERTURE_PORTAL_AGSL) }.getOrNull()
+                Api33PortalShaderFactory.createOrNull(O_APERTURE_PORTAL_AGSL)
             } else {
                 null
             }
@@ -608,7 +608,6 @@ fun AppIgnitionSequence(
                         buildWordmarkGeometry(size = size, densityPx = densityPx, typeface = typeface)
                     }
                     val targetMaxScale = computeTargetPortalZoomScale(w, h, geom.oInnerMinRadius)
-                    val shaderBrush = portalShaderHolder?.let { ShaderBrush(it) }
                     val oMidRadius = maxOf(geom.oRadii.width, geom.oRadii.height)
 
                     onDrawBehind {
@@ -636,25 +635,21 @@ fun AppIgnitionSequence(
 
                         val usePortalShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             portalShaderHolder != null &&
-                            shaderBrush != null &&
                             !portalShaderFailed
 
                         var drewPortalShader = false
                         if (usePortalShader) {
-                            drewPortalShader = runCatching {
-                                updateOPortalUniforms(
-                                    shader = portalShaderHolder!!,
-                                    oCenter = geom.oCenter,
-                                    oRadii = geom.oRadii,
-                                    oStrokeHalf = geom.oStrokeHalf,
-                                    zoom = zoomScale,
-                                    velocity = vel,
-                                    holeOpen = holeOpen,
-                                    rimAlpha = rimAlpha,
-                                    scrimAlpha = scrimAlpha
-                                )
-                                drawRect(brush = shaderBrush!!)
-                            }.isSuccess
+                            drewPortalShader = portalShaderHolder!!.draw(
+                                scope = this,
+                                oCenter = geom.oCenter,
+                                oRadii = geom.oRadii,
+                                oStrokeHalf = geom.oStrokeHalf,
+                                zoom = zoomScale,
+                                velocity = vel,
+                                holeOpen = holeOpen,
+                                rimAlpha = rimAlpha,
+                                scrimAlpha = scrimAlpha
+                            )
                             if (!drewPortalShader) {
                                 portalShaderFailed = true
                             }
@@ -1140,36 +1135,63 @@ fun AppIgnitionSequence(
     }
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun updateOPortalUniforms(
-    shader: RuntimeShader,
-    oCenter: Offset,
-    oRadii: Size,
-    oStrokeHalf: Float,
-    zoom: Float,
-    velocity: Float,
-    holeOpen: Float,
-    rimAlpha: Float,
-    scrimAlpha: Float
-) {
-    val safeZoom = zoom.coerceAtLeast(1f)
-    val scaledRx = (oRadii.width.coerceAtLeast(8f)) * safeZoom
-    val scaledRy = (oRadii.height.coerceAtLeast(8f)) * safeZoom
-    val minScaledR = minOf(scaledRx, scaledRy)
-    val zoomNorm = ((safeZoom - 1f) / 10f).coerceIn(0f, 1f)
-    val scaledStroke = oStrokeHalf.coerceAtLeast(2f) * (1f + ((safeZoom * 0.16f) - 1f) * zoomNorm)
-    val featherPx = 20f + (150f - 20f) * zoomNorm
-    val blurSpan = velocity.coerceIn(0f, 1f) * (4f + (14f - 4f) * zoomNorm)
+private interface PortalShaderRenderer {
+    fun draw(
+        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
+        oCenter: Offset,
+        oRadii: Size,
+        oStrokeHalf: Float,
+        zoom: Float,
+        velocity: Float,
+        holeOpen: Float,
+        rimAlpha: Float,
+        scrimAlpha: Float
+    ): Boolean
+}
 
-    shader.setFloatUniform("uCenter", oCenter.x, oCenter.y)
-    shader.setFloatUniform("uInvRadii", 1f / scaledRx, 1f / scaledRy)
-    shader.setFloatUniform("uMinScaledR", minScaledR)
-    shader.setFloatUniform("uStrokeHalf", scaledStroke)
-    shader.setFloatUniform("uHoleOpen", holeOpen.coerceIn(0f, 1f))
-    shader.setFloatUniform("uFeatherPx", featherPx)
-    shader.setFloatUniform("uBlurSpan", blurSpan)
-    shader.setFloatUniform("uRimAlpha", rimAlpha.coerceIn(0f, 1f))
-    shader.setFloatUniform("uScrimAlpha", scrimAlpha.coerceIn(0f, 1f))
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object Api33PortalShaderFactory {
+    fun createOrNull(agsl: String): PortalShaderRenderer? =
+        runCatching { Api33PortalShaderRenderer(RuntimeShader(agsl)) }.getOrNull()
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class Api33PortalShaderRenderer(
+    private val shader: RuntimeShader
+) : PortalShaderRenderer {
+    private val brush = ShaderBrush(shader)
+
+    override fun draw(
+        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
+        oCenter: Offset,
+        oRadii: Size,
+        oStrokeHalf: Float,
+        zoom: Float,
+        velocity: Float,
+        holeOpen: Float,
+        rimAlpha: Float,
+        scrimAlpha: Float
+    ): Boolean = runCatching {
+        val safeZoom = zoom.coerceAtLeast(1f)
+        val scaledRx = (oRadii.width.coerceAtLeast(8f)) * safeZoom
+        val scaledRy = (oRadii.height.coerceAtLeast(8f)) * safeZoom
+        val minScaledR = minOf(scaledRx, scaledRy)
+        val zoomNorm = ((safeZoom - 1f) / 10f).coerceIn(0f, 1f)
+        val scaledStroke = oStrokeHalf.coerceAtLeast(2f) * (1f + ((safeZoom * 0.16f) - 1f) * zoomNorm)
+        val featherPx = 20f + (150f - 20f) * zoomNorm
+        val blurSpan = velocity.coerceIn(0f, 1f) * (4f + (14f - 4f) * zoomNorm)
+
+        shader.setFloatUniform("uCenter", oCenter.x, oCenter.y)
+        shader.setFloatUniform("uInvRadii", 1f / scaledRx, 1f / scaledRy)
+        shader.setFloatUniform("uMinScaledR", minScaledR)
+        shader.setFloatUniform("uStrokeHalf", scaledStroke)
+        shader.setFloatUniform("uHoleOpen", holeOpen.coerceIn(0f, 1f))
+        shader.setFloatUniform("uFeatherPx", featherPx)
+        shader.setFloatUniform("uBlurSpan", blurSpan)
+        shader.setFloatUniform("uRimAlpha", rimAlpha.coerceIn(0f, 1f))
+        shader.setFloatUniform("uScrimAlpha", scrimAlpha.coerceIn(0f, 1f))
+        scope.drawRect(brush = brush)
+    }.isSuccess
 }
 
 private fun buildWordmarkGeometry(

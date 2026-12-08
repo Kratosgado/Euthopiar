@@ -480,23 +480,16 @@ class TvCompanionManager private constructor(private val context: Context) {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun registerApi34ServiceCallback(manager: NsdManager, info: NsdServiceInfo) {
-        runCatching {
-            val cb = object : NsdManager.ServiceInfoCallback {
-                override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) = Unit
-
-                override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                    val host = TvDiscoveryHelper.selectPreferredHostAddress(serviceInfo.hostAddresses) ?: return
-                    handleResolvedNsdService(serviceInfo, host)
-                }
-
-                override fun onServiceLost() = Unit
-
-                override fun onServiceInfoCallbackUnregistered() = Unit
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val cb = Api34NsdResolver.register(
+            manager = manager,
+            info = info,
+            executor = nsdCallbackExecutor,
+            onResolved = { serviceInfo, host -> handleResolvedNsdService(serviceInfo, host) }
+        )
+        if (cb != null) {
             api34Callbacks.add(cb)
-            manager.registerServiceInfoCallback(info, nsdCallbackExecutor, cb)
         }
     }
 
@@ -680,12 +673,7 @@ class TvCompanionManager private constructor(private val context: Context) {
 
         val manager = nsdManager
         if (manager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            api34Callbacks.forEach { cb ->
-                runCatching {
-                    @Suppress("UNCHECKED_CAST")
-                    manager.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback)
-                }
-            }
+            Api34NsdResolver.unregisterAll(manager, api34Callbacks)
             api34Callbacks.clear()
         }
         synchronized(nsdLock) {
@@ -1198,5 +1186,39 @@ internal object TvDiscoveryHelper {
         }
         runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
         return targets.toList()
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private object Api34NsdResolver {
+    fun register(
+        manager: NsdManager,
+        info: NsdServiceInfo,
+        executor: java.util.concurrent.Executor,
+        onResolved: (NsdServiceInfo, String) -> Unit
+    ): Any? = runCatching {
+        val cb = object : NsdManager.ServiceInfoCallback {
+            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) = Unit
+
+            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+                val host = TvDiscoveryHelper.selectPreferredHostAddress(serviceInfo.hostAddresses) ?: return
+                onResolved(serviceInfo, host)
+            }
+
+            override fun onServiceLost() = Unit
+
+            override fun onServiceInfoCallbackUnregistered() = Unit
+        }
+        manager.registerServiceInfoCallback(info, executor, cb)
+        cb
+    }.getOrNull()
+
+    fun unregisterAll(manager: NsdManager, callbacks: Iterable<Any>) {
+        callbacks.forEach { cb ->
+            runCatching {
+                @Suppress("UNCHECKED_CAST")
+                manager.unregisterServiceInfoCallback(cb as NsdManager.ServiceInfoCallback)
+            }
+        }
     }
 }

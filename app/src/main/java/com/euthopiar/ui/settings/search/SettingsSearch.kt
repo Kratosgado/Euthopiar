@@ -109,11 +109,11 @@ fun getAllSettingsSearchEntries(): List<SettingsSearchEntry> = listOf(
     // Appearance
     SettingsSearchEntry(
         id = "catalog_region",
-        title = "Catalog Content Region",
-        description = "Discover trending titles localized to your preferred country or language",
+        title = "Catalog Regions",
+        description = "Blend up to 4 countries or languages into your Home feed",
         category = SettingsCategory.General,
         page = SettingsPage.Appearance,
-        keywords = listOf("region", "country", "language", "catalog", "tmdb", "content", "discovery"),
+        keywords = listOf("region", "country", "language", "catalog", "blend", "multi", "india", "korea", "japan", "content", "discovery"),
         icon = Icons.Outlined.Public
     ),
     SettingsSearchEntry(

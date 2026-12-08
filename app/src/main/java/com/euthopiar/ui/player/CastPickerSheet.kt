@@ -65,6 +65,8 @@ import com.euthopiar.ui.icons.LucideIcons
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.animateLiquidPressProgress
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
 
@@ -419,13 +421,15 @@ fun CastPickerSheet(
                 }
             } else {
                 discoveredTvs.forEach { tv ->
+                    val tvPressState = rememberLiquidPressState()
+                    val tvPressProgress = animateLiquidPressProgress(tvPressState.isPressed)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = Dimens.minTouchTarget)
                             .padding(vertical = Dimens.spacing4)
-                            .videoOverlayGlass(shape = PlayerTokens.RadiusMedium)
                             .playerPressable(
+                                pressState = tvPressState,
                                 role = Role.Button,
                                 onClickLabel = "Pair ${tv.name}",
                                 onClick = {
@@ -435,6 +439,11 @@ fun CastPickerSheet(
                                         onDismiss()
                                     }
                                 }
+                            )
+                            .videoOverlayGlass(
+                                shape = PlayerTokens.RadiusMedium,
+                                pressState = tvPressState,
+                                pressProgress = tvPressProgress
                             )
                             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
                         verticalAlignment = Alignment.CenterVertically,
@@ -479,16 +488,23 @@ fun CastPickerSheet(
                 }
 
                 if (onOpenTvRemote != null) {
+                    val remotePressState = rememberLiquidPressState()
+                    val remotePressProgress = animateLiquidPressProgress(remotePressState.isPressed)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = Dimens.minTouchTarget)
                             .padding(vertical = Dimens.spacing4)
-                            .videoOverlayGlass(shape = PlayerTokens.RadiusMedium)
                             .playerPressable(
+                                pressState = remotePressState,
                                 role = Role.Button,
                                 onClickLabel = "Pair or connect to Euthopiar TV",
                                 onClick = { onOpenTvRemote(null) }
+                            )
+                            .videoOverlayGlass(
+                                shape = PlayerTokens.RadiusMedium,
+                                pressState = remotePressState,
+                                pressProgress = remotePressProgress
                             )
                             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
                         verticalAlignment = Alignment.CenterVertically,
@@ -542,13 +558,15 @@ fun CastPickerSheet(
             )
 
             ExternalPlaybackHelper.POPULAR_PLAYERS.forEach { player ->
+                val playerPressState = rememberLiquidPressState()
+                val playerPressProgress = animateLiquidPressProgress(playerPressState.isPressed)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = Dimens.minTouchTarget)
                         .padding(vertical = Dimens.spacing4)
-                        .videoOverlayGlass(shape = PlayerTokens.RadiusMedium)
                         .playerPressable(
+                            pressState = playerPressState,
                             role = Role.Button,
                             onClickLabel = player.name,
                             onClick = {
@@ -565,6 +583,11 @@ fun CastPickerSheet(
                                     snackbarController.show("Video source not loaded yet")
                                 }
                             }
+                        )
+                        .videoOverlayGlass(
+                            shape = PlayerTokens.RadiusMedium,
+                            pressState = playerPressState,
+                            pressProgress = playerPressProgress
                         )
                         .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
                     verticalAlignment = Alignment.CenterVertically,
@@ -633,14 +656,16 @@ fun CastPickerSheet(
                 }
             } else {
                 discoveredDevices.forEach { device ->
+                    val devicePressState = rememberLiquidPressState()
+                    val devicePressProgress = animateLiquidPressProgress(devicePressState.isPressed, enabled = !isSendingToTv)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = Dimens.minTouchTarget)
                             .padding(vertical = Dimens.spacing4)
-                            .videoOverlayGlass(shape = PlayerTokens.RadiusMedium)
                             .playerPressable(
                                 enabled = !isSendingToTv,
+                                pressState = devicePressState,
                                 role = Role.Button,
                                 onClickLabel = device.name,
                                 onClick = {
@@ -668,6 +693,11 @@ fun CastPickerSheet(
                                         )
                                     }
                                 }
+                            )
+                            .videoOverlayGlass(
+                                shape = PlayerTokens.RadiusMedium,
+                                pressState = devicePressState,
+                                pressProgress = devicePressProgress
                             )
                             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
                         verticalAlignment = Alignment.CenterVertically,
@@ -714,12 +744,14 @@ fun CastPickerSheet(
             Spacer(modifier = Modifier.height(Dimens.spacing12))
 
             val copyLinkCopiedMsg = stringResource(R.string.cast_stream_link_copied)
+            val copyPressState = rememberLiquidPressState()
+            val copyPressProgress = animateLiquidPressProgress(copyPressState.isPressed)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = Dimens.buttonHeight)
-                    .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
                     .playerPressable(
+                        pressState = copyPressState,
                         role = Role.Button,
                         onClickLabel = stringResource(R.string.cast_copy_stream_link),
                         onClick = {
@@ -733,6 +765,11 @@ fun CastPickerSheet(
                                 snackbarController.show("Video source not loaded yet")
                             }
                         }
+                    )
+                    .videoOverlayGlass(
+                        shape = PlayerTokens.RadiusPill,
+                        pressState = copyPressState,
+                        pressProgress = copyPressProgress
                     ),
                 contentAlignment = Alignment.Center
             ) {

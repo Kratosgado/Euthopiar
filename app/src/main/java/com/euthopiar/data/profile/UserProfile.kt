@@ -450,6 +450,9 @@ class ProfileManager private constructor(context: Context) {
         )
         val updated = enforceCosmeticExclusivity(_profiles.value + newProfile, winnerProfileId = newProfile.id)
         saveProfiles(updated)
+        updated.firstOrNull { it.id == _activeProfileId.value }?.let { activeUpdated ->
+            _activeProfile.value = activeUpdated
+        }
         removePendingDeletedProfileId(newProfile.id)
         return newProfile
     }
@@ -491,7 +494,8 @@ class ProfileManager private constructor(context: Context) {
         type: ProfileType,
         isLocked: Boolean,
         pin: String?,
-        pinHash: String? = null
+        pinHash: String? = null,
+        pixelBannerKey: String? = null
     ): UserProfile {
         val existingPrimary = _profiles.value.firstOrNull { it.id == "default_user" }
         val finalPinHash = when {
@@ -500,6 +504,15 @@ class ProfileManager private constructor(context: Context) {
             isLocked -> existingPrimary?.pinHash
             else -> null
         }
+        val cleanAvatarId = normalizeProfileAvatarId(avatarId)
+        val cleanBannerKey = pixelBannerKey?.trim()?.takeIf { it.isNotEmpty() }
+        val mergedCosmetics = (existingPrimary?.equippedCosmetics ?: emptyMap()).toMutableMap().apply {
+            if (cleanBannerKey != null) {
+                put("pixel_banner", cleanBannerKey)
+            } else {
+                remove("pixel_banner")
+            }
+        }
         val mainProfile = UserProfile(
             id = "default_user",
             name = name.trim().ifEmpty { existingPrimary?.name ?: "Cinephile" },
@@ -507,12 +520,24 @@ class ProfileManager private constructor(context: Context) {
             isLocked = isLocked && !finalPinHash.isNullOrBlank(),
             pin = null,
             pinHash = finalPinHash,
-            avatarId = avatarId,
-            avatarPresetId = avatarId,
-            isKids = (type == ProfileType.KIDS)
+            avatarId = cleanAvatarId,
+            avatarPresetId = cleanAvatarId,
+            isKids = (type == ProfileType.KIDS),
+            equippedCosmetics = mergedCosmetics
         )
         // Preserve any cloud-restored non-default sub-profiles (excluding the default placeholder "cinema_user" if unedited)
-        val additionalProfiles = _profiles.value.filter { it.id != "default_user" && it.id != "cinema_user" }
+        val additionalProfiles = _profiles.value
+            .filter { it.id != "default_user" && it.id != "cinema_user" }
+            .map { other ->
+                var updated = other
+                if (cleanAvatarId.startsWith("gift:") && updated.giftedAvatarKey() == cleanAvatarId) {
+                    updated = updated.copy(avatarId = DEFAULT_AVATAR_ID, avatarPresetId = DEFAULT_AVATAR_ID)
+                }
+                if (cleanBannerKey != null && updated.equippedPixelBannerKey() == cleanBannerKey) {
+                    updated = updated.copy(equippedCosmetics = updated.equippedCosmetics - "pixel_banner")
+                }
+                updated
+            }
         saveProfiles(listOf(mainProfile) + additionalProfiles)
         _activeProfileId.value = mainProfile.id
         _activeProfile.value = mainProfile

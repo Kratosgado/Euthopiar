@@ -79,6 +79,7 @@ import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
@@ -202,16 +203,39 @@ fun ProfileManagementSheet(
                         } else Modifier
                     )
             ) {
+                val bgEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
                 val activeBannerKey = activeProfile.equippedPixelBannerKey()
-                if (!activeBannerKey.isNullOrBlank()) {
-                    com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
-                        bannerKey = activeBannerKey,
-                        topScrimAlpha = 0.62f,
-                        bottomScrimAlpha = 0.86f,
-                        horizontalLeftScrimAlpha = 0.72f,
-                        showBottomAccentHairline = false,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                val hasUnlockedBanner = !activeBannerKey.isNullOrBlank() &&
+                    bgEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, activeBannerKey)
+                if (hasUnlockedBanner) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(230.dp)
+                    ) {
+                        com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                            bannerKey = activeBannerKey,
+                            animate = true,
+                            topScrimAlpha = 0.44f,
+                            bottomScrimAlpha = 0.25f,
+                            horizontalLeftScrimAlpha = 0.18f,
+                            showBottomAccentHairline = false,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.48f to backgroundColor.copy(alpha = 0.32f),
+                                        0.84f to backgroundColor.copy(alpha = 0.90f),
+                                        1.0f to backgroundColor
+                                    )
+                                )
+                        )
+                    }
                 }
             }
             val windowDims = rememberWindowDimensions()
@@ -284,12 +308,18 @@ fun ProfileManagementSheet(
                                     scaleY = heroScale
                                 }
                             ) {
+                                val sheetEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
+                                val hasCompactCollectorStyle = (currentProfile.avatarId.startsWith("gift:") &&
+                                    sheetEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, currentProfile.avatarId)) ||
+                                    (currentProfile.equippedPixelBannerKey()?.let { key ->
+                                        sheetEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, key)
+                                    } == true)
                                 AvatarWithThinRing(
                                     avatarId = currentProfile.avatarId,
                                     avatarSize = 104.dp,
                                     ringGap = Dimens.spacing8,
-                                    ringBorderWidth = EuthopiarGlassTokens.HairlineWidth,
-                                    ringColor = EuthopiarGlassTokens.HairlineBorder,
+                                    ringBorderWidth = if (hasCompactCollectorStyle) 1.dp else EuthopiarGlassTokens.HairlineWidth,
+                                    ringColor = if (hasCompactCollectorStyle) GoldAccent.copy(alpha = 0.55f) else EuthopiarGlassTokens.HairlineBorder,
                                     onClick = {
                                         editingProfile = currentProfile
                                         isCreatingNew = false
@@ -349,12 +379,18 @@ fun ProfileManagementSheet(
                                     scaleY = heroScale
                                 }
                             ) {
+                                val sheetEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
+                                val hasHeroCollectorStyle = (currentProfile.avatarId.startsWith("gift:") &&
+                                    sheetEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, currentProfile.avatarId)) ||
+                                    (currentProfile.equippedPixelBannerKey()?.let { key ->
+                                        sheetEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, key)
+                                    } == true)
                                 AvatarWithThinRing(
                                     avatarId = currentProfile.avatarId,
                                     avatarSize = 150.dp,
                                     ringGap = Dimens.spacing12,
-                                    ringBorderWidth = EuthopiarGlassTokens.HairlineWidth,
-                                    ringColor = EuthopiarGlassTokens.HairlineBorder,
+                                    ringBorderWidth = if (hasHeroCollectorStyle) 1.dp else EuthopiarGlassTokens.HairlineWidth,
+                                    ringColor = if (hasHeroCollectorStyle) GoldAccent.copy(alpha = 0.55f) else EuthopiarGlassTokens.HairlineBorder,
                                     onClick = {
                                         editingProfile = currentProfile
                                         isCreatingNew = false

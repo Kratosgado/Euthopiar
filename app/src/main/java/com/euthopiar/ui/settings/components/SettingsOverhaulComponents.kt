@@ -75,6 +75,7 @@ import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.EuthopiarRadii
+import com.euthopiar.ui.theme.GlassSurfaceRole
 import com.euthopiar.ui.theme.LiquidGlassVariant
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalGlassStyle
@@ -84,8 +85,10 @@ import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeL
 import com.euthopiar.ui.theme.ShapeM
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.isLowEndHardware
 import com.euthopiar.ui.theme.liquidBackdropSource
 import com.euthopiar.ui.theme.liquidButtonIconMotion
@@ -216,7 +219,7 @@ fun Modifier.settingsGlass(
         )
         .then(
             when {
-                isLiquidGlass && borderWidth > 0.dp -> Modifier.liquidGlassButtonEdgeOverlay(
+                isLiquidGlass && canBlur && borderWidth > 0.dp -> Modifier.liquidGlassButtonEdgeOverlay(
                     shape = shape,
                     isAmoled = isAmoled
                 )
@@ -939,7 +942,9 @@ fun <T> FrostedGlassDropdown(
     Box(
         modifier = modifier
             .defaultMinSize(minHeight = Dimens.minTouchTarget)
-            .settingsPressable(
+            .adaptiveGlassPressable(
+                liquidSwellScale = 1.04f,
+                frostedScaleDown = EuthopiarMotionTokens.PressScaleLarge,
                 onClickLabel = "Change selection",
                 onClick = {
                     try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
@@ -1046,12 +1051,21 @@ fun <T> FrostedGlassDropdown(
                         indication = null,
                         onClick = {}
                     )
+                    .glassElevationShadow(
+                        cornerRadius = EuthopiarRadii.l,
+                        elevationAlpha = if (LocalGlassStyle.current == GlassStyle.LIQUID) 0.34f else 0.22f,
+                        ambientBlur = 18.dp,
+                        ambientDrop = 8.dp
+                    )
                     .euthopiarGlassCard(
                         shape = ShapeL,
                         hazeState = hostHazeState ?: hazeState,
                         isAmoled = isAmoled,
                         blurRadius = EuthopiarGlassTokens.AppleFrostBlurRadius,
-                        useSpecularBrush = true
+                        useSpecularBrush = true,
+                        cornerRadius = EuthopiarRadii.l,
+                        useLiveRefraction = hostHazeState != null,
+                        surfaceRole = GlassSurfaceRole.COMPACT_PILL
                     )
             ) {
                 Column(

@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +18,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,7 +73,9 @@ import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalNavigationLayout
 import com.euthopiar.ui.theme.LocalReduceMotion
@@ -270,29 +275,61 @@ fun SettingsRootScreen(
 
                 // 3. Account Row
                 item(key = "account_row") {
+                    val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
+                    val rawBannerKey = activeProfile.equippedPixelBannerKey()
+                    val hasUnlockedBanner = !rawBannerKey.isNullOrBlank() &&
+                        entitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, rawBannerKey)
+                    val activeBannerTitle = remember(rawBannerKey, hasUnlockedBanner) {
+                        if (hasUnlockedBanner) {
+                            com.euthopiar.data.gifts.PixelArtCatalog.resolveBanner(rawBannerKey!!).title
+                        } else {
+                            null
+                        }
+                    }
+                    val hasCollectorAvatar = activeProfile.avatarId.startsWith("gift:") &&
+                        entitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, activeProfile.avatarId)
+                    val profileCardBg = if (isAmoled) {
+                        EuthopiarColors.GlassAmoledBase.copy(alpha = 0.92f)
+                    } else {
+                        EuthopiarColors.SurfaceLow.copy(alpha = 0.86f)
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(horizontal = Dimens.spacing20)
                             .gpuStaggeredEntrance(
                                 key = "account_row",
                                 index = 0,
                                 revealedKeys = revealedKeys
                             )
                     ) {
-                        SettingsRowHairline()
-
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(ShapeM)
+                                .clip(ShapeCard)
+                                .background(profileCardBg)
+                                .border(
+                                    width = EuthopiarGlassTokens.HairlineWidth,
+                                    color = if (hasUnlockedBanner) {
+                                        GoldAccent.copy(alpha = 0.34f)
+                                    } else {
+                                        EuthopiarGlassTokens.HairlineBorder
+                                    },
+                                    shape = ShapeCard
+                                )
                         ) {
-                            com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
-                                bannerKey = activeProfile.equippedPixelBannerKey(),
-                                topScrimAlpha = 0.45f,
-                                bottomScrimAlpha = 0.72f,
-                                horizontalLeftScrimAlpha = 0.62f,
-                                modifier = Modifier.matchParentSize()
-                            )
+                            if (hasUnlockedBanner) {
+                                com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                                    bannerKey = rawBannerKey,
+                                    animate = true,
+                                    topScrimAlpha = 0.18f,
+                                    bottomScrimAlpha = 0.62f,
+                                    horizontalLeftScrimAlpha = 0.68f,
+                                    showBottomAccentHairline = true,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
 
                             Row(
                                 modifier = Modifier
@@ -303,16 +340,20 @@ fun SettingsRootScreen(
                                         onClickLabel = "Switch or manage accounts",
                                         onClick = { showProfileSheet = true }
                                     )
-                                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16)
-                                    .tvFocusable(shape = ShapeM),
+                                    .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16)
+                                    .tvFocusable(shape = ShapeCard),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 AvatarWithThinRing(
                                     avatarId = activeProfile.avatarId,
                                     avatarSize = 50.dp,
                                     ringGap = Dimens.spacing4,
-                                    ringBorderWidth = Dimens.HairlineWidth,
-                                    ringColor = Color.White.copy(alpha = 0.30f)
+                                    ringBorderWidth = if (hasCollectorAvatar || hasUnlockedBanner) 1.dp else Dimens.HairlineWidth,
+                                    ringColor = if (hasCollectorAvatar || hasUnlockedBanner) {
+                                        GoldAccent.copy(alpha = 0.65f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.30f)
+                                    }
                                 )
 
                                 Spacer(modifier = Modifier.width(Dimens.spacing16))
@@ -344,12 +385,35 @@ fun SettingsRootScreen(
 
                                     Spacer(modifier = Modifier.height(Dimens.spacing4))
 
-                                    Text(
-                                        text = "Switch or manage accounts",
-                                        style = AppGlassTypography.caption,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    if (activeBannerTitle != null) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(GoldAccent)
+                                            )
+                                            Text(
+                                                text = activeBannerTitle,
+                                                style = AppGlassTypography.caption.copy(
+                                                    color = EuthopiarColors.TextWhite82,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Switch or manage accounts",
+                                            style = AppGlassTypography.caption,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
 
                                 Spacer(modifier = Modifier.width(Dimens.spacing12))
@@ -364,9 +428,7 @@ fun SettingsRootScreen(
                             }
                         }
 
-                        SettingsRowHairline()
-
-                        Spacer(modifier = Modifier.height(Dimens.spacing20))
+                        Spacer(modifier = Modifier.height(Dimens.spacing12))
                     }
                 }
 

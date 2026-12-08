@@ -39,10 +39,13 @@ class OnboardingViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         application = ApplicationProvider.getApplicationContext()
+        com.euthopiar.core.util.TmdbBridge.clearCachesForTesting()
+        com.euthopiar.core.util.TmdbBridge.configureStaticCatalog("")
     }
 
     @After
     fun tearDown() {
+        com.euthopiar.core.util.TmdbBridge.clearCachesForTesting()
         Dispatchers.resetMain()
     }
 
@@ -190,7 +193,7 @@ class OnboardingViewModelTest {
         assertEquals("Movie", showcaseItem?.genre)
         assertEquals("2026", showcaseItem?.year)
         assertEquals("https://image.tmdb.org/t/p/w780/test.jpg", showcaseItem?.posterUrl)
-        assertEquals(com.euthopiar.R.drawable.avatar_classic_director, showcaseItem?.fallbackDrawableRes)
+        assertNull(showcaseItem?.fallbackDrawableRes)
 
         val tvItemWithPoster = com.euthopiar.core.model.MediaItem(
             id = "125",
@@ -201,7 +204,7 @@ class OnboardingViewModelTest {
             year = 2026
         )
         val tvShowcase = tvItemWithPoster.toShowcasePosterItem()
-        assertEquals(com.euthopiar.R.drawable.avatar_retro_cinephile, tvShowcase?.fallbackDrawableRes)
+        assertNull(tvShowcase?.fallbackDrawableRes)
 
         val itemWithoutPoster = com.euthopiar.core.model.MediaItem(
             id = "124",

@@ -432,22 +432,33 @@ private fun buildOpticalRenderEffect(
     luminance: Float
 ): RenderEffect? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-    val satMatrix = ColorMatrix().apply { setSaturation(saturation) }
-    val lumaMatrix = ColorMatrix().apply { setScale(luminance, luminance, luminance, 1f) }
-    satMatrix.postConcat(lumaMatrix)
+    return Api31RemovalRenderEffect.build(blurPx, saturation, luminance)
+}
 
-    val colorEffect = PlatformRenderEffect.createColorFilterEffect(
-        ColorMatrixColorFilter(satMatrix)
-    )
-    return if (blurPx >= 0.5f) {
-        val blurEffect = PlatformRenderEffect.createBlurEffect(
-            blurPx,
-            blurPx,
-            Shader.TileMode.DECAL
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+private object Api31RemovalRenderEffect {
+    fun build(
+        blurPx: Float,
+        saturation: Float,
+        luminance: Float
+    ): RenderEffect {
+        val satMatrix = ColorMatrix().apply { setSaturation(saturation) }
+        val lumaMatrix = ColorMatrix().apply { setScale(luminance, luminance, luminance, 1f) }
+        satMatrix.postConcat(lumaMatrix)
+
+        val colorEffect = PlatformRenderEffect.createColorFilterEffect(
+            ColorMatrixColorFilter(satMatrix)
         )
-        PlatformRenderEffect.createChainEffect(blurEffect, colorEffect).asComposeRenderEffect()
-    } else {
-        colorEffect.asComposeRenderEffect()
+        return if (blurPx >= 0.5f) {
+            val blurEffect = PlatformRenderEffect.createBlurEffect(
+                blurPx,
+                blurPx,
+                Shader.TileMode.DECAL
+            )
+            PlatformRenderEffect.createChainEffect(blurEffect, colorEffect).asComposeRenderEffect()
+        } else {
+            colorEffect.asComposeRenderEffect()
+        }
     }
 }
 

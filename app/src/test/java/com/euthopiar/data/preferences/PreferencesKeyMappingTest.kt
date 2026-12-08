@@ -84,12 +84,22 @@ class PreferencesKeyMappingTest {
 
         val top10Style = repository.top10Style.first()
         assertEquals(Top10Style.PosterTinted, top10Style)
+        assertEquals(Top10Style.CinemaOutline, Top10Style.fromId("glass_tab"))
+        assertEquals(Top10Style.CinemaOutline, Top10Style.fromId("cinema_outline"))
 
         val sectionLabel = repository.sectionLabelStyle.first()
         assertEquals(SectionLabelStyle.AccentBar, sectionLabel)
 
         val longPressStyle = repository.longPressStyle.first()
-        assertEquals(com.euthopiar.ui.longpress.LongPressSheetStyle.HERO_PEEK, longPressStyle)
+        assertEquals(com.euthopiar.ui.longpress.LongPressSheetStyle.GLASS_MENU, longPressStyle)
+        assertEquals(
+            com.euthopiar.ui.longpress.LongPressSheetStyle.GLASS_MENU,
+            com.euthopiar.ui.longpress.LongPressSheetStyle.fromId("hero_peek")
+        )
+        assertEquals(
+            com.euthopiar.ui.longpress.LongPressSheetStyle.TRAILER_CARD,
+            com.euthopiar.ui.longpress.LongPressSheetStyle.fromId("trailer_card")
+        )
 
         val reduceMotion = repository.reduceMotion.first()
         assertFalse(reduceMotion)

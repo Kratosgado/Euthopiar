@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -59,15 +58,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.euthopiar.R
-import com.euthopiar.core.model.EpisodeItem
-import com.euthopiar.data.local.PlaybackHistoryEntity
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.player.subtitles.SubtitlePreset
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.HairlineWidth
 import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.theme.animateLiquidPressProgress
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.tabularNumbers
 
 enum class PlayerSidePanelType {
@@ -78,13 +78,11 @@ enum class PlayerSidePanelType {
     SUBTITLES,
     SETTINGS,
     SLEEP_TIMER,
-    EPISODES,
     SOURCES,
     VIDEO_QUALITY
 }
 
 enum class SidePanelTab(val label: String) {
-    EPISODES("Episodes"),
     AUDIO_SUBTITLES("Audio & Subtitles"),
     VIDEO_QUALITY("Video Quality"),
     STREAM_SOURCES("Stream Sources"),
@@ -143,6 +141,9 @@ fun PlayerSidePanel(
     onSelectQuality: (VideoQualityOption) -> Unit,
     aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
     onSelectAspectRatio: (AspectRatioMode) -> Unit = {},
+    videoDecoderMode: VideoDecoderMode = VideoDecoderMode.AUTO,
+    activeVideoDecoderName: String? = null,
+    onSelectVideoDecoderMode: (VideoDecoderMode) -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
     isPipSupported: Boolean = false,
     onEnterPip: () -> Unit = {},
@@ -151,15 +152,6 @@ fun PlayerSidePanel(
     onSelectSeekInterval: (Int) -> Unit = {},
     smartFailoverEnabled: Boolean = false,
     onToggleSmartFailover: (Boolean) -> Unit = {},
-    episodes: List<EpisodeItem> = emptyList(),
-    availableSeasons: List<Int> = emptyList(),
-    selectedSeason: Int = 1,
-    onSelectSeason: (Int) -> Unit = {},
-    currentEpisodeNumber: Int? = null,
-    onSelectEpisode: (EpisodeItem) -> Unit = {},
-    isEpisodesLoading: Boolean = false,
-    playbackMap: Map<Pair<Int, Int>, PlaybackHistoryEntity> = emptyMap(),
-    isTvSeries: Boolean = false,
     onDismiss: () -> Unit,
     onInteraction: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -180,7 +172,6 @@ fun PlayerSidePanel(
         PlayerSidePanelType.SPEED -> "Playback Speed"
         PlayerSidePanelType.SETTINGS -> "Player Settings"
         PlayerSidePanelType.SLEEP_TIMER -> "Sleep Timer"
-        PlayerSidePanelType.EPISODES -> "Episodes"
         PlayerSidePanelType.VIDEO_QUALITY -> "Video Quality"
         else -> "Options"
     }
@@ -193,7 +184,6 @@ fun PlayerSidePanel(
         PlayerSidePanelType.SPEED -> R.drawable.ic_player_speed
         PlayerSidePanelType.SETTINGS -> R.drawable.ic_player_tuning
         PlayerSidePanelType.SLEEP_TIMER -> R.drawable.ic_player_tuning
-        PlayerSidePanelType.EPISODES -> R.drawable.ic_player_episodes
         PlayerSidePanelType.VIDEO_QUALITY -> R.drawable.ic_quality_fhd
         else -> R.drawable.ic_player_tuning
     }
@@ -281,21 +271,29 @@ fun PlayerSidePanel(
                             )
                         }
 
+                        val closePanelPressState = rememberLiquidPressState()
+                        val closePanelPressProgress = animateLiquidPressProgress(closePanelPressState.isPressed)
                         Box(
                             modifier = Modifier
                                 .size(Dimens.minTouchTarget)
-                                .tvFocusable(shape = PlayerTokens.RadiusCircle)
                                 .playerPressable(
+                                    pressState = closePanelPressState,
+                                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                     role = Role.Button,
                                     onClickLabel = "Close",
                                     onClick = onDismiss
-                                ),
+                                )
+                                .tvFocusable(shape = PlayerTokens.RadiusCircle),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(Dimens.chipHeight)
-                                    .videoOverlayGlass(shape = PlayerTokens.RadiusCircle),
+                                    .videoOverlayGlass(
+                                        shape = PlayerTokens.RadiusCircle,
+                                        pressState = closePanelPressState,
+                                        pressProgress = closePanelPressProgress
+                                    ),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -381,6 +379,9 @@ fun PlayerSidePanel(
                                 PlayerSettingsPanelContent(
                                     aspectRatioMode = aspectRatioMode,
                                     onSelectAspectRatio = onSelectAspectRatio,
+                                    videoDecoderMode = videoDecoderMode,
+                                    activeVideoDecoderName = activeVideoDecoderName,
+                                    onSelectVideoDecoderMode = onSelectVideoDecoderMode,
                                     onOpenSleepTimer = onOpenSleepTimer,
                                     isPipSupported = isPipSupported,
                                     onEnterPip = onEnterPip,
@@ -407,19 +408,6 @@ fun PlayerSidePanel(
                                     qualities = qualities,
                                     selectedQuality = selectedQuality ?: VideoQualityOption("auto", "Auto (Adaptive)", isAuto = true),
                                     onSelectQuality = onSelectQuality
-                                )
-                            }
-                            PlayerSidePanelType.EPISODES -> {
-                                EpisodesTabContent(
-                                    episodes = episodes,
-                                    availableSeasons = availableSeasons,
-                                    selectedSeason = selectedSeason,
-                                    currentEpisodeNumber = currentEpisodeNumber,
-                                    onSelectSeason = onSelectSeason,
-                                    onSelectEpisode = { ep ->
-                                        onSelectEpisode(ep)
-                                        onDismiss()
-                                    }
                                 )
                             }
                             else -> {}
@@ -566,6 +554,8 @@ private fun SubtitlesOnlyTabContent(
 
         // Online Subtitle Search Button (48dp touch height)
         item {
+            val searchSubPressState = rememberLiquidPressState()
+            val searchSubPressProgress = animateLiquidPressProgress(searchSubPressState.isPressed)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -575,12 +565,17 @@ private fun SubtitlesOnlyTabContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(Dimens.buttonHeight)
-                        .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
-                        .tvFocusable(shape = PlayerTokens.RadiusPill)
                         .playerPressable(
+                            pressState = searchSubPressState,
                             role = Role.Button,
                             onClickLabel = "Search Online Subtitles",
                             onClick = onSearchExternalSubtitles
+                        )
+                        .tvFocusable(shape = PlayerTokens.RadiusPill)
+                        .videoOverlayGlass(
+                            shape = PlayerTokens.RadiusPill,
+                            pressState = searchSubPressState,
+                            pressProgress = searchSubPressProgress
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -955,82 +950,15 @@ private fun SleepTimerTabContent(
 }
 
 /**
- * TV Series Episodes Tab Content.
- */
-@Composable
-private fun EpisodesTabContent(
-    episodes: List<EpisodeItem>,
-    availableSeasons: List<Int>,
-    selectedSeason: Int,
-    currentEpisodeNumber: Int?,
-    onSelectSeason: (Int) -> Unit,
-    onSelectEpisode: (EpisodeItem) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (availableSeasons.size > 1) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8),
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-            ) {
-                items(availableSeasons) { season ->
-                    val isSelected = season == selectedSeason
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = Dimens.minTouchTarget)
-                            .playerPressable(
-                                isWhiteElement = isSelected,
-                                onClick = { onSelectSeason(season) }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(Dimens.chipHeight)
-                                .clip(PlayerTokens.RadiusPill)
-                                .background(if (isSelected) Color.White else PlayerTokens.VideoOverlayGlassBase)
-                                .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusPill)
-                                .padding(horizontal = Dimens.spacing16),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Season $season",
-                                style = PlayerTokens.PillText,
-                                color = if (isSelected) PlayerTokens.LabelDark else Color.White,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = Dimens.spacing24)
-        ) {
-            items(episodes, key = { ep -> "${ep.seasonNumber}_${ep.episodeNumber}" }) { ep ->
-                val isSelected = ep.episodeNumber == currentEpisodeNumber
-                DrawerSelectionRow(
-                    title = "Episode ${ep.episodeNumber}",
-                    meta = ep.title.ifBlank { null },
-                    isSelected = isSelected,
-                    onClick = { onSelectEpisode(ep) }
-                )
-            }
-        }
-    }
-}
-
-/**
  * Player Settings Panel Content.
  */
 @Composable
 private fun PlayerSettingsPanelContent(
     aspectRatioMode: AspectRatioMode,
     onSelectAspectRatio: (AspectRatioMode) -> Unit,
+    videoDecoderMode: VideoDecoderMode,
+    activeVideoDecoderName: String?,
+    onSelectVideoDecoderMode: (VideoDecoderMode) -> Unit,
     onOpenSleepTimer: () -> Unit,
     isPipSupported: Boolean,
     onEnterPip: () -> Unit,
@@ -1095,6 +1023,79 @@ private fun PlayerSettingsPanelContent(
                                     isWhiteElement = isSelected,
                                     onClick = { onSelectAspectRatio(mode) }
                                 ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(Dimens.spacing40)
+                                    .clip(PlayerTokens.RadiusPill)
+                                    .background(if (isSelected) Color.White else PlayerTokens.VideoOverlayGlassBase)
+                                    .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusPill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = PlayerTokens.PillText,
+                                    color = if (isSelected) PlayerTokens.LabelDark else Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Video Decoder Mode (Auto / HW / SW)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8)
+            ) {
+                Text(
+                    text = "Video Decoder",
+                    style = PlayerTokens.RowTitle
+                )
+                Spacer(modifier = Modifier.height(Dimens.spacing4))
+                val activeCodecLabel = VideoDecoderSelectorPolicy.describeActiveDecoder(activeVideoDecoderName)
+                val decoderHint = when {
+                    activeCodecLabel != null -> "Active: $activeCodecLabel"
+                    videoDecoderMode == VideoDecoderMode.SOFTWARE -> "Software decoding (best compatibility for downloads)"
+                    videoDecoderMode == VideoDecoderMode.HARDWARE -> "Hardware acceleration (lower battery usage)"
+                    else -> "Hardware preferred with automatic SW fallback"
+                }
+                Text(
+                    text = decoderHint,
+                    style = PlayerTokens.RowMeta,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(Dimens.spacing8))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(PlayerMotionMath.BUTTON_GAP_DP.dp)
+                ) {
+                    val decoderOptions = listOf(
+                        VideoDecoderMode.AUTO to "Auto",
+                        VideoDecoderMode.HARDWARE to "HW",
+                        VideoDecoderMode.SOFTWARE to "SW"
+                    )
+                    decoderOptions.forEach { (mode, label) ->
+                        val isSelected = videoDecoderMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = Dimens.minTouchTarget)
+                                .playerPressable(
+                                    isWhiteElement = isSelected,
+                                    role = Role.Button,
+                                    onClickLabel = mode.label,
+                                    onClick = { onSelectVideoDecoderMode(mode) }
+                                )
+                                .tvFocusable(shape = PlayerTokens.RadiusPill),
                             contentAlignment = Alignment.Center
                         ) {
                             Box(

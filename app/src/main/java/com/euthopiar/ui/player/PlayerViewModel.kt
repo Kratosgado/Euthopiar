@@ -206,6 +206,9 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val isFastForwarding2x: Boolean = false,
     val aspectRatioMode: AspectRatioMode = AspectRatioMode.FIT,
+    val videoDecoderMode: VideoDecoderMode = VideoDecoderMode.AUTO,
+    val activeVideoDecoderName: String? = null,
+    val playerInstanceVersion: Int = 0,
     val controlsVisible: Boolean = true,
     val hasPrevEpisode: Boolean = false,
     val hasNextEpisode: Boolean = false,
@@ -300,6 +303,10 @@ class PlayerViewModel(
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
 
     private var exoPlayer: ExoPlayer? = null
+    private var activePlaybackSource: StreamSource? = null
+    private var activePlaybackSubtitles: List<SubtitleTrack> = emptyList()
+    private var activePlaybackIsOffline: Boolean = false
+    private var attemptedSoftwareFallbackForCurrentSource: Boolean = false
     private var userDefaultQuality: String = "Auto"
     private var streamJob: Job? = null
     private var tickerJob: Job? = null
@@ -334,7 +341,11 @@ class PlayerViewModel(
     private var currentImdbId: String? = null
     private var currentProvider: String? = null
     private var currentType: MediaType = MediaType.MOVIE
+    @Volatile
     private var loadedEpisodes: List<EpisodeItem> = emptyList()
+    @Volatile
+    private var currentLoadedDetail: com.euthopiar.core.model.MediaDetail? = null
+    private val loadingSelectorSeasons = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var streamResult: StreamResult? = null
 
     private val streamingHttpClient = OkHttpClient.Builder()
@@ -522,6 +533,13 @@ class PlayerViewModel(
             }
         }
         viewModelScope.launch {
+            preferencesRepository.playerAspectRatio.collect { savedMode ->
+                val resolved = AspectRatioMode.entries.firstOrNull { it.name == savedMode }
+                    ?: AspectRatioMode.FIT
+                _uiState.update { it.copy(aspectRatioMode = resolved) }
+            }
+        }
+        viewModelScope.launch {
             preferencesRepository.defaultQuality.collect { q ->
                 userDefaultQuality = q
             }
@@ -599,8 +617,15 @@ class PlayerViewModel(
         }
     }
 
-    private fun initExoPlayer() {
+    private fun initExoPlayer(decoderModeOverride: VideoDecoderMode? = null) {
         val context = getApplication<Application>()
+
+        tickerJob?.cancel()
+        exoPlayer?.let { previous ->
+            runCatching { previous.stop() }
+            runCatching { previous.release() }
+        }
+        exoPlayer = null
 
         val bufferMb = kotlinx.coroutines.runBlocking {
             try {
@@ -609,13 +634,16 @@ class PlayerViewModel(
                 50
             }
         }
-        val hwAccel = kotlinx.coroutines.runBlocking {
+        val activeDecoderMode = decoderModeOverride ?: kotlinx.coroutines.runBlocking {
             try {
-                preferencesRepository.hardwareAccelerationEnabled.first()
+                val rawMode = preferencesRepository.playerDecoderMode.first()
+                val hwFallback = preferencesRepository.hardwareAccelerationEnabled.first()
+                VideoDecoderMode.fromPreference(rawMode, hwFallback)
             } catch (_: Throwable) {
-                true
+                VideoDecoderMode.AUTO
             }
         }
+        val hwAccel = activeDecoderMode != VideoDecoderMode.SOFTWARE
         val audioPassthrough = kotlinx.coroutines.runBlocking {
             try {
                 preferencesRepository.audioPassthroughEnabled.first()
@@ -798,6 +826,7 @@ class PlayerViewModel(
                     .build()
             }
         }.apply {
+            setMediaCodecSelector(VideoDecoderMediaCodecSelector(activeDecoderMode))
             if (hwAccel) {
                 setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             } else {
@@ -1233,6 +1262,27 @@ class PlayerViewModel(
                         return
                     }
 
+                    // Automatic live recovery from hardware video codec failure to Software (SW) decoding
+                    val currentDecoder = _uiState.value.videoDecoderMode
+                    if (currentDecoder != VideoDecoderMode.SOFTWARE &&
+                        !attemptedSoftwareFallbackForCurrentSource &&
+                        activePlaybackSource != null
+                    ) {
+                        attemptedSoftwareFallbackForCurrentSource = true
+                        val resumePos = (pendingDeferredSeekMs ?: exoPlayer?.currentPosition?.takeIf { it > 0L } ?: _uiState.value.currentPositionMs).coerceAtLeast(0L)
+                        android.util.Log.w(
+                            "PlayerViewModel",
+                            "Hardware video decoder failed (${error.errorCodeName}). Switching live to Software (SW) at ${resumePos}ms"
+                        )
+                        showToast("Hardware decoder failed — switching to Software (SW)…")
+                        switchDecoderRuntime(
+                            mode = VideoDecoderMode.SOFTWARE,
+                            persistPreference = false,
+                            resumePositionMs = resumePos
+                        )
+                        return
+                    }
+
                     if (_uiState.value.smartFailoverEnabled) {
                         val currentServer = _uiState.value.selectedServer
                         if (currentServer != null) {
@@ -1378,6 +1428,7 @@ class PlayerViewModel(
                     "PlayerAnalytics",
                     "onVideoDecoderInitialized: decoder=$decoderName, durationMs=$initializationDurationMs"
                 )
+                _uiState.update { it.copy(activeVideoDecoderName = decoderName) }
             }
 
             override fun onAudioDecoderInitialized(
@@ -1419,7 +1470,76 @@ class PlayerViewModel(
         })
 
         exoPlayer = player
+        _uiState.update {
+            it.copy(
+                videoDecoderMode = activeDecoderMode,
+                activeVideoDecoderName = null,
+                playerInstanceVersion = it.playerInstanceVersion + 1
+            )
+        }
         startPositionTicker()
+    }
+
+    fun setVideoDecoderMode(mode: VideoDecoderMode) {
+        val currentMode = _uiState.value.videoDecoderMode
+        val alreadyUsingRequested = currentMode == mode && _uiState.value.userError == null
+        if (alreadyUsingRequested) {
+            resetAutoHideTimer()
+            return
+        }
+        attemptedSoftwareFallbackForCurrentSource = mode == VideoDecoderMode.SOFTWARE
+        val toastText = when (mode) {
+            VideoDecoderMode.SOFTWARE -> "Switched to Software (SW) video decoder"
+            VideoDecoderMode.HARDWARE -> "Switched to Hardware (HW) video decoder"
+            VideoDecoderMode.AUTO -> "Video decoder set to Auto (HW + SW fallback)"
+        }
+        showToast(toastText)
+        switchDecoderRuntime(mode = mode, persistPreference = true)
+        resetAutoHideTimer()
+    }
+
+    private fun switchDecoderRuntime(
+        mode: VideoDecoderMode,
+        persistPreference: Boolean,
+        resumePositionMs: Long? = null
+    ) {
+        if (persistPreference) {
+            viewModelScope.launch {
+                preferencesRepository.setPlayerDecoderMode(mode.prefValue)
+            }
+        }
+        val savedSource = activePlaybackSource ?: _uiState.value.selectedServer?.streamSource
+        val savedSubtitles = activePlaybackSubtitles
+        val savedOffline = activePlaybackIsOffline || _uiState.value.isOfflinePlayback
+        val savedPos = (resumePositionMs
+            ?: pendingDeferredSeekMs
+            ?: exoPlayer?.currentPosition?.takeIf { it > 0L }
+            ?: _uiState.value.currentPositionMs).coerceAtLeast(0L)
+        val savedSpeed = _uiState.value.playbackSpeed.coerceIn(0.25f, 3.0f)
+
+        _uiState.update {
+            it.copy(
+                videoDecoderMode = mode,
+                activeVideoDecoderName = null,
+                isLoading = savedSource != null,
+                isBuffering = savedSource != null,
+                userError = null,
+                errorMessage = null
+            )
+        }
+
+        initExoPlayer(decoderModeOverride = mode)
+        if (savedSpeed != 1.0f) {
+            exoPlayer?.playbackParameters = PlaybackParameters(savedSpeed)
+        }
+        if (savedSource != null) {
+            playStreamSourceInternal(
+                source = savedSource,
+                subtitles = savedSubtitles,
+                seekToPosition = savedPos.takeIf { it > 0L },
+                isOffline = savedOffline
+            )
+        }
     }
 
     private fun isInstantFailure(error: PlaybackException): Boolean {
@@ -1448,6 +1568,22 @@ class PlayerViewModel(
         val instant = isInstantFailure(error)
         if (instant) {
             android.util.Log.d("PlayerViewModel", "Instant failover triggered (0ms) for error: ${error.errorCodeName} - ${error.message}")
+        }
+        if (_uiState.value.isOfflinePlayback &&
+            _uiState.value.videoDecoderMode != VideoDecoderMode.SOFTWARE &&
+            !attemptedSoftwareFallbackForCurrentSource &&
+            activePlaybackSource != null
+        ) {
+            attemptedSoftwareFallbackForCurrentSource = true
+            val resumePos = (pendingDeferredSeekMs ?: exoPlayer?.currentPosition?.takeIf { it > 0L } ?: _uiState.value.currentPositionMs).coerceAtLeast(0L)
+            android.util.Log.w("PlayerViewModel", "Offline playback error (${error.errorCodeName}); retrying with Software (SW) decoder at ${resumePos}ms")
+            showToast("Retrying download with Software (SW) decoder…")
+            switchDecoderRuntime(
+                mode = VideoDecoderMode.SOFTWARE,
+                persistPreference = false,
+                resumePositionMs = resumePos
+            )
+            return
         }
         if (!_uiState.value.smartFailoverEnabled) {
             android.util.Log.w("PlayerViewModel", "Smart failover disabled; playback error on ${currentServer?.serverName}: ${error.localizedMessage}", error)
@@ -1523,6 +1659,8 @@ class PlayerViewModel(
         year: Int? = null
     ) {
         val isTv = (type == MediaType.TV_SERIES || type == MediaType.ANIME) && type != MediaType.LIVE_TV
+        val isSameShowTransition = isTv && !currentMediaId.isNullOrBlank() && currentMediaId == mediaId
+        val nextSessionSpeed = if (isSameShowTransition) pre2xSpeed.coerceIn(0.25f, 3.0f) else 1.0f
         val targetEpisodeData = when {
             isTv && season != null && episode != null -> {
                 if (!episodeData.isNullOrBlank() && episodeData.contains(":")) episodeData else "$mediaId:$season:$episode"
@@ -1598,16 +1736,17 @@ class PlayerViewModel(
         p2pStateJob?.cancel()
         streamJob?.cancel()
         subtitleJob?.cancel()
+        currentLoadedDetail = null
         lastReportedTracks = null
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
-        exoPlayer?.playbackParameters = PlaybackParameters(1.0f)
-        pre2xSpeed = 1.0f
+        exoPlayer?.playbackParameters = PlaybackParameters(nextSessionSpeed)
+        pre2xSpeed = nextSessionSpeed
         activeSubtitleCues = emptyList()
         _currentSubtitleCue.value = null
         _uiState.update {
             it.copy(
-                playbackSpeed = 1.0f,
+                playbackSpeed = nextSessionSpeed,
                 isLoading = true,
                 isBuffering = true,
                 awaitingSourceSelection = false,
@@ -1671,7 +1810,8 @@ class PlayerViewModel(
                 _uiState.update { it.copy(isEpisodesLoading = true) }
                 launch {
                     try {
-                        val detail = repository.getDetails(mediaId, type, provider)
+                        val detail = repository.getDetails(mediaId, type, provider, preferredSeason = season)
+                        currentLoadedDetail = detail
                         loadedEpisodes = detail.episodes
                         val seasons = detail.episodes.map { it.seasonNumber }.distinct().sorted()
                         val curSeason = season ?: 1
@@ -1841,12 +1981,18 @@ class PlayerViewModel(
                 } else {
                     downloadedItem.streamUrl
                 }
+                val isLocalPlaylist = targetUrl.contains(".m3u8", ignoreCase = true) ||
+                    (localFile?.name?.endsWith(".m3u8", ignoreCase = true) == true)
                 val offlineSource = StreamSource(
                     url = targetUrl,
                     quality = "${downloadedItem.qualityLabel} (Offline)",
-                    isM3u8 = downloadedItem.isM3u8 || targetUrl.contains(".m3u8"),
+                    isM3u8 = isLocalPlaylist || (!hasLocalFile && downloadedItem.isM3u8),
                     headers = downloadedItem.headers,
-                    container = downloadedItem.container
+                    container = if (hasLocalFile && !isLocalPlaylist && downloadedItem.container == com.euthopiar.core.model.StreamContainer.HLS) {
+                        com.euthopiar.core.model.StreamContainer.AUTO
+                    } else {
+                        downloadedItem.container
+                    }
                 )
                 val serverOption = ServerSourceOption(
                     id = "offline_cache",
@@ -2110,7 +2256,8 @@ class PlayerViewModel(
                         val backupEp = loadedEpisodes.firstOrNull { it.seasonNumber == curSeason && it.episodeNumber == curEpisode }
                             ?: run {
                                 try {
-                                    val detail = repository.getDetails(mediaId, type, provider)
+                                    val detail = repository.getDetails(mediaId, type, provider, preferredSeason = curSeason)
+                                    currentLoadedDetail = detail
                                     loadedEpisodes = detail.episodes
                                     detail.episodes.firstOrNull { it.seasonNumber == curSeason && it.episodeNumber == curEpisode }
                                 } catch (_: Exception) { null }
@@ -2369,43 +2516,50 @@ class PlayerViewModel(
                 .build()
         }
 
+        var sniffedLocalBinaryMime: String? = null
+        if (isLocalFile) {
+            try {
+                val filePath = if (cleanStreamUrl.startsWith("file://")) {
+                    Uri.parse(cleanStreamUrl).path ?: cleanStreamUrl.removePrefix("file://")
+                } else {
+                    cleanStreamUrl
+                }
+                val localFileOnDisk = java.io.File(filePath)
+                if (localFileOnDisk.exists() && localFileOnDisk.length() >= 188) {
+                    val headerBytes = ByteArray(188)
+                    java.io.FileInputStream(localFileOnDisk).use { it.read(headerBytes) }
+                    val headerStr = String(headerBytes, Charsets.ISO_8859_1)
+                    sniffedLocalBinaryMime = when {
+                        headerStr.contains("ftyp") || headerStr.contains("moov") || headerStr.contains("moof") -> MimeTypes.VIDEO_MP4
+                        headerBytes[0] == 0x47.toByte() -> MimeTypes.VIDEO_MP2T
+                        headerBytes[0] == 0x1A.toByte() && headerBytes[1] == 0x45.toByte() && headerBytes[2] == 0xDF.toByte() && headerBytes[3] == 0xA3.toByte() -> MimeTypes.VIDEO_MATROSKA
+                        else -> null
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+
         val isLive = source.isLive || currentType == MediaType.LIVE_TV || isCurrentLiveStream
-        val isHlsDetected = source.isM3u8 || looksLikeHlsUrl(cleanStreamUrl, requestHeaders, source.responseHeaders) ||
+        val isHlsDetected = sniffedLocalBinaryMime == null && (
+            source.isM3u8 || looksLikeHlsUrl(cleanStreamUrl, requestHeaders, source.responseHeaders) ||
                 (isLive && !cleanUrlPath.lowercase().endsWith(".mpd") && !cleanUrlPath.lowercase().endsWith(".ts"))
+            )
 
         val mediaItem = MediaItem.Builder()
             .setUri(playUri)
             .apply {
-                if (isLocalFile) {
-                    try {
-                        val filePath = if (cleanStreamUrl.startsWith("file://")) {
-                            Uri.parse(cleanStreamUrl).path ?: cleanStreamUrl.removePrefix("file://")
-                        } else {
-                            cleanStreamUrl
+                if (sniffedLocalBinaryMime != null) {
+                    setMimeType(sniffedLocalBinaryMime)
+                } else {
+                    val contentType = (source.responseHeaders["Content-Type"]
+                        ?: requestHeaders.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value)?.lowercase()
+                    when {
+                        isHlsDetected -> {
+                            setMimeType(MimeTypes.APPLICATION_M3U8)
                         }
-                        val localFileOnDisk = java.io.File(filePath)
-                        if (localFileOnDisk.exists() && localFileOnDisk.length() >= 188) {
-                            val headerBytes = ByteArray(188)
-                            java.io.FileInputStream(localFileOnDisk).use { it.read(headerBytes) }
-                            val headerStr = String(headerBytes, Charsets.ISO_8859_1)
-                            if (headerStr.contains("ftyp") || headerStr.contains("moov") || headerStr.contains("moof")) {
-                                setMimeType(MimeTypes.VIDEO_MP4)
-                            } else if (headerBytes[0] == 0x47.toByte()) {
-                                setMimeType(MimeTypes.VIDEO_MP2T)
-                            } else if (headerBytes[0] == 0x1A.toByte() && headerBytes[1] == 0x45.toByte() && headerBytes[2] == 0xDF.toByte() && headerBytes[3] == 0xA3.toByte()) {
-                                setMimeType(MimeTypes.VIDEO_MATROSKA)
-                            }
+                        source.container == com.euthopiar.core.model.StreamContainer.DASH || isDashStream(cleanStreamUrl, source.container) || contentType?.contains("dash") == true || contentType?.contains("mpd") == true -> {
+                            setMimeType(MimeTypes.APPLICATION_MPD)
                         }
-                    } catch (_: Throwable) {}
-                }
-                val contentType = (source.responseHeaders["Content-Type"]
-                    ?: requestHeaders.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }?.value)?.lowercase()
-                when {
-                    isHlsDetected -> {
-                        setMimeType(MimeTypes.APPLICATION_M3U8)
-                    }
-                    source.container == com.euthopiar.core.model.StreamContainer.DASH || isDashStream(cleanStreamUrl, source.container) || contentType?.contains("dash") == true || contentType?.contains("mpd") == true -> {
-                        setMimeType(MimeTypes.APPLICATION_MPD)
                     }
                 }
             }
@@ -2433,8 +2587,8 @@ class PlayerViewModel(
 
         // 2. Format Sniffing & MediaSource Dispatch
         return when {
-            // HLS (Adaptive Master Playlists & Media Playlists)
-            source.container == com.euthopiar.core.model.StreamContainer.HLS || isHlsDetected || mediaItem.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8 -> {
+            // HLS (Adaptive Master Playlists & Media Playlists) — never override verified local binary containers
+            sniffedLocalBinaryMime == null && (source.container == com.euthopiar.core.model.StreamContainer.HLS || isHlsDetected || mediaItem.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8) -> {
                 val loadErrorPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
                     override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                         return if (loadErrorInfo.errorCount <= 3) 300L else androidx.media3.common.C.TIME_UNSET
@@ -2589,6 +2743,7 @@ class PlayerViewModel(
         sourcePrepJob = null
         fastStartJob?.cancel()
         fastStartJob = null
+        attemptedSoftwareFallbackForCurrentSource = false
         _uiState.update { it.copy(userError = null, errorMessage = null) }
 
         val activeScraper = com.euthopiar.core.js.JsPluginStorage.getInstanceOrNull()?.scrapersFlow?.value?.find {
@@ -3065,6 +3220,9 @@ class PlayerViewModel(
         isOffline: Boolean = false
     ) {
         val player = exoPlayer ?: return
+        activePlaybackSource = source
+        activePlaybackSubtitles = subtitles
+        activePlaybackIsOffline = isOffline
         videoFrameRendered = false
         player.stop()
         continuousPlayTimeMs = 0L
@@ -4995,6 +5153,9 @@ class PlayerViewModel(
             AspectRatioMode.STRETCH -> AspectRatioMode.FIT
         }
         _uiState.update { it.copy(aspectRatioMode = nextMode) }
+        viewModelScope.launch {
+            preferencesRepository.setPlayerAspectRatio(nextMode.name)
+        }
         showAspectIndicator(nextMode)
         resetAutoHideTimer()
     }
@@ -5216,34 +5377,65 @@ class PlayerViewModel(
 
     fun setAspectRatio(mode: AspectRatioMode) {
         _uiState.update { it.copy(aspectRatioMode = mode) }
+        viewModelScope.launch {
+            preferencesRepository.setPlayerAspectRatio(mode.name)
+        }
         showAspectIndicator(mode)
         resetAutoHideTimer()
     }
 
     fun toggleEpisodeSelector() {
-        val nextState = !_uiState.value.isEpisodeSelectorOpen
-        _uiState.update {
-            it.copy(
-                isEpisodeSelectorOpen = nextState,
-                activeSidePanel = PlayerSidePanelType.NONE
-            )
-        }
-        resetAutoHideTimer(if (nextState) 8000L else 4000L)
+        setEpisodeSelectorOpen(!_uiState.value.isEpisodeSelectorOpen)
     }
 
     fun setEpisodeSelectorOpen(isOpen: Boolean) {
         _uiState.update {
             it.copy(
                 isEpisodeSelectorOpen = isOpen,
-                activeSidePanel = if (isOpen) PlayerSidePanelType.NONE else it.activeSidePanel
+                selectedSeasonForSelector = if (isOpen) {
+                    it.seasonNumber ?: it.selectedSeasonForSelector
+                } else {
+                    it.selectedSeasonForSelector
+                },
+                activeSidePanel = if (isOpen) PlayerSidePanelType.NONE else it.activeSidePanel,
+                controlsVisible = if (isOpen) true else it.controlsVisible
             )
         }
-        resetAutoHideTimer(if (isOpen) 8000L else 4000L)
+        resetAutoHideTimer(if (isOpen) null else 3500L)
     }
 
     fun selectSeasonInSelector(season: Int) {
         _uiState.update { it.copy(selectedSeasonForSelector = season) }
-        resetAutoHideTimer(8000L)
+        resetAutoHideTimer()
+
+        val detail = currentLoadedDetail
+        if (detail != null && season > 0 && !repository.isSeasonLoaded(detail, season)) {
+            val key = "${detail.id}:$season"
+            if (loadingSelectorSeasons.add(key)) {
+                _uiState.update { it.copy(isEpisodesLoading = true) }
+                viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        val enriched = repository.loadSeasonEpisodes(detail, season)
+                        val loadedSeasonEps = enriched.episodes.filter { it.seasonNumber == season }
+                        if (loadedSeasonEps.isNotEmpty() && currentLoadedDetail?.id == detail.id) {
+                            val currentEps = currentLoadedDetail?.episodes ?: loadedEpisodes
+                            val merged = (currentEps.filter { it.seasonNumber != season } + loadedSeasonEps)
+                                .distinctBy { it.seasonNumber to it.episodeNumber }
+                                .sortedWith(compareBy({ it.seasonNumber }, { it.episodeNumber }))
+                            loadedEpisodes = merged
+                            currentLoadedDetail = currentLoadedDetail?.copy(episodes = merged)
+                            _uiState.update { it.copy(availableEpisodes = merged) }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        loadingSelectorSeasons.remove(key)
+                        if (loadingSelectorSeasons.isEmpty()) {
+                            _uiState.update { it.copy(isEpisodesLoading = false) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun selectEpisode(episode: EpisodeItem) {
@@ -5254,7 +5446,14 @@ class PlayerViewModel(
             return
         }
         savePlaybackProgress(triggerScrobble = true)
-        setEpisodeSelectorOpen(false)
+        _uiState.update {
+            it.copy(
+                isEpisodeSelectorOpen = false,
+                activeSidePanel = PlayerSidePanelType.NONE,
+                controlsVisible = false
+            )
+        }
+        autoHideJob?.cancel()
         val mediaId = currentMediaId ?: return
         loadStream(
             mediaId = mediaId,

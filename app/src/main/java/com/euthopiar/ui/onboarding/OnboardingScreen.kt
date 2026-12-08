@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -50,6 +51,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +78,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -142,9 +147,11 @@ import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.EuthopiarRadii
+import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
+import com.euthopiar.ui.theme.ShapeCard
 import com.euthopiar.ui.theme.ShapeL
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.ShapeS
@@ -191,14 +198,16 @@ fun OnboardingScreen(
 
     // Page 2: Profile Creation State
     var profileName by remember { mutableStateOf("") }
-    var profileAvatarId by remember { mutableStateOf("avatar_1") }
+    var profileAvatarId by remember { mutableStateOf(com.euthopiar.data.profile.DEFAULT_AVATAR_ID) }
+    var profileBannerKey by remember { mutableStateOf<String?>(null) }
     var profileRole by remember { mutableStateOf(ProfileType.STANDARD) }
     var isKidsProfile by remember { mutableStateOf(false) }
     var profilePinHash by remember { mutableStateOf<String?>(null) }
     var profilePlainPin by remember { mutableStateOf<String?>(null) }
+    var signedInEmail by remember { mutableStateOf<String?>(null) }
 
-    val initialRegionPreset by preferencesRepository.contentRegionPreset.collectAsState(initial = ContentRegionPreset.GLOBAL)
-    var selectedRegionPreset by remember(initialRegionPreset) { mutableStateOf(initialRegionPreset) }
+    val initialRegionPresets by preferencesRepository.contentRegionPresets.collectAsState(initial = listOf(ContentRegionPreset.GLOBAL))
+    var selectedRegionPresets by remember(initialRegionPresets) { mutableStateOf(initialRegionPresets) }
 
     // Page 3: Customize State
     var selectedCardScale by remember(initialCardScale) { mutableStateOf(initialCardScale) }
@@ -230,14 +239,15 @@ fun OnboardingScreen(
                 type = if (isKidsProfile) ProfileType.KIDS else profileRole,
                 isLocked = !profilePinHash.isNullOrBlank() || !profilePlainPin.isNullOrBlank(),
                 pin = profilePlainPin,
-                pinHash = profilePinHash
+                pinHash = profilePinHash,
+                pixelBannerKey = profileBannerKey
             )
 
             preferencesRepository.setNavbarStyle(NavbarStyle.FLOATING)
             preferencesRepository.setCardScaleMode(selectedCardScale)
             preferencesRepository.setAmoledMode(isAmoledActive)
-            preferencesRepository.setContentRegionPreset(selectedRegionPreset)
-            TmdbBridge.activeRegionPreset = selectedRegionPreset
+            preferencesRepository.setContentRegionPresets(selectedRegionPresets)
+            TmdbBridge.activeRegionPresets = selectedRegionPresets
 
             onComplete()
             if (!reduceMotion) {
@@ -380,6 +390,9 @@ fun OnboardingScreen(
                         onProfileNameChange = { profileName = it },
                         avatarId = profileAvatarId,
                         onAvatarIdChange = { profileAvatarId = it },
+                        pixelBannerKey = profileBannerKey,
+                        onPixelBannerKeyChange = { profileBannerKey = it },
+                        signedInEmail = signedInEmail,
                         role = profileRole,
                         onRoleChange = { profileRole = it },
                         isKids = isKidsProfile,
@@ -410,8 +423,10 @@ fun OnboardingScreen(
                                 preferencesRepository.setAmoledMode(enabled)
                             }
                         },
-                        selectedRegionPreset = selectedRegionPreset,
-                        onRegionPresetChanged = { selectedRegionPreset = it },
+                        selectedRegionPresets = selectedRegionPresets,
+                        onToggleRegionPreset = { preset ->
+                            selectedRegionPresets = ContentRegionPreset.toggleSelection(selectedRegionPresets, preset)
+                        },
                         isSubmitting = isSubmitting,
                         previewItems = postersState.previewPosters,
                         isLoadingPosters = postersState.isLoading,
@@ -532,6 +547,7 @@ private fun OnboardingPage1Welcome(
             bottomRowItems = bottomRowPosters,
             isLoading = isLoading,
             isActive = isActive,
+            compact = windowDims.heightDp < 740.dp,
         )
 
         Box(
@@ -586,6 +602,9 @@ private fun OnboardingPage2Profile(
     onProfileNameChange: (String) -> Unit,
     avatarId: String,
     onAvatarIdChange: (String) -> Unit,
+    pixelBannerKey: String?,
+    onPixelBannerKeyChange: (String?) -> Unit,
+    signedInEmail: String?,
     role: ProfileType,
     onRoleChange: (ProfileType) -> Unit,
     isKids: Boolean,
@@ -602,6 +621,15 @@ private fun OnboardingPage2Profile(
     val focusManager = LocalFocusManager.current
     val reduceMotion = LocalReduceMotion.current
     val windowDims = rememberWindowDimensions()
+    val profileManager = remember { ProfileManager.getInstance(context) }
+    val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
+    val unlockedGiftAvatars = remember(entitlements) {
+        entitlements.unlockedAvatars().distinctBy { it.key.trim().lowercase() }
+    }
+    val unlockedPixelBanners = remember(entitlements) {
+        entitlements.unlockedPixelBanners().distinctBy { it.key.trim().lowercase() }
+    }
+    val hasUnlockedSupporterCosmetics = unlockedGiftAvatars.isNotEmpty() || unlockedPixelBanners.isNotEmpty()
 
     var validationError by remember { mutableStateOf<String?>(null) }
     var uploadError by remember { mutableStateOf<String?>(null) }
@@ -667,54 +695,172 @@ private fun OnboardingPage2Profile(
 
     val avatarSection: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Live Preview Row
-            Row(
+            // Live Composed Profile Preview Card (matching ProfileStudioSheet)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = Dimens.spacing4),
-                verticalAlignment = Alignment.CenterVertically,
+                    .heightIn(min = 104.dp)
+                    .clip(ShapeCard)
+                    .background(EuthopiarColors.SurfaceLow)
+                    .border(
+                        width = EuthopiarGlassTokens.HairlineWidth,
+                        color = if (!pixelBannerKey.isNullOrBlank()) {
+                            GoldAccent.copy(alpha = 0.36f)
+                        } else {
+                            EuthopiarGlassTokens.HairlineBorder
+                        },
+                        shape = ShapeCard
+                    ),
+                contentAlignment = Alignment.CenterStart
             ) {
-                AvatarWithThinRing(
-                    avatarId = avatarId,
-                    avatarSize = 62.dp,
-                    ringGap = Dimens.spacing4,
-                    ringBorderWidth = Dimens.HairlineWidth,
-                    ringColor = EuthopiarColors.HairlineBorder,
-                )
+                if (!pixelBannerKey.isNullOrBlank()) {
+                    Crossfade(
+                        targetState = pixelBannerKey,
+                        animationSpec = if (reduceMotion) snap() else tween(200, easing = Motion.EaseOutQuint),
+                        label = "onboardingPreviewBanner",
+                        modifier = Modifier.matchParentSize()
+                    ) { key ->
+                        com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                            bannerKey = key,
+                            animate = true,
+                            topScrimAlpha = 0.24f,
+                            bottomScrimAlpha = 0.74f,
+                            horizontalLeftScrimAlpha = 0.68f,
+                            showBottomAccentHairline = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
 
-                Spacer(modifier = Modifier.width(Dimens.spacing16))
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center,
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    AvatarWithThinRing(
+                        avatarId = avatarId,
+                        avatarSize = 58.dp,
+                        ringGap = 3.dp,
+                        ringBorderWidth = if (avatarId.startsWith("gift:")) 1.dp else EuthopiarGlassTokens.HairlineWidth,
+                        ringColor = if (avatarId.startsWith("gift:")) {
+                            GoldAccent.copy(alpha = 0.65f)
+                        } else {
+                            Color.White.copy(alpha = 0.45f)
+                        },
+                    )
+
+                    Spacer(modifier = Modifier.width(14.dp))
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = if (profileName.isBlank()) "Profile name" else profileName.trim(),
+                            style = AppTypography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 19.sp,
+                                lineHeight = 23.sp,
+                                color = if (profileName.isBlank()) EuthopiarColors.TextWhite42 else Color.White,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ProfileGlassChip(
+                                text = if (isKids) "Kids" else role.displayName,
+                                showLockIcon = isPinSet,
+                            )
+                            val activeBannerTitle = remember(pixelBannerKey) {
+                                pixelBannerKey?.takeIf { it.isNotBlank() }?.let { key ->
+                                    com.euthopiar.data.gifts.PixelArtCatalog.resolveBanner(key).title
+                                }
+                            }
+                            if (!activeBannerTitle.isNullOrBlank()) {
+                                Text(
+                                    text = activeBannerTitle,
+                                    style = AppGlassTypography.caption.copy(
+                                        fontSize = 11.sp,
+                                        color = EuthopiarColors.TextWhite72
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (hasUnlockedSupporterCosmetics) {
+                Spacer(modifier = Modifier.height(Dimens.spacing12))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(ShapeM)
+                        .background(EuthopiarColors.SurfaceLow)
+                        .border(Dimens.HairlineWidth, GoldAccent.copy(alpha = 0.34f), ShapeM)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(GoldAccent)
+                    )
                     Text(
-                        text = if (profileName.isBlank()) "Profile name" else profileName.trim(),
-                        style = AppTypography.titleLarge.copy(
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 20.sp,
-                            lineHeight = 24.sp,
-                            color = if (profileName.isBlank()) EuthopiarColors.TextWhite42 else Color.White,
+                        text = buildString {
+                            append("Supporter cosmetics ready")
+                            if (!signedInEmail.isNullOrBlank()) {
+                                append(" · ")
+                                append(signedInEmail)
+                            }
+                        },
+                        style = AppGlassTypography.caption.copy(
+                            fontSize = 11.sp,
+                            color = EuthopiarColors.TextWhite88
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-
-                    Spacer(modifier = Modifier.height(Dimens.spacing8))
-
-                    ProfileGlassChip(
-                        text = if (isKids) "Kids" else role.displayName,
-                        showLockIcon = isPinSet,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(Dimens.spacing24))
+            Spacer(modifier = Modifier.height(Dimens.spacing20))
 
-            Text(
-                text = "Choose avatar",
-                style = AppGlassTypography.sectionLabel,
-            )
+            // Standard Avatars Horizontal Rail
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Avatars",
+                        style = AppGlassTypography.sectionLabel,
+                    )
+                    Text(
+                        text = "${allAvatarItems.size}",
+                        style = AppGlassTypography.caption.tabularNumbers().copy(
+                            fontSize = 11.sp,
+                            color = EuthopiarColors.TextWhite45
+                        )
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(Dimens.spacing8))
 
@@ -723,104 +869,420 @@ private fun OnboardingPage2Profile(
                 color = EuthopiarColors.HairlineDivider,
             )
 
-            Spacer(modifier = Modifier.height(Dimens.spacing12))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Column(
-                verticalArrangement = Arrangement.spacedBy(Dimens.spacing12),
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (i in 0 until minOf(5, allAvatarItems.size)) {
-                        val preset = allAvatarItems[i]
-                        val isSelected = avatarId == preset.id
+                item(key = "onboarding_custom_photo") {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(62.dp)
+                    ) {
                         Box(
-                            modifier = Modifier.size(52.dp),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(58.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isCustomAvatarSelected) {
+                                AvatarWithThinRing(
+                                    avatarId = avatarId,
+                                    avatarSize = 50.dp,
+                                    ringGap = 3.dp,
+                                    isSelected = true,
+                                    showSelectedCheck = true,
+                                    isAvatarOption = true,
+                                    onClick = { galleryLauncher.launch("image/*") }
+                                )
+                            } else {
+                                DashedCircleButton(
+                                    size = 52.dp,
+                                    iconSize = Dimens.iconM,
+                                    contentDescription = "Upload custom photo",
+                                    onClick = { galleryLauncher.launch("image/*") }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = if (isCustomAvatarSelected) "Change" else "Photo",
+                            style = AppGlassTypography.caption.copy(
+                                fontSize = 10.sp,
+                                color = if (isCustomAvatarSelected) Color.White else EuthopiarColors.TextWhite54
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                items(allAvatarItems, key = { it.id }) { preset ->
+                    val isSelected = avatarId == preset.id
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.width(62.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(58.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             AvatarWithThinRing(
                                 avatarId = preset.id,
-                                avatarSize = Dimens.spacing48,
-                                ringGap = Dimens.spacing2,
+                                avatarSize = 50.dp,
+                                ringGap = 3.dp,
                                 isSelected = isSelected,
-                                showSelectedCheck = false,
+                                showSelectedCheck = true,
                                 isAvatarOption = true,
                                 onClick = {
                                     onAvatarIdChange(preset.id)
                                     validationError = null
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = if (isSelected) "Active" else "",
+                            style = AppGlassTypography.caption.copy(
+                                fontSize = 10.sp,
+                                color = Color.White
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Collector Avatars Horizontal Rail (immediately shown for signed-in supporters)
+            if (unlockedGiftAvatars.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(GoldAccent.copy(alpha = 0.85f))
+                        )
+                        Text(
+                            text = "Collector avatars",
+                            style = AppGlassTypography.sectionLabel
+                        )
+                        Text(
+                            text = "${unlockedGiftAvatars.size}",
+                            style = AppGlassTypography.caption.tabularNumbers().copy(
+                                fontSize = 11.sp,
+                                color = GoldAccent.copy(alpha = 0.85f)
+                            )
+                        )
+                    }
+                    Text(
+                        text = "1 per profile",
+                        style = AppGlassTypography.caption.copy(
+                            fontSize = 11.sp,
+                            color = EuthopiarColors.TextWhite45
+                        )
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(unlockedGiftAvatars, key = { it.key }) { gifted ->
+                        val isSelected = avatarId == gifted.key
+                        val wornByOther = profileManager.findProfileWearingAvatar(
+                            avatarKey = gifted.key,
+                            excludeProfileId = "default_user"
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.width(68.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(62.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AvatarWithThinRing(
+                                    avatarId = gifted.key,
+                                    avatarSize = 54.dp,
+                                    ringGap = 3.dp,
+                                    ringBorderWidth = if (isSelected) 2.dp else 0.75.dp,
+                                    ringColor = if (wornByOther != null) {
+                                        EuthopiarGlassTokens.HairlineBorder
+                                    } else {
+                                        GoldAccent.copy(alpha = 0.45f)
+                                    },
+                                    isSelected = isSelected,
+                                    showSelectedCheck = true,
+                                    isAvatarOption = true,
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = if (wornByOther != null && !isSelected) 0.72f else 1f
+                                    },
+                                    onClick = {
+                                        onAvatarIdChange(gifted.key)
+                                        validationError = null
+                                    }
+                                )
+                                if (wornByOther != null && !isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(EuthopiarColors.Background)
+                                            .border(0.75.dp, GoldAccent.copy(alpha = 0.55f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SwapHoriz,
+                                            contentDescription = "On ${wornByOther.name}",
+                                            tint = GoldAccent,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                text = if (wornByOther != null) {
+                                    "On ${wornByOther.name}"
+                                } else {
+                                    gifted.label.replace("Premium Avatar ", "Edition ")
                                 },
+                                style = AppGlassTypography.caption.copy(
+                                    fontSize = 10.sp,
+                                    color = when {
+                                        wornByOther != null -> GoldAccent.copy(alpha = 0.90f)
+                                        isSelected -> Color.White
+                                        else -> EuthopiarColors.TextWhite54
+                                    }
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
+            }
 
+            // Panoramic Pixel Scenes Rail (immediately shown for signed-in supporters)
+            if (unlockedPixelBanners.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(Dimens.spacing20))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    for (i in 5 until allAvatarItems.size) {
-                        val preset = allAvatarItems[i]
-                        val isSelected = avatarId == preset.id
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Box(
-                            modifier = Modifier.size(52.dp),
-                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(GoldAccent.copy(alpha = 0.85f))
+                        )
+                        Text(
+                            text = "Pixel scenes",
+                            style = AppGlassTypography.sectionLabel
+                        )
+                        Text(
+                            text = "${unlockedPixelBanners.size}",
+                            style = AppGlassTypography.caption.tabularNumbers().copy(
+                                fontSize = 11.sp,
+                                color = GoldAccent.copy(alpha = 0.85f)
+                            )
+                        )
+                    }
+                    val selectedBannerLabel = pixelBannerKey?.let { key ->
+                        unlockedPixelBanners.firstOrNull { it.key == key }?.label
+                            ?: com.euthopiar.data.gifts.PixelArtCatalog.resolveBanner(key).title
+                    }
+                    Text(
+                        text = selectedBannerLabel ?: "None",
+                        style = AppGlassTypography.caption.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (pixelBannerKey.isNullOrBlank()) {
+                                EuthopiarColors.TextWhite45
+                            } else {
+                                GoldAccent.copy(alpha = 0.92f)
+                            }
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item(key = "onboarding_none_banner") {
+                        val noneSelected = pixelBannerKey.isNullOrBlank()
+                        Column(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .clip(ShapeL)
+                                .background(Color(0xFF101117))
+                                .border(
+                                    width = if (noneSelected) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                    color = if (noneSelected) Color.White else EuthopiarGlassTokens.HairlineBorder,
+                                    shape = ShapeL
+                                )
+                                .pressable(
+                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Button,
+                                    onClick = { onPixelBannerKeyChange(null) }
+                                )
                         ) {
-                            AvatarWithThinRing(
-                                avatarId = preset.id,
-                                avatarSize = Dimens.spacing48,
-                                ringGap = Dimens.spacing2,
-                                isSelected = isSelected,
-                                showSelectedCheck = false,
-                                isAvatarOption = true,
-                                onClick = {
-                                    onAvatarIdChange(preset.id)
-                                    validationError = null
-                                },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(70.dp)
+                                    .background(EuthopiarColors.SurfaceLow),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Minimal",
+                                    style = AppGlassTypography.caption.copy(
+                                        fontSize = 11.sp,
+                                        color = EuthopiarColors.TextWhite45
+                                    )
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    text = "None",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = if (noneSelected) Color.White else EuthopiarColors.TextWhite82
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (noneSelected) "Active" else "Dark chrome",
+                                    style = AppGlassTypography.caption.copy(
+                                        fontSize = 10.sp,
+                                        color = if (noneSelected) GoldAccent else EuthopiarColors.TextWhite45
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
-                    Box(
-                        modifier = Modifier.size(52.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isCustomAvatarSelected) {
-                            AvatarWithThinRing(
-                                avatarId = avatarId,
-                                avatarSize = Dimens.spacing48,
-                                ringGap = Dimens.spacing2,
-                                isSelected = true,
-                                showSelectedCheck = false,
-                                isAvatarOption = true,
-                                onClick = { galleryLauncher.launch("image/*") },
-                            )
-                        } else {
-                            DashedCircleButton(
-                                size = Dimens.spacing48,
-                                iconSize = Dimens.iconM,
-                                contentDescription = "Upload custom photo",
-                                onClick = { galleryLauncher.launch("image/*") },
-                            )
+                    items(unlockedPixelBanners, key = { it.key }) { slotItem ->
+                        val isBannerSelected = pixelBannerKey == slotItem.key
+                        val bannerOwner = profileManager.findProfileWearingCosmetic(
+                            slot = "pixel_banner",
+                            key = slotItem.key,
+                            excludeProfileId = "default_user"
+                        )
+                        val bannerInfo = remember(slotItem.key) {
+                            com.euthopiar.data.gifts.PixelArtCatalog.resolveBanner(slotItem.key)
                         }
-                    }
-
-                    Box(
-                        modifier = Modifier.size(52.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isCustomAvatarSelected) {
-                            DashedCircleButton(
-                                size = Dimens.spacing48,
-                                iconSize = Dimens.iconM,
-                                contentDescription = "Upload new custom photo",
-                                onClick = { galleryLauncher.launch("image/*") },
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.size(52.dp))
+                        Column(
+                            modifier = Modifier
+                                .width(216.dp)
+                                .clip(ShapeL)
+                                .background(Color(0xFF101117))
+                                .border(
+                                    width = if (isBannerSelected) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                    color = if (isBannerSelected) GoldAccent else EuthopiarGlassTokens.HairlineBorder,
+                                    shape = ShapeL
+                                )
+                                .pressable(
+                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Button,
+                                    onClick = { onPixelBannerKeyChange(slotItem.key) }
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(70.dp)
+                            ) {
+                                com.euthopiar.ui.gifts.PixelArtBannerBackdrop(
+                                    bannerKey = slotItem.key,
+                                    animate = isBannerSelected,
+                                    topScrimAlpha = 0.08f,
+                                    bottomScrimAlpha = 0.45f,
+                                    horizontalLeftScrimAlpha = 0f,
+                                    showBottomAccentHairline = false,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isBannerSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(GoldAccent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Selected scene",
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    text = bannerInfo.title,
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = if (isBannerSelected) Color.White else EuthopiarColors.TextWhite88
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        isBannerSelected -> "Active"
+                                        bannerOwner != null -> "On ${bannerOwner.name}"
+                                        else -> "Panoramic backdrop"
+                                    },
+                                    style = AppGlassTypography.caption.copy(
+                                        fontSize = 10.sp,
+                                        color = when {
+                                            isBannerSelected -> GoldAccent
+                                            bannerOwner != null -> GoldAccent.copy(alpha = 0.85f)
+                                            else -> EuthopiarColors.TextWhite45
+                                        }
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1443,47 +1905,14 @@ private fun OnboardingPage2Profile(
  * - Removed Navigation block
  * - Pinned 52 dp white pill "Enter Euthopiar" with spinner on loading
  */
-private fun getRegionFlag(preset: ContentRegionPreset): String = getRegionCode(preset)
-
-private fun getRegionCode(preset: ContentRegionPreset): String = when (preset) {
-    ContentRegionPreset.GLOBAL -> "GL"
-    ContentRegionPreset.INDIA_ALL -> "IN"
-    ContentRegionPreset.SOUTH_INDIA_ALL -> "IN"
-    ContentRegionPreset.SOUTH_INDIA_TELUGU -> "TE"
-    ContentRegionPreset.SOUTH_INDIA_TAMIL -> "TA"
-    ContentRegionPreset.SOUTH_INDIA_MALAYALAM -> "ML"
-    ContentRegionPreset.SOUTH_INDIA_KANNADA -> "KN"
-    ContentRegionPreset.NORTH_INDIA_HINDI -> "HI"
-    ContentRegionPreset.UNITED_STATES -> "US"
-    ContentRegionPreset.UNITED_KINGDOM -> "UK"
-    ContentRegionPreset.SOUTH_KOREA -> "KR"
-    ContentRegionPreset.JAPAN -> "JP"
-}
-
-private fun getRegionCode(id: String): String = when (id.lowercase()) {
-    "global" -> "GL"
-    "india_all" -> "IN"
-    "south_india_all" -> "IN"
-    "south_india_telugu", "telugu" -> "TE"
-    "south_india_tamil", "tamil" -> "TA"
-    "south_india_malayalam", "malayalam" -> "ML"
-    "south_india_kannada", "kannada" -> "KN"
-    "north_india_hindi", "hindi" -> "HI"
-    "united_states", "us" -> "US"
-    "united_kingdom", "uk" -> "UK"
-    "south_korea", "korea" -> "KR"
-    "japan" -> "JP"
-    else -> id.take(2).uppercase()
-}
-
 @Composable
 private fun OnboardingPage3Customize(
     selectedCardScale: CardScaleMode,
     onCardScaleChanged: (CardScaleMode) -> Unit,
     isAmoled: Boolean,
     onAmoledChanged: (Boolean) -> Unit,
-    selectedRegionPreset: ContentRegionPreset,
-    onRegionPresetChanged: (ContentRegionPreset) -> Unit,
+    selectedRegionPresets: List<ContentRegionPreset>,
+    onToggleRegionPreset: (ContentRegionPreset) -> Unit,
     isSubmitting: Boolean,
     onEnterSanctuary: () -> Unit,
     hazeState: HazeState,
@@ -1529,7 +1958,7 @@ private fun OnboardingPage3Customize(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Content region",
+                        text = "Content regions",
                         style = AppGlassTypography.sectionLabel,
                         modifier = Modifier.weight(1f, fill = false),
                         maxLines = 1,
@@ -1538,36 +1967,58 @@ private fun OnboardingPage3Customize(
 
                     Spacer(modifier = Modifier.width(Dimens.spacing8))
 
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(EuthopiarColors.SurfaceElevated)
-                            .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, CircleShape)
-                            .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = selectedRegionPreset.cleanName,
-                            style = AppTypography.labelSmall.copy(
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(EuthopiarColors.SurfaceElevated)
+                                .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = Dimens.spacing4),
+                        ) {
+                            Text(
+                                text = ContentRegionPreset.formatSelectionSummary(selectedRegionPresets),
+                                style = AppTypography.labelSmall.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White,
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 150.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(EuthopiarColors.SurfaceSubtle)
+                                .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDivider, CircleShape)
+                                .padding(horizontal = Dimens.spacing8, vertical = Dimens.spacing4),
+                        ) {
+                            Text(
+                                text = "${selectedRegionPresets.size}/${ContentRegionPreset.MAX_SELECTED_REGIONS}",
+                                style = AppTypography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = EuthopiarColors.TextWhite72,
+                                ).tabularNumbers(),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(Dimens.spacing8))
 
                 Text(
-                    text = "Shapes what movies, series, and regional cinema appear on your home feed.",
+                    text = "Pick up to ${ContentRegionPreset.MAX_SELECTED_REGIONS} regions. Combined cleanly into your feed without extra rows.",
                     style = AppGlassTypography.caption.copy(color = EuthopiarColors.TextWhite54),
                 )
 
                 Spacer(modifier = Modifier.height(Dimens.spacing12))
 
                 var regionFilter by remember { mutableStateOf("Popular") }
-                val filterTabs = listOf("Popular", "India & Regional", "International", "All")
+                val filterTabs = listOf("Popular", "India", "Asia", "Europe", "Americas & MENA", "All")
 
                 Row(
                     modifier = Modifier
@@ -1634,10 +2085,11 @@ private fun OnboardingPage3Customize(
                             ContentRegionPreset.NORTH_INDIA_HINDI,
                             ContentRegionPreset.SOUTH_INDIA_TELUGU,
                             ContentRegionPreset.UNITED_STATES,
+                            ContentRegionPreset.UNITED_KINGDOM,
                             ContentRegionPreset.SOUTH_KOREA,
                             ContentRegionPreset.JAPAN
                         )
-                        "India & Regional" -> listOf(
+                        "India" -> listOf(
                             ContentRegionPreset.INDIA_ALL,
                             ContentRegionPreset.NORTH_INDIA_HINDI,
                             ContentRegionPreset.SOUTH_INDIA_ALL,
@@ -1646,16 +2098,33 @@ private fun OnboardingPage3Customize(
                             ContentRegionPreset.SOUTH_INDIA_MALAYALAM,
                             ContentRegionPreset.SOUTH_INDIA_KANNADA
                         )
-                        "International" -> listOf(
-                            ContentRegionPreset.GLOBAL,
-                            ContentRegionPreset.UNITED_STATES,
-                            ContentRegionPreset.UNITED_KINGDOM,
+                        "Asia" -> listOf(
                             ContentRegionPreset.SOUTH_KOREA,
-                            ContentRegionPreset.JAPAN
+                            ContentRegionPreset.JAPAN,
+                            ContentRegionPreset.CHINESE,
+                            ContentRegionPreset.THAILAND,
+                            ContentRegionPreset.INDONESIA
+                        )
+                        "Europe" -> listOf(
+                            ContentRegionPreset.UNITED_KINGDOM,
+                            ContentRegionPreset.SPAIN,
+                            ContentRegionPreset.FRANCE,
+                            ContentRegionPreset.GERMANY,
+                            ContentRegionPreset.ITALY,
+                            ContentRegionPreset.NORDIC,
+                            ContentRegionPreset.TURKEY
+                        )
+                        "Americas & MENA" -> listOf(
+                            ContentRegionPreset.UNITED_STATES,
+                            ContentRegionPreset.SPANISH_LATAM,
+                            ContentRegionPreset.BRAZIL,
+                            ContentRegionPreset.ARABIC_MENA
                         )
                         else -> ContentRegionPreset.entries.toList()
                     }
                 }
+
+                val atMaxRegions = selectedRegionPresets.size >= ContentRegionPreset.MAX_SELECTED_REGIONS
 
                 Column(
                     verticalArrangement = Arrangement.spacedBy(Dimens.spacing8),
@@ -1667,7 +2136,8 @@ private fun OnboardingPage3Customize(
                         },
                 ) {
                     displayedPresets.forEach { preset ->
-                        val isSelected = preset == selectedRegionPreset
+                        val isSelected = preset in selectedRegionPresets
+                        val isDisabled = atMaxRegions && !isSelected
                         val cardBg by animateColorAsState(
                             targetValue = if (isSelected) EuthopiarColors.SurfacePressed else OnboardingTokens.GlassFill,
                             animationSpec = if (reduceMotion) snap() else tween(Motion.DurationExit, easing = Motion.EaseOutQuint),
@@ -1682,13 +2152,20 @@ private fun OnboardingPage3Customize(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .alpha(if (isDisabled) 0.45f else 1f)
                                 .defaultMinSize(minHeight = Dimens.minTouchTarget)
                                 .clip(ShapeM)
                                 .background(cardBg)
                                 .border(Dimens.HairlineWidth, cardBorder, ShapeM)
-                                .pressable(
-                                    scaleDown = 0.98f,
-                                    onClick = { onRegionPresetChanged(preset) },
+                                .then(
+                                    if (!isDisabled) {
+                                        Modifier.pressable(
+                                            scaleDown = 0.98f,
+                                            onClick = { onToggleRegionPreset(preset) },
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                                 .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing12),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1709,7 +2186,7 @@ private fun OnboardingPage3Customize(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = getRegionCode(preset),
+                                    text = ContentRegionPreset.shortCode(preset),
                                     style = AppTypography.labelSmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
@@ -1904,7 +2381,7 @@ private fun OnboardingPage3Customize(
                             cardScale = selectedCardScale,
                             isAmoled = isAmoled,
                             hazeState = hazeState,
-                            selectedRegionPreset = selectedRegionPreset,
+                            selectedRegionPresets = selectedRegionPresets,
                             previewItems = previewItems,
                             isLoading = isLoadingPosters,
                         )
@@ -1948,7 +2425,7 @@ private fun OnboardingPage3Customize(
                         cardScale = selectedCardScale,
                         isAmoled = isAmoled,
                         hazeState = hazeState,
-                        selectedRegionPreset = selectedRegionPreset,
+                        selectedRegionPresets = selectedRegionPresets,
                         previewItems = previewItems,
                         isLoading = isLoadingPosters,
                     )
@@ -1998,7 +2475,7 @@ private fun OnboardingLivePreviewCard(
     cardScale: CardScaleMode,
     isAmoled: Boolean,
     hazeState: HazeState,
-    selectedRegionPreset: ContentRegionPreset = ContentRegionPreset.GLOBAL,
+    selectedRegionPresets: List<ContentRegionPreset> = listOf(ContentRegionPreset.GLOBAL),
     previewItems: List<ShowcasePosterItem> = ShowcaseRowTop.take(5),
     isLoading: Boolean = false,
     modifier: Modifier = Modifier,
@@ -2025,7 +2502,7 @@ private fun OnboardingLivePreviewCard(
     }
 
     val allPosters = if (previewItems.isNotEmpty()) previewItems else (ShowcaseRowTop + ShowcaseRowBottom)
-    val offsetIndex = selectedRegionPreset.hashCode().and(0x7FFFFFFF) % allPosters.size.coerceAtLeast(1)
+    val offsetIndex = selectedRegionPresets.hashCode().and(0x7FFFFFFF) % allPosters.size.coerceAtLeast(1)
     val itemsToRender = remember(allPosters, offsetIndex) {
         if (allPosters.isEmpty()) emptyList()
         else (allPosters.drop(offsetIndex) + allPosters.take(offsetIndex)).take(5)
@@ -2089,12 +2566,13 @@ private fun OnboardingLivePreviewCard(
                             .padding(horizontal = Dimens.spacing8, vertical = Dimens.spacing2)
                     ) {
                         Text(
-                            text = selectedRegionPreset.cleanName,
+                            text = ContentRegionPreset.formatSelectionSummary(selectedRegionPresets),
                             style = AppTypography.labelSmall.copy(
                                 color = EuthopiarColors.TextWhite88,
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 132.dp)
                         )
                     }
                     Text(
@@ -2130,12 +2608,19 @@ private fun OnboardingLivePreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
                     verticalAlignment = Alignment.Top,
                 ) {
+                    val previewPlaceholderBrush = remember {
+                        Brush.verticalGradient(
+                            0.0f to Color(0xFF1A1D26),
+                            0.55f to Color(0xFF12141C),
+                            1.0f to Color(0xFF0C0E14),
+                        )
+                    }
                     itemsToRender.forEach { item ->
                         Box(
                             modifier = Modifier
                                 .size(width = 104.dp, height = 156.dp)
                                 .clip(ShapeS)
-                                .background(OnboardingTokens.GlassFill)
+                                .background(previewPlaceholderBrush)
                                 .border(
                                     width = Dimens.HairlineWidth,
                                     color = EuthopiarColors.HairlineBorder,
@@ -2143,30 +2628,17 @@ private fun OnboardingLivePreviewCard(
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Image(
-                                painter = painterResource(id = item.fallbackDrawableRes),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.20f)),
-                            )
-
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
-                                    .data(item.posterUrl)
-                                    .crossfade(Motion.DurationEnter)
-                                    .error(item.fallbackDrawableRes)
-                                    .fallback(item.fallbackDrawableRes)
-                                    .build(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            if (item.posterUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(item.posterUrl)
+                                        .crossfade(Motion.DurationEnter)
+                                        .build(),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                     }
                 }

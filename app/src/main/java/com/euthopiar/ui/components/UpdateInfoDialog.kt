@@ -69,6 +69,7 @@ import com.euthopiar.ui.theme.ShapeCard
 import com.euthopiar.ui.theme.ShapeDialog
 import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.ShapeS
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.euthopiarGlassCard
 import com.euthopiar.ui.theme.glassElevationShadow
@@ -325,6 +326,7 @@ private fun ReleasePhotoShowcase(
 /**
  * Modern Software Update Popup Dialog.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateInfoDialog(
     release: ReleaseInfo,
@@ -436,360 +438,376 @@ fun UpdateInfoDialog(
                 .background(scrimTint.copy(alpha = scrimAlpha))
         )
 
-        // Modal Dialog Card
+        // Modal Dialog Card wrapped with full safeDrawing insets & outer margin
         Box(
             modifier = Modifier
-                .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
-                    translationY = cardTranslationY
-                    alpha = cardAlpha
-                }
-                .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing20, baseEnd = Dimens.spacing20, includeRailClearance = false)
-                .widthIn(max = if (windowDimensions.isWideViewport) 520.dp else 400.dp)
-                .fillMaxWidth()
-                .fillMaxHeight(if (windowDimensions.isCompactHeight) 0.90f else 0.80f)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { /* prevent modal dismiss on card click */ }
-                )
-                .glassElevationShadow(
-                    cornerRadius = EuthopiarGlassTokens.RadiusDialog,
-                    elevationAlpha = if (isLiquidGlass) 0.36f else 0.22f,
-                    ambientBlur = 20.dp,
-                    ambientDrop = 10.dp
-                )
-                .euthopiarGlassCard(
-                    shape = ShapeDialog,
-                    hazeState = hazeState,
-                    isAmoled = isAmoled,
-                    useSpecularBrush = true
-                )
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing20),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                // Header Block
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Dimens.spacing24, vertical = Dimens.spacing20),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Software Update",
-                        style = AppGlassTypography.sheetTitle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Spacer(modifier = Modifier.height(Dimens.spacing4))
-
-                    val subtitleText = buildString {
-                        if (isNewerUpdate) {
-                            append("Euthopiar ${release.versionName} is available to download.")
-                        } else {
-                            append("Euthopiar ${release.tagName}")
-                        }
-                        if (formattedSize != null) {
-                            append(" · $formattedSize")
-                        }
-                    }
-
-                    Text(
-                        text = subtitleText,
-                        style = AppGlassTypography.sheetSubtitle.tabularNumbers(),
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Subtle Hairline Divider
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(Dimens.HairlineWidth)
-                        .background(EuthopiarColors.HairlineDivider)
-                )
-
-                // Scrollable Changelog Body
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(scrollState)
-                        .padding(horizontal = Dimens.spacing24, vertical = Dimens.spacing16)
-                ) {
-                    if (parsedChangelog.photos.isNotEmpty()) {
-                        ReleasePhotoShowcase(
-                            photos = parsedChangelog.photos,
-                            modifier = Modifier.padding(bottom = Dimens.spacing12)
-                        )
-                    }
-
-                    parsedChangelog.nodes.forEach { node ->
-                        when (node) {
-                            is ChangelogNode.Header -> {
-                                Text(
-                                    text = node.title,
-                                    style = AppGlassTypography.sectionTitle,
-                                    modifier = Modifier.padding(top = Dimens.spacing16, bottom = Dimens.spacing8)
-                                )
-                            }
-                            is ChangelogNode.FeatureBullet -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = Dimens.spacing4),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Text(
-                                        text = "•",
-                                        style = AppTypography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = EuthopiarColors.TextWhite72,
-                                        modifier = Modifier.padding(end = Dimens.spacing8)
-                                    )
-                                    val annotated = buildAnnotatedString {
-                                        if (!node.title.isNullOrBlank()) {
-                                            withStyle(
-                                                SpanStyle(
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = EuthopiarColors.TextWhite96
-                                                )
-                                            ) {
-                                                append(node.title)
-                                                append(": ")
-                                            }
-                                        }
-                                        withStyle(
-                                            SpanStyle(
-                                                fontWeight = FontWeight.Normal,
-                                                color = EuthopiarColors.TextWhite72
-                                            )
-                                        ) {
-                                            append(node.description)
-                                        }
-                                    }
-                                    Text(
-                                        text = annotated,
-                                        style = AppGlassTypography.body
-                                    )
-                                }
-                            }
-                            is ChangelogNode.Paragraph -> {
-                                Text(
-                                    text = node.text,
-                                    style = AppGlassTypography.body,
-                                    modifier = Modifier.padding(vertical = Dimens.spacing4)
-                                )
-                            }
-                        }
-                    }
-
-                    // Bottom padding spacer so content scrolls completely clear of the floating pinned action dock
-                    Spacer(modifier = Modifier.height(120.dp))
-                }
-            }
-
-            // Pinned Bottom Action Dock over Subtle Scrim Feather (preserves glass card translucency)
+            val maxCardHeight = (windowDimensions.heightDp * if (windowDimensions.isCompactHeight) 0.88f else 0.78f)
+                .coerceAtLeast(260.dp)
             Box(
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = cardScale
+                        scaleY = cardScale
+                        translationY = cardTranslationY
+                        alpha = cardAlpha
+                    }
+                    .widthIn(max = if (windowDimensions.isWideViewport) 520.dp else 400.dp)
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.38f to cardFill.copy(alpha = 0.36f),
-                            1.0f to cardFill.copy(alpha = 0.56f)
-                        )
+                    .heightIn(max = maxCardHeight)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { /* prevent modal dismiss on card click */ }
                     )
-                    .padding(horizontal = Dimens.spacing24, vertical = Dimens.spacing16)
+                    .glassElevationShadow(
+                        cornerRadius = EuthopiarGlassTokens.RadiusDialog,
+                        elevationAlpha = if (isLiquidGlass) 0.36f else 0.22f,
+                        ambientBlur = 20.dp,
+                        ambientDrop = 10.dp
+                    )
+                    .euthopiarGlassCard(
+                        shape = ShapeDialog,
+                        hazeState = hazeState,
+                        isAmoled = isAmoled,
+                        useSpecularBrush = true
+                    )
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (downloadState is ApkDownloadState.Downloading) {
-                        val percent = (downloadState.progressFraction * 100).toInt()
-                        val curMb = downloadState.downloadedBytes / (1024.0 * 1024.0)
-                        val totMb = downloadState.totalBytes / (1024.0 * 1024.0)
+                    // Header Block
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Software Update",
+                            style = AppGlassTypography.sheetTitle,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = Dimens.spacing8),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Downloading update: $percent%",
-                                style = AppTypography.labelMedium.tabularNumbers(),
-                                color = EuthopiarColors.TextWhite82,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (downloadState.totalBytes > 0L) {
-                                Spacer(modifier = Modifier.width(Dimens.spacing8))
-                                Text(
-                                    text = String.format(Locale.US, "%.1f / %.1f MB", curMb, totMb),
-                                    style = AppTypography.labelSmall.tabularNumbers(),
-                                    color = EuthopiarColors.TextWhite54,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                        Spacer(modifier = Modifier.height(Dimens.spacing4))
+
+                        val subtitleText = buildString {
+                            if (isNewerUpdate) {
+                                append("Euthopiar ${release.versionName} is available to download.")
+                            } else {
+                                append("Euthopiar ${release.tagName}")
+                            }
+                            if (formattedSize != null) {
+                                append(" · $formattedSize")
                             }
                         }
 
-                        LinearProgressIndicator(
-                            progress = { downloadState.progressFraction },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(Dimens.spacing4)
-                                .clip(ShapeFull),
-                            color = Color.White,
-                            trackColor = EuthopiarColors.SurfaceSelected
-                        )
-
-                        Spacer(modifier = Modifier.height(Dimens.spacing12))
-                    }
-
-                    if (downloadState is ApkDownloadState.Error) {
                         Text(
-                            text = "Download issue: ${downloadState.message}",
-                            style = AppGlassTypography.caption,
-                            color = EuthopiarColors.DestructiveText,
+                            text = subtitleText,
+                            style = AppGlassTypography.sheetSubtitle.tabularNumbers(),
+                            textAlign = TextAlign.Center,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(bottom = Dimens.spacing8)
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Primary Action Button: 48dp Solid White Pill
-                    val primaryText = when {
-                        isDownloading -> "Downloading update"
-                        isReadyToInstall -> "Install Update"
-                        release.apkDownloadUrl != null && isNewerUpdate -> "Download Now"
-                        release.apkDownloadUrl != null -> "Download APK"
-                        else -> "View on GitHub"
-                    }
-
+                    // Subtle Hairline Divider
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(Dimens.buttonHeight)
-                            .clip(ShapeFull)
-                            .background(if (isDownloading) Color.White.copy(alpha = 0.50f) else Color.White)
-                            .focusRequester(primaryFocusRequester)
-                            .pressable(
-                                enabled = !isDownloading,
-                                scaleDown = 0.98f,
-                                onClickLabel = primaryText,
-                                onClick = {
-                                    if (isReadyToInstall) {
-                                        onTriggerInstall((downloadState as ApkDownloadState.ReadyToInstall).apkFile, release.htmlUrl)
-                                    } else {
-                                        onDownloadAndInstall(release)
+                            .height(Dimens.HairlineWidth)
+                            .background(EuthopiarColors.HairlineDivider)
+                    )
+
+                    // Scrollable Changelog Body (properly bounded above the action dock)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(scrollState)
+                            .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16)
+                    ) {
+                        if (parsedChangelog.photos.isNotEmpty()) {
+                            ReleasePhotoShowcase(
+                                photos = parsedChangelog.photos,
+                                modifier = Modifier.padding(bottom = Dimens.spacing12)
+                            )
+                        }
+
+                        parsedChangelog.nodes.forEach { node ->
+                            when (node) {
+                                is ChangelogNode.Header -> {
+                                    Text(
+                                        text = node.title,
+                                        style = AppGlassTypography.sectionTitle,
+                                        modifier = Modifier.padding(top = Dimens.spacing12, bottom = Dimens.spacing8)
+                                    )
+                                }
+                                is ChangelogNode.FeatureBullet -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = Dimens.spacing4),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = "•",
+                                            style = AppTypography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = EuthopiarColors.TextWhite72,
+                                            modifier = Modifier.padding(end = Dimens.spacing8)
+                                        )
+                                        val annotated = buildAnnotatedString {
+                                            if (!node.title.isNullOrBlank()) {
+                                                withStyle(
+                                                    SpanStyle(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = EuthopiarColors.TextWhite96
+                                                    )
+                                                ) {
+                                                    append(node.title)
+                                                    append(": ")
+                                                }
+                                            }
+                                            withStyle(
+                                                SpanStyle(
+                                                    fontWeight = FontWeight.Normal,
+                                                    color = EuthopiarColors.TextWhite72
+                                                )
+                                            ) {
+                                                append(node.description)
+                                            }
+                                        }
+                                        Text(
+                                            text = annotated,
+                                            style = AppGlassTypography.body
+                                        )
                                     }
                                 }
-                            )
-                            .tvFocusable(
-                                shape = ShapeFull,
-                                focusedScale = 1.02f,
-                                focusedBorderColor = Accent,
-                                enabled = !isDownloading
-                            )
-                            .padding(horizontal = Dimens.spacing16),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            if (isDownloading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(Dimens.iconS),
-                                    color = EuthopiarColors.TextDark,
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                is ChangelogNode.Paragraph -> {
+                                    Text(
+                                        text = node.text,
+                                        style = AppGlassTypography.body,
+                                        modifier = Modifier.padding(vertical = Dimens.spacing4)
+                                    )
+                                }
                             }
-                            Text(
-                                text = primaryText,
-                                style = AppGlassTypography.primaryButton,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(Dimens.spacing4))
+                    // Hairline Divider separating changelog from action dock
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(Dimens.HairlineWidth)
+                            .background(EuthopiarColors.HairlineDivider)
+                    )
 
-                    // Secondary Quiet Text Actions (48dp touch targets)
-                    Row(
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Non-overlapping Bottom Action Dock
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (isLiquidGlass) Color.Black.copy(alpha = 0.16f)
+                                else cardFill.copy(alpha = 0.36f)
+                            )
+                            .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .sizeIn(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
-                                .clip(ShapeS)
-                                .pressable(
-                                    scaleDown = 0.98f,
-                                    onClickLabel = if (isNewerUpdate) "Remind Me Later" else "Close",
-                                    onClick = dismissWithAnim
+                        if (downloadState is ApkDownloadState.Downloading) {
+                            val percent = (downloadState.progressFraction * 100).toInt()
+                            val curMb = downloadState.downloadedBytes / (1024.0 * 1024.0)
+                            val totMb = downloadState.totalBytes / (1024.0 * 1024.0)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = Dimens.spacing8),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Downloading update: $percent%",
+                                    style = AppTypography.labelMedium.tabularNumbers(),
+                                    color = EuthopiarColors.TextWhite82,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
-                                .tvFocusable(shape = ShapeS, focusedScale = 1.02f)
-                                .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing8),
-                            contentAlignment = Alignment.Center
-                        ) {
+                                if (downloadState.totalBytes > 0L) {
+                                    Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f / %.1f MB", curMb, totMb),
+                                        style = AppTypography.labelSmall.tabularNumbers(),
+                                        color = EuthopiarColors.TextWhite54,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            LinearProgressIndicator(
+                                progress = { downloadState.progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(Dimens.spacing4)
+                                    .clip(ShapeFull),
+                                color = Color.White,
+                                trackColor = EuthopiarColors.SurfaceSelected
+                            )
+
+                            Spacer(modifier = Modifier.height(Dimens.spacing12))
+                        }
+
+                        if (downloadState is ApkDownloadState.Error) {
                             Text(
-                                text = if (isNewerUpdate) "Remind Me Later" else "Close",
-                                style = AppGlassTypography.secondaryButton,
-                                color = EuthopiarColors.TextWhite72,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Download issue: ${downloadState.message}",
+                                style = AppGlassTypography.caption,
+                                color = EuthopiarColors.DestructiveText,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = Dimens.spacing8)
                             )
                         }
 
-                        if (isNewerUpdate) {
-                            Text(
-                                text = "·",
-                                style = AppGlassTypography.caption,
-                                color = EuthopiarColors.TextWhite42,
-                                modifier = Modifier.padding(horizontal = Dimens.spacing2)
-                            )
+                        // Primary Action Button: 48dp Solid White Pill
+                        val primaryText = when {
+                            isDownloading -> "Downloading update"
+                            isReadyToInstall -> "Install Update"
+                            release.apkDownloadUrl != null && isNewerUpdate -> "Download Now"
+                            release.apkDownloadUrl != null -> "Download APK"
+                            else -> "View on GitHub"
+                        }
 
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(Dimens.buttonHeight)
+                                .focusRequester(primaryFocusRequester)
+                                .adaptiveGlassPressable(
+                                    enabled = !isDownloading,
+                                    liquidSwellScale = 1.03f,
+                                    frostedScaleDown = 0.98f,
+                                    onClickLabel = primaryText,
+                                    onClick = {
+                                        if (isReadyToInstall) {
+                                            onTriggerInstall((downloadState as ApkDownloadState.ReadyToInstall).apkFile, release.htmlUrl)
+                                        } else {
+                                            onDownloadAndInstall(release)
+                                        }
+                                    }
+                                )
+                                .clip(ShapeFull)
+                                .background(
+                                    when {
+                                        isDownloading -> Color.White.copy(alpha = 0.50f)
+                                        isLiquidGlass -> Color.White.copy(alpha = 0.95f)
+                                        else -> Color.White
+                                    }
+                                )
+                                .tvFocusable(
+                                    shape = ShapeFull,
+                                    focusedScale = 1.02f,
+                                    focusedBorderColor = Accent,
+                                    enabled = !isDownloading
+                                )
+                                .padding(horizontal = Dimens.spacing16),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                if (isDownloading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(Dimens.iconS),
+                                        color = EuthopiarColors.TextDark,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                }
+                                Text(
+                                    text = primaryText,
+                                    style = AppGlassTypography.primaryButton,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(Dimens.spacing4))
+
+                        // Secondary Quiet Text Actions (wrapping FlowRow prevents narrow/large-font overflow)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalArrangement = Arrangement.Center,
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .sizeIn(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
                                     .clip(ShapeS)
                                     .pressable(
                                         scaleDown = 0.98f,
-                                        onClickLabel = "Skip Version",
-                                        onClick = {
-                                            onSkipVersion(release.versionName)
-                                            dismissWithAnim()
-                                        }
+                                        onClickLabel = if (isNewerUpdate) "Remind Me Later" else "Close",
+                                        onClick = dismissWithAnim
                                     )
                                     .tvFocusable(shape = ShapeS, focusedScale = 1.02f)
                                     .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "Skip Version",
-                                    style = AppGlassTypography.caption,
-                                    color = EuthopiarColors.TextWhite54,
+                                    text = if (isNewerUpdate) "Remind Me Later" else "Close",
+                                    style = AppGlassTypography.secondaryButton,
+                                    color = EuthopiarColors.TextWhite72,
                                     maxLines = 1,
-                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+
+                            if (isNewerUpdate) {
+                                Text(
+                                    text = "·",
+                                    style = AppGlassTypography.caption,
+                                    color = EuthopiarColors.TextWhite42,
+                                    modifier = Modifier.padding(horizontal = Dimens.spacing2)
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .sizeIn(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                        .clip(ShapeS)
+                                        .pressable(
+                                            scaleDown = 0.98f,
+                                            onClickLabel = "Skip Version",
+                                            onClick = {
+                                                onSkipVersion(release.versionName)
+                                                dismissWithAnim()
+                                            }
+                                        )
+                                        .tvFocusable(shape = ShapeS, focusedScale = 1.02f)
+                                        .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Skip Version",
+                                        style = AppGlassTypography.caption,
+                                        color = EuthopiarColors.TextWhite54,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }

@@ -21,8 +21,9 @@ class WindowBlurAndLaunchCoordinatorTest {
         assertEquals(0, resolveWindowBlurRadiusPx(enabled = false, dismissing = false, requestedBlurPx = 76, isLiquidGlass = false))
         assertEquals(0, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 0, isLiquidGlass = false))
         assertEquals(76, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 76, isLiquidGlass = false))
-        assertEquals(64, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 76, isLiquidGlass = true))
-        assertEquals(48, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 48, isLiquidGlass = true))
+        assertEquals(51, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 76, isLiquidGlass = true))
+        assertEquals(32, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 48, isLiquidGlass = true))
+        assertEquals(30, resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 36, isLiquidGlass = true))
     }
 
     @Test

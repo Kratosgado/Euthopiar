@@ -215,8 +215,8 @@ class PlayerControlsModernizationTest {
     }
 
     @Test
-    fun testPlayerBottomControlsShowsQualityPill() {
-        var qualityOpened = false
+    fun testPlayerBottomControlsKeepsMinimalBarWithoutDuplicateQualityPill() {
+        var speedOpened = false
 
         composeTestRule.setContent {
             EuthopiarTheme {
@@ -231,21 +231,54 @@ class PlayerControlsModernizationTest {
                     isTvSeries = false,
                     hasNextEpisode = false,
                     selectedQuality = VideoQualityOption("1080p", "1080p", height = 1080),
+                    hideRightQuickPills = false,
                     onScrubStart = {},
                     onScrubProgress = {},
                     onScrubEnd = {},
-                    onOpenSpeed = {},
+                    onOpenSpeed = { speedOpened = true },
                     onOpenAudioSubtitles = {},
-                    onOpenQuality = { qualityOpened = true },
+                    onOpenQuality = {},
                     onOpenSettings = {},
                     onNextEpisode = {}
                 )
             }
         }
 
-        composeTestRule.onNodeWithText("1080p").assertExists()
-        composeTestRule.onNodeWithText("1080p").performClick()
-        assertTrue("Quality pill was clicked", qualityOpened)
+        // Duplicate Quality pill is intentionally omitted from the bottom bar (lives in Settings sheet)
+        composeTestRule.onNodeWithText("1080p").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Speed").assertExists()
+        composeTestRule.onNodeWithText("Speed").performClick()
+        assertTrue("Speed pill was clicked", speedOpened)
+    }
+
+    @Test
+    fun testPlayerBottomControlsHidesRightQuickPillsWhenOverlayActive() {
+        composeTestRule.setContent {
+            EuthopiarTheme {
+                PlayerBottomControls(
+                    visible = true,
+                    isScrubbing = false,
+                    currentPositionMs = 0L,
+                    durationMs = 60_000L,
+                    bufferedPositionMs = 0L,
+                    scrubPositionMs = 0L,
+                    playbackSpeed = 1.0f,
+                    isTvSeries = false,
+                    hasNextEpisode = false,
+                    hideRightQuickPills = true,
+                    onScrubStart = {},
+                    onScrubProgress = {},
+                    onScrubEnd = {},
+                    onOpenSpeed = {},
+                    onOpenAudioSubtitles = {},
+                    onOpenQuality = {},
+                    onOpenSettings = {},
+                    onNextEpisode = {}
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithText("Speed").assertDoesNotExist()
     }
 
     @Test

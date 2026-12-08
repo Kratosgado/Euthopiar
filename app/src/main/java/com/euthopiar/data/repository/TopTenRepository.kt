@@ -33,8 +33,18 @@ class TopTenRepository(
         type: MediaType,
         language: String = "en-US",
         preset: ContentRegionPreset = TmdbBridge.activeRegionPreset
+    ): Flow<List<MediaItem>> = observeTopTen(type = type, language = language, presets = listOf(preset))
+
+    fun observeTopTen(
+        type: MediaType,
+        language: String = "en-US",
+        presets: List<ContentRegionPreset>
     ): Flow<List<MediaItem>> = channelFlow {
-        val cacheKey = "${type.name.lowercase()}_day_${language.lowercase()}_${preset.id}"
+        val normalized = presets.distinct()
+            .take(ContentRegionPreset.MAX_SELECTED_REGIONS)
+            .ifEmpty { listOf(ContentRegionPreset.GLOBAL) }
+        val presetKey = normalized.joinToString("-") { it.id }
+        val cacheKey = "${type.name.lowercase()}_day_${language.lowercase()}_$presetKey"
 
         // 1. Emit cached data immediately from Room if available
         val cached = dao.getByKey(cacheKey)
@@ -59,7 +69,11 @@ class TopTenRepository(
                     val freshItems = if (type == MediaType.ANIME) {
                         TmdbBridge.fetchAnimeTopTen(language = language)
                     } else {
-                        TmdbBridge.fetchTrendingTopTen(type, language, preset)
+                        TmdbBridge.fetchTrendingTopTenForRegions(
+                            type = type,
+                            language = language,
+                            presets = normalized
+                        )
                     }
                     if (freshItems.isNotEmpty()) {
                         val entity = TopTenEntity(

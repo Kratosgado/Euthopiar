@@ -3,6 +3,7 @@ package com.euthopiar.ui.components
 import android.content.res.Configuration
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -122,6 +123,7 @@ import com.euthopiar.ui.theme.rememberReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeCard
 import com.euthopiar.ui.theme.ShapeFull
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.adaptiveGlassSurface
 import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.glassElevationShadow
@@ -436,6 +438,10 @@ fun HeroCarousel(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        clip = false
+                        alpha = (1f - (scrollOffsetPx() / 320.dp.toPx())).coerceIn(0f, 1f)
+                    }
                     .heroStretchContentCompress(stretchPx, maxStretchPx)
             ) {
                 HeroStationaryActionRow(
@@ -443,7 +449,7 @@ fun HeroCarousel(
                     playbackHistory = currentPlayback,
                     isBookmarked = isCurrentBookmarked,
                     heroHazeState = heroHazeState,
-                    scrollOffsetPx = scrollOffsetPx,
+                    ambientGlowColor = animatedHazeColor,
                     playFocusRequester = playFocusRequester,
                     reduceMotion = reduceMotion,
                     onPlayClick = onPlayClick,
@@ -683,7 +689,7 @@ private fun HeroStationaryActionRow(
     playbackHistory: PlaybackHistoryEntity?,
     isBookmarked: Boolean,
     heroHazeState: HazeState,
-    scrollOffsetPx: () -> Float,
+    ambientGlowColor: Color,
     playFocusRequester: androidx.compose.ui.focus.FocusRequester?,
     reduceMotion: Boolean,
     onPlayClick: (MediaItem, PlaybackHistoryEntity?) -> Unit,
@@ -697,11 +703,6 @@ private fun HeroStationaryActionRow(
         PlaybackTargetHelper.resolveActionState(playbackHistory, item.type)
     }
 
-    val playPressState = rememberLiquidPressState()
-    val playPressProgress = animateLiquidPressProgress(
-        isPressed = playPressState.isPressed,
-        enabled = true
-    )
     val detailsPressState = rememberLiquidPressState()
     val detailsPressProgress = animateLiquidPressProgress(
         isPressed = detailsPressState.isPressed,
@@ -713,102 +714,41 @@ private fun HeroStationaryActionRow(
         enabled = true
     )
 
+    // Scroll fade sits on the full-bleed parent Box above so no post-padding graphicsLayer clips
+    // swelling/stretching buttons or optical elevation shadows.
     Row(
-        modifier = modifier
-            .graphicsLayer {
-                alpha = (1f - (scrollOffsetPx() / 320.dp.toPx())).coerceIn(0f, 1f)
-            },
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
     ) {
-        // Primary Button: Prominent Pearl Liquid Glass / Apple Frost Pill
-        Box(
+        // Primary CTA: Dedicated Sculpted Luminous Porcelain Play Pill (distinct from translucent glass siblings)
+        PrimaryButton(
+            text = actionState.label,
+            icon = LucideIcons.Play,
+            iconSize = Dimens.iconL,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            ambientGlowColor = ambientGlowColor,
+            animatedLabel = true,
+            onClickLabel = "${actionState.label}, ${item.title}",
+            onClick = { onPlayClick(item, playbackHistory) },
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = Dimens.buttonHeight)
-                .liquidGlassPressable(
-                    pressState = playPressState,
-                    enabled = true,
-                    swellScale = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
-                    onClickLabel = "${actionState.label}, ${item.title}",
-                    onClick = { onPlayClick(item, playbackHistory) }
-                )
                 .then(
                     if (playFocusRequester != null) Modifier.focusRequester(playFocusRequester) else Modifier
                 )
-                .tvFocusable(shape = ShapeFull)
-                .glassElevationShadow(cornerRadius = buttonCornerRadius, elevationAlpha = 0.22f)
-                .adaptiveGlassSurface(
-                    shape = ShapeFull,
-                    cornerRadius = buttonCornerRadius,
-                    hazeState = heroHazeState,
-                    appleHazeMaterial = EuthopiarGlassTokens.AppleHazeMaterial.THIN,
-                    pressProgress = playPressProgress,
-                    isAmoled = isAmoled,
-                    variant = LiquidGlassVariant.PROMINENT_LIGHT,
-                    touchPointNormalized = playPressState.touchNormalized
-                )
-                .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = LucideIcons.Play,
-                    contentDescription = null,
-                    tint = EuthopiarColors.TextDark,
-                    modifier = Modifier
-                        .size(Dimens.iconL)
-                        .liquidButtonIconMotion(
-                            pressProgress = playPressProgress,
-                            nudgeX = 2.5.dp,
-                            scaleBoost = 0.18f,
-                            reduceMotion = reduceMotion
-                        )
-                )
-                Spacer(modifier = Modifier.width(Dimens.spacing8))
-                AnimatedContent(
-                    targetState = actionState.label,
-                    transitionSpec = {
-                        if (reduceMotion) {
-                            fadeIn(snap()) togetherWith fadeOut(snap())
-                        } else {
-                            fadeIn(tween(Motion.DurationMicro)) togetherWith fadeOut(tween(Motion.DurationMicro))
-                        }
-                    },
-                    label = "heroPlayLabelTransition"
-                ) { label ->
-                    Text(
-                        text = label,
-                        fontFamily = AppFontFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = EuthopiarColors.TextDark,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.liquidButtonLabelMotion(
-                            pressProgress = playPressProgress,
-                            nudgeX = 1.5.dp,
-                            scaleBoost = 0.03f,
-                            reduceMotion = reduceMotion
-                        )
-                    )
-                }
-            }
-        }
+        )
 
         // Secondary Button: Clear Liquid Glass / Apple Frosted Details Pill
         val detailsContentColor = Color.White
         Box(
             modifier = Modifier
                 .heightIn(min = Dimens.buttonHeight)
-                .liquidGlassPressable(
+                .adaptiveGlassPressable(
                     pressState = detailsPressState,
                     enabled = true,
-                    swellScale = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
+                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
+                    frostedScaleDown = EuthopiarMotionTokens.PressScaleLarge,
                     onClickLabel = "Details for ${item.title}",
                     onClick = { onDetailsClick(item) }
                 )
@@ -822,7 +762,8 @@ private fun HeroStationaryActionRow(
                     pressProgress = detailsPressProgress,
                     isAmoled = isAmoled,
                     variant = LiquidGlassVariant.DARK_CRYSTAL,
-                    touchPointNormalized = detailsPressState.touchNormalized
+                    touchPointNormalized = detailsPressState.touchNormalized,
+                    pressState = detailsPressState
                 )
                 .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8),
             contentAlignment = Alignment.Center
@@ -868,10 +809,11 @@ private fun HeroStationaryActionRow(
         Box(
             modifier = Modifier
                 .size(Dimens.buttonHeight)
-                .liquidGlassPressable(
+                .adaptiveGlassPressable(
                     pressState = bookmarkPressState,
                     enabled = true,
-                    swellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                    frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
                     onClickLabel = if (isBookmarked) "Watchlist options for ${item.title}" else "Add ${item.title} to watchlist",
                     onClick = { onBookmarkClick(item) }
                 )
@@ -885,19 +827,21 @@ private fun HeroStationaryActionRow(
                     pressProgress = bookmarkPressProgress,
                     isAmoled = isAmoled,
                     variant = LiquidGlassVariant.DARK_CRYSTAL,
-                    touchPointNormalized = bookmarkPressState.touchNormalized
+                    touchPointNormalized = bookmarkPressState.touchNormalized,
+                    pressState = bookmarkPressState
                 ),
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
                 targetState = isBookmarked,
                 transitionSpec = {
-                    if (reduceMotion) {
+                    val transition = if (reduceMotion) {
                         fadeIn(snap()) togetherWith fadeOut(snap())
                     } else {
                         (fadeIn(tween(Motion.DurationPopoverEnter)) + scaleIn(initialScale = 0.92f, animationSpec = EuthopiarMotionTokens.SpringMicro))
                             .togetherWith(fadeOut(tween(Motion.DurationMicro)) + scaleOut(targetScale = 0.92f))
                     }
+                    transition using SizeTransform(clip = false)
                 },
                 label = "heroWatchlistTransition"
             ) { bookmarked ->

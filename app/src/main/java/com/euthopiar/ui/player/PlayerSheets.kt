@@ -1287,15 +1287,11 @@ internal fun PlayerGlassModalSheet(
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     val isLowEnd = LocalContext.current.isLowEndHardware()
     val effectiveBlur = uiBlurEnabled && !isLowEnd
-    val containerBg = if (isLiquidGlass && effectiveBlur) {
-        if (isAmoled) EuthopiarLiquidGlassTokens.GlazeAmoled.copy(alpha = 0.56f)
-        else EuthopiarLiquidGlassTokens.GlazeDark.copy(alpha = 0.48f)
-    } else {
-        EuthopiarGlassTokens.sheetWindowFill(
-            isAmoled = isAmoled,
-            blurEnabled = effectiveBlur
-        )
-    }
+    val containerBg = EuthopiarGlassTokens.resolveSheetContainerColor(
+        isLiquidGlass = isLiquidGlass,
+        isAmoled = isAmoled,
+        blurEnabled = effectiveBlur
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -1304,31 +1300,12 @@ internal fun PlayerGlassModalSheet(
         shape = PlayerTokens.RadiusBottomSheet,
         containerColor = containerBg,
         tonalElevation = 0.dp,
-        scrimColor = if (isLiquidGlass) Color.Black.copy(alpha = 0.44f) else PlayerTokens.SheetScrim,
+        scrimColor = if (isLiquidGlass) Color.Black.copy(alpha = 0.42f) else PlayerTokens.SheetScrim,
         dragHandle = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawBehind {
-                        val strokePx = HairlineWidth.toPx()
-                        drawLine(
-                            color = EuthopiarColors.HairlineBorder,
-                            start = Offset(0f, strokePx / 2f),
-                            end = Offset(size.width, strokePx / 2f),
-                            strokeWidth = strokePx
-                        )
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(vertical = Dimens.spacing12)
-                        .width(Dimens.dragHandleWidth)
-                        .height(Dimens.dragHandleHeight)
-                        .clip(ShapeXS)
-                        .background(Color.White.copy(alpha = if (isLiquidGlass) 0.56f else 0.40f))
-                )
-            }
+            com.euthopiar.ui.components.EuthopiarSheetDragHandle(
+                isLiquidGlass = isLiquidGlass,
+                isAmoled = isAmoled
+            )
         }
     ) {
         CompositionLocalProvider(

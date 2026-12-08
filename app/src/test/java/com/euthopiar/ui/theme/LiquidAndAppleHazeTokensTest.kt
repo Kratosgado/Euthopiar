@@ -290,17 +290,33 @@ class LiquidAndAppleHazeTokensTest {
     }
 
     @Test
-    fun `dialog liquid glass tokens use deeper crystal diffusion and restrained rims compared to pills`() {
-        assertTrue(EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius >= 24.dp)
+    fun `dialog liquid glass tokens remain visibly clearer and glossier than frosted glass`() {
+        assertTrue(EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius in 14.dp..20.dp)
         assertTrue(EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius > EuthopiarLiquidGlassTokens.OverlayCrystalBlurRadius)
-        assertTrue(EuthopiarLiquidGlassTokens.DialogRimTopLeftDark < EuthopiarLiquidGlassTokens.HighlightAlphaBaseDark)
+        assertTrue(EuthopiarLiquidGlassTokens.DialogCrystalBlurRadius < EuthopiarGlassTokens.AppleFrostBlurRadius)
+        assertEquals(0f, EuthopiarLiquidGlassTokens.DialogCrystalNoiseFactor, 0.0001f)
+        assertTrue(EuthopiarLiquidGlassTokens.DialogRimTopLeftDark > 0.55f)
         assertTrue(EuthopiarLiquidGlassTokens.DialogScrimAlpha < EuthopiarGlassTokens.ScrimAlpha)
+        assertTrue(EuthopiarLiquidGlassTokens.DialogWindowFillDarkAlpha < 0.55f)
 
         val darkDialogTints = EuthopiarLiquidGlassTokens.dialogHazeTints(isAmoled = false)
         val amoledDialogTints = EuthopiarLiquidGlassTokens.dialogHazeTints(isAmoled = true)
+        val frostedRegularTints = EuthopiarGlassTokens.appleDarkTints(
+            material = EuthopiarGlassTokens.AppleHazeMaterial.REGULAR,
+            isAmoled = false
+        )
         assertEquals(2, darkDialogTints.size)
         assertEquals(BlendMode.Overlay, darkDialogTints[0].blendMode)
         assertTrue(amoledDialogTints[1].color.alpha > darkDialogTints[1].color.alpha)
+        assertTrue(darkDialogTints[1].color.alpha < frostedRegularTints[1].color.alpha)
+        assertTrue(
+            resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 76, isLiquidGlass = true) <
+                resolveWindowBlurRadiusPx(enabled = true, dismissing = false, requestedBlurPx = 76, isLiquidGlass = false)
+        )
+        assertEquals(
+            0,
+            resolveWindowBlurRadiusPx(enabled = true, dismissing = true, requestedBlurPx = 76, isLiquidGlass = true)
+        )
     }
 
     @Test
@@ -308,5 +324,44 @@ class LiquidAndAppleHazeTokensTest {
         assertTrue(EuthopiarLiquidGlassTokens.PrismaticCausticChrome in 0.08f..0.30f)
         assertTrue(EuthopiarLiquidGlassTokens.PrismaticCausticPill <= EuthopiarLiquidGlassTokens.PrismaticCausticChrome)
         assertTrue(EuthopiarLiquidGlassTokens.TapRippleDurationMs in 200..450)
+    }
+
+    @Test
+    fun `liquid droplet physics applies hyperbolic rubber band and volume preserving anisotropic stretch`() {
+        // Hyperbolic rubber-banding stays strictly bounded by maxPull and preserves sign
+        assertEquals(0f, LiquidDropletPhysics.rubberBand(0f, 30f), 0.0001f)
+        assertTrue(LiquidDropletPhysics.rubberBand(10f, 30f) > 0f)
+        assertTrue(LiquidDropletPhysics.rubberBand(200f, 30f) < 30f)
+        assertTrue(LiquidDropletPhysics.rubberBand(-200f, 30f) > -30f)
+
+        // Pulling horizontally stretches scaleX and thins scaleY (volume conservation), translates right, tips +Y, anchors trailing left
+        val pullRight = LiquidDropletPhysics.computeTransform(
+            pressProgress = 1f,
+            pullNormalized = androidx.compose.ui.geometry.Offset(0.85f, 0f),
+            touchNormalized = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+            baseSwell = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
+            maxTranslatePx = 24f
+        )
+        assertTrue("Horizontal pull should elongate X more than Y", pullRight.scaleX > pullRight.scaleY)
+        assertTrue("Horizontal pull should thin Y slightly below isotropic swell", pullRight.scaleY < EuthopiarMotionTokens.LiquidButtonSwellScalePill)
+        assertTrue("Pulling right should translate positively along X", pullRight.translationX > 15f)
+        assertTrue("Pulling right should tilt +rotationY", pullRight.rotationY > 0f)
+        assertTrue("Trailing-edge surface tension should anchor pivot left of center", pullRight.pivotX < 0.5f)
+
+        // Pulling vertically stretches scaleY and thins scaleX
+        val pullDown = LiquidDropletPhysics.computeTransform(
+            pressProgress = 1f,
+            pullNormalized = androidx.compose.ui.geometry.Offset(0f, 0.85f),
+            touchNormalized = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+            baseSwell = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
+            maxTranslatePx = 24f
+        )
+        assertTrue("Vertical pull should elongate Y more than X", pullDown.scaleY > pullDown.scaleX)
+        assertTrue("Pulling down should translate positively along Y", pullDown.translationY > 15f)
+        assertTrue("Pulling down should tilt -rotationX", pullDown.rotationX < 0f)
+
+        // Coupled recoil springs stay underdamped for elastic release while drag-follow stays crisp
+        assertTrue(EuthopiarMotionTokens.SpringLiquidElasticRecoil.dampingRatio < 0.55f)
+        assertTrue(EuthopiarMotionTokens.SpringLiquidDragFollow.stiffness > EuthopiarMotionTokens.SpringLiquidElasticRecoil.stiffness)
     }
 }

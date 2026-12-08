@@ -25,6 +25,7 @@ class AdaptiveStreamQualitySelectionTest {
 
     @Before
     fun setUp() {
+        com.euthopiar.core.network.BandwidthEstimator.Default.resetForTesting()
         application = RuntimeEnvironment.getApplication()
         viewModel = PlayerViewModel(application)
     }

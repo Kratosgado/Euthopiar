@@ -100,38 +100,54 @@ class EuthopiarDownloadJobService : JobService() {
             wifiOnly: Boolean = false
         ) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-            try {
-                val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-                val jobId = JOB_ID_BASE + (downloadId.hashCode() and 0x7FFF)
-                val bundle = PersistableBundle().apply {
-                    putString(EXTRA_DOWNLOAD_ID, downloadId)
-                }
-                val builder = JobInfo.Builder(jobId, ComponentName(context, EuthopiarDownloadJobService::class.java))
-                    .setUserInitiated(true)
-                    .setRequiredNetworkType(if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
-                    .setExtras(bundle)
-
-                // Give generous estimated headroom (or UNKNOWN) so Android 14 does not terminate transfer at 100% estimate
-                val estimatedBytes = if (totalBytes != null && totalBytes > 0L) {
-                    (totalBytes * 3L).coerceAtLeast(1024L * 1024 * 1024)
-                } else {
-                    JobInfo.NETWORK_BYTES_UNKNOWN.toLong()
-                }
-                builder.setEstimatedNetworkBytes(estimatedBytes, 0L)
-
-                scheduler.schedule(builder.build())
-            } catch (_: Throwable) {
-                // Graceful fallback to foreground service
-            }
+            Api34DownloadJobScheduler.schedule(context, downloadId, totalBytes, wifiOnly)
         }
 
         fun cancelUidtJob(context: Context, downloadId: String) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
-            try {
-                val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
-                val jobId = JOB_ID_BASE + (downloadId.hashCode() and 0x7FFF)
-                scheduler.cancel(jobId)
-            } catch (_: Throwable) {}
+            Api34DownloadJobScheduler.cancel(context, downloadId)
+        }
+    }
+}
+
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+private object Api34DownloadJobScheduler {
+    fun schedule(
+        context: Context,
+        downloadId: String,
+        totalBytes: Long?,
+        wifiOnly: Boolean
+    ) {
+        try {
+            val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            val jobId = EuthopiarDownloadJobService.JOB_ID_BASE + (downloadId.hashCode() and 0x7FFF)
+            val bundle = PersistableBundle().apply {
+                putString(EuthopiarDownloadJobService.EXTRA_DOWNLOAD_ID, downloadId)
+            }
+            val builder = JobInfo.Builder(jobId, ComponentName(context, EuthopiarDownloadJobService::class.java))
+                .setUserInitiated(true)
+                .setRequiredNetworkType(if (wifiOnly) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
+                .setExtras(bundle)
+
+            val estimatedBytes = if (totalBytes != null && totalBytes > 0L) {
+                (totalBytes * 3L).coerceAtLeast(1024L * 1024 * 1024)
+            } else {
+                JobInfo.NETWORK_BYTES_UNKNOWN.toLong()
+            }
+            builder.setEstimatedNetworkBytes(estimatedBytes, 0L)
+
+            scheduler.schedule(builder.build())
+        } catch (_: Throwable) {
+            // Graceful fallback to foreground service
+        }
+    }
+
+    fun cancel(context: Context, downloadId: String) {
+        try {
+            val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+            val jobId = EuthopiarDownloadJobService.JOB_ID_BASE + (downloadId.hashCode() and 0x7FFF)
+            scheduler.cancel(jobId)
+        } catch (_: Throwable) {
         }
     }
 }

@@ -3,13 +3,18 @@ package com.euthopiar.data.gifts
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.euthopiar.core.gifts.CosmeticSlot
 import com.euthopiar.core.gifts.UnlockedCosmeticItem
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 data class BundledPixelBanner(
@@ -31,6 +36,11 @@ data class BundledGiftedAvatar(
     val title: String,
     val accentColor: Color,
     val bitmap: ImageBitmap,
+    val spriteSheetAssetPath: String? = null,
+    val frameWidth: Int = bitmap.width,
+    val frameHeight: Int = bitmap.height,
+    val frameCount: Int = 1,
+    val frameDurationMs: Int = 100,
 )
 
 /**
@@ -40,9 +50,81 @@ data class BundledGiftedAvatar(
  */
 object PixelArtCatalog {
 
-    private val bannerCache = LinkedHashMap<String, BundledPixelBanner>()
-    private val bannerFramesCache = LinkedHashMap<String, List<ImageBitmap>>()
-    private val avatarCache = LinkedHashMap<String, BundledGiftedAvatar>()
+    private val bannerCache = ConcurrentHashMap<String, BundledPixelBanner>()
+    private val bannerFramesCache = ConcurrentHashMap<String, List<ImageBitmap>>()
+    private val bannerFirstFrameCache = ConcurrentHashMap<String, ImageBitmap>()
+    private val avatarCache = ConcurrentHashMap<String, BundledGiftedAvatar>()
+    private val avatarFramesCache = ConcurrentHashMap<String, List<ImageBitmap>>()
+    private val avatarFirstFrameCache = ConcurrentHashMap<String, ImageBitmap>()
+
+    /**
+     * Descriptor for bundled animated pixel-art avatar sprite sheets (horizontal PNG strips
+     * stored under `assets/profiles/animated/`, rendered with nearest-neighbor `FilterQuality.None`).
+     */
+    private data class AnimatedAvatarSpec(
+        val title: String,
+        val accentArgb: Long,
+        val assetPath: String,
+        val frameWidth: Int = 48,
+        val frameHeight: Int = 48,
+        val frameCount: Int = 16,
+        val frameDurationMs: Int = 100,
+    )
+
+    // Bundled animated pixel-art avatar sprite sheets under assets/profiles/animated/
+    private val animatedAvatarSpecs: Map<String, AnimatedAvatarSpec> = linkedMapOf(
+        "gift:pixel_cyber_cat" to AnimatedAvatarSpec(
+            title = "Sakura Cyber Cat",
+            accentArgb = 0xFFFF75B5,
+            assetPath = "profiles/animated/pixel_avatar_cyber_cat_64x64_16f.png",
+            frameWidth = 64,
+            frameHeight = 64,
+            frameCount = 16,
+            frameDurationMs = 105,
+        ),
+        "gift:pixel_cinema_bot" to AnimatedAvatarSpec(
+            title = "Cinema Bot",
+            accentArgb = 0xFFFF9C75,
+            assetPath = "profiles/animated/pixel_avatar_cinema_bot_64x64_16f.png",
+            frameWidth = 64,
+            frameHeight = 64,
+            frameCount = 16,
+            frameDurationMs = 105,
+        ),
+        "gift:pixel_sky_owl" to AnimatedAvatarSpec(
+            title = "Skyline Owl",
+            accentArgb = 0xFF5AC4FF,
+            assetPath = "profiles/animated/pixel_avatar_sky_owl_48x48_16f.png",
+            frameWidth = 48,
+            frameHeight = 48,
+            frameCount = 16,
+            frameDurationMs = 120,
+        ),
+        "gift:pixel_mint_shiba" to AnimatedAvatarSpec(
+            title = "Minty Shiba",
+            accentArgb = 0xFF5CE1C0,
+            assetPath = "profiles/animated/pixel_avatar_mint_shiba_64x64_16f.png",
+            frameWidth = 64,
+            frameHeight = 64,
+            frameCount = 16,
+            frameDurationMs = 110,
+        ),
+    )
+
+    val bundledAnimatedAvatarKeys: List<String>
+        get() = animatedAvatarSpecs.keys.toList()
+
+    fun isAnimatedAvatar(key: String?): Boolean {
+        val cleanKey = key?.trim()?.lowercase().orEmpty()
+        return cleanKey.isNotEmpty() && animatedAvatarSpecs.containsKey(cleanKey)
+    }
+
+    private val bundledAvatarTitles: Map<String, String> = mapOf(
+        "gift:neon_fox" to "Neon Fox",
+        "gift:astral_bot" to "Astral Bot",
+        "gift:crimson_oni" to "Crimson Oni",
+        "gift:golden_koi" to "Golden Koi",
+    )
 
     val bundledBannerKeys: List<String> = listOf(
         "pixel.neon_skyline",
@@ -134,10 +216,93 @@ object PixelArtCatalog {
     }
 
     /**
+     * Non-blocking O(1) cache lookup for already-decoded animated frames (zero I/O on Main Thread).
+     */
+    fun peekCachedBannerFrames(key: String): List<ImageBitmap>? {
+        val cleanKey = key.trim().lowercase()
+        return bannerFramesCache[cleanKey]
+    }
+
+    /**
+     * Non-blocking O(1) cache lookup for a static frame-0 preview (zero I/O on Main Thread).
+     */
+    fun peekCachedBannerFirstFrame(key: String): ImageBitmap? {
+        val cleanKey = key.trim().lowercase()
+        return bannerFirstFrameCache[cleanKey] ?: bannerFramesCache[cleanKey]?.firstOrNull()
+    }
+
+    /**
+     * Decodes only the first `frameWidth x frameHeight` frame of a horizontal sprite sheet
+     * (used for static thumbnails when `animate = false`), avoiding 24-bitmap slicing.
+     */
+    @Suppress("DEPRECATION")
+    fun resolveBannerFirstFrame(context: Context, key: String): ImageBitmap {
+        val cleanKey = key.trim().lowercase()
+        peekCachedBannerFirstFrame(cleanKey)?.let { return it }
+
+        val banner = resolveBanner(cleanKey)
+        val assetPath = banner.spriteSheetAssetPath
+        if (assetPath.isNullOrBlank() || banner.frameCount <= 1) {
+            bannerFirstFrameCache[cleanKey] = banner.bitmap
+            return banner.bitmap
+        }
+
+        val fw = banner.frameWidth.coerceAtLeast(1)
+        val fh = banner.frameHeight.coerceAtLeast(1)
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+
+        val decodedFirst = runCatching {
+            context.assets.open(assetPath).use { stream ->
+                val regionDecoder = BitmapRegionDecoder.newInstance(stream, false)
+                try {
+                    if (regionDecoder != null && regionDecoder.width >= fw && regionDecoder.height >= fh) {
+                        regionDecoder.decodeRegion(Rect(0, 0, fw, fh), opts)?.asImageBitmap()
+                    } else null
+                } finally {
+                    regionDecoder?.recycle()
+                }
+            }
+        }.getOrNull() ?: runCatching {
+            val sheet = context.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return@runCatching null
+            try {
+                if (sheet.width >= fw && sheet.height >= fh) {
+                    Bitmap.createBitmap(sheet, 0, 0, fw, fh).asImageBitmap()
+                } else null
+            } finally {
+                if (!sheet.isRecycled) sheet.recycle()
+            }
+        }.getOrNull()
+
+        val result = decodedFirst ?: banner.bitmap
+        bannerFirstFrameCache[cleanKey] = result
+        return result
+    }
+
+    suspend fun loadBannerFirstFrameAsync(context: Context, key: String): ImageBitmap {
+        peekCachedBannerFirstFrame(key)?.let { return it }
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.Default) {
+            resolveBannerFirstFrame(appContext, key)
+        }
+    }
+
+    suspend fun loadBannerFramesAsync(context: Context, key: String): List<ImageBitmap> {
+        peekCachedBannerFrames(key)?.let { return it }
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.Default) {
+            resolveBannerFrames(appContext, key)
+        }
+    }
+
+    /**
      * Decodes and slices horizontal pixel sprite sheets from assets on first access.
      * Falls back cleanly to single-frame [BundledPixelBanner.bitmap] if unavailable.
      */
-    @Synchronized
     fun resolveBannerFrames(context: Context, key: String): List<ImageBitmap> {
         val cleanKey = key.trim().lowercase()
         bannerFramesCache[cleanKey]?.let { return it }
@@ -147,6 +312,7 @@ object PixelArtCatalog {
         if (assetPath.isNullOrBlank() || banner.frameCount <= 1) {
             val single = listOf(banner.bitmap)
             bannerFramesCache[cleanKey] = single
+            bannerFirstFrameCache[cleanKey] = banner.bitmap
             return single
         }
 
@@ -178,6 +344,7 @@ object PixelArtCatalog {
 
         val result = if (!decoded.isNullOrEmpty()) decoded else listOf(banner.bitmap)
         bannerFramesCache[cleanKey] = result
+        bannerFirstFrameCache[cleanKey] = result.first()
         return result
     }
 
@@ -187,7 +354,20 @@ object PixelArtCatalog {
         if (cached != null) {
             return if (titleOverride.isNullOrBlank()) cached else cached.copy(title = titleOverride)
         }
-        val built = when (cleanKey) {
+        val built = animatedAvatarSpecs[cleanKey]?.let { spec ->
+            val fallback = buildFallbackPixelAvatar(cleanKey, titleOverride ?: spec.title)
+            BundledGiftedAvatar(
+                key = cleanKey,
+                title = titleOverride?.takeIf { it.isNotBlank() } ?: spec.title,
+                accentColor = Color(spec.accentArgb),
+                bitmap = fallback.bitmap,
+                spriteSheetAssetPath = spec.assetPath,
+                frameWidth = spec.frameWidth,
+                frameHeight = spec.frameHeight,
+                frameCount = spec.frameCount,
+                frameDurationMs = spec.frameDurationMs,
+            )
+        } ?: when (cleanKey) {
             "gift:neon_fox" -> buildNeonFoxAvatar()
             "gift:astral_bot" -> buildAstralBotAvatar()
             "gift:crimson_oni" -> buildCrimsonOniAvatar()
@@ -196,6 +376,125 @@ object PixelArtCatalog {
         }
         avatarCache[cleanKey] = built
         return if (titleOverride.isNullOrBlank()) built else built.copy(title = titleOverride)
+    }
+
+    fun peekCachedAvatarFrames(key: String): List<ImageBitmap>? {
+        val cleanKey = key.trim().lowercase()
+        return avatarFramesCache[cleanKey]
+    }
+
+    fun peekCachedAvatarFirstFrame(key: String): ImageBitmap? {
+        val cleanKey = key.trim().lowercase()
+        return avatarFirstFrameCache[cleanKey] ?: avatarFramesCache[cleanKey]?.firstOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    fun resolveAvatarFirstFrame(context: Context, key: String): ImageBitmap {
+        val cleanKey = key.trim().lowercase()
+        peekCachedAvatarFirstFrame(cleanKey)?.let { return it }
+
+        val avatar = resolveAvatar(cleanKey)
+        val assetPath = avatar.spriteSheetAssetPath
+        if (assetPath.isNullOrBlank() || avatar.frameCount <= 1) {
+            avatarFirstFrameCache[cleanKey] = avatar.bitmap
+            return avatar.bitmap
+        }
+
+        val fw = avatar.frameWidth.coerceAtLeast(1)
+        val fh = avatar.frameHeight.coerceAtLeast(1)
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+
+        val decodedFirst = runCatching {
+            context.assets.open(assetPath).use { stream ->
+                val regionDecoder = BitmapRegionDecoder.newInstance(stream, false)
+                try {
+                    if (regionDecoder != null && regionDecoder.width >= fw && regionDecoder.height >= fh) {
+                        regionDecoder.decodeRegion(Rect(0, 0, fw, fh), opts)?.asImageBitmap()
+                    } else null
+                } finally {
+                    regionDecoder?.recycle()
+                }
+            }
+        }.getOrNull() ?: runCatching {
+            val sheet = context.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return@runCatching null
+            try {
+                if (sheet.width >= fw && sheet.height >= fh) {
+                    Bitmap.createBitmap(sheet, 0, 0, fw, fh).asImageBitmap()
+                } else null
+            } finally {
+                if (!sheet.isRecycled) sheet.recycle()
+            }
+        }.getOrNull()
+
+        val result = decodedFirst ?: avatar.bitmap
+        avatarFirstFrameCache[cleanKey] = result
+        return result
+    }
+
+    suspend fun loadAvatarFirstFrameAsync(context: Context, key: String): ImageBitmap {
+        peekCachedAvatarFirstFrame(key)?.let { return it }
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.Default) {
+            resolveAvatarFirstFrame(appContext, key)
+        }
+    }
+
+    fun resolveAvatarFrames(context: Context, key: String): List<ImageBitmap> {
+        val cleanKey = key.trim().lowercase()
+        avatarFramesCache[cleanKey]?.let { return it }
+
+        val avatar = resolveAvatar(cleanKey)
+        val assetPath = avatar.spriteSheetAssetPath
+        if (assetPath.isNullOrBlank() || avatar.frameCount <= 1) {
+            val single = listOf(avatar.bitmap)
+            avatarFramesCache[cleanKey] = single
+            avatarFirstFrameCache[cleanKey] = avatar.bitmap
+            return single
+        }
+
+        val decoded = runCatching {
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val sheet = context.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            } ?: return@runCatching null
+
+            try {
+                val fw = avatar.frameWidth.coerceAtLeast(1)
+                val fh = avatar.frameHeight.coerceAtLeast(1)
+                val maxFrames = (sheet.width / fw).coerceAtMost(avatar.frameCount)
+                if (maxFrames <= 0 || sheet.height < fh) return@runCatching null
+
+                ArrayList<ImageBitmap>(maxFrames).apply {
+                    for (i in 0 until maxFrames) {
+                        val frameBmp = Bitmap.createBitmap(sheet, i * fw, 0, fw, fh)
+                        add(frameBmp.asImageBitmap())
+                    }
+                }
+            } finally {
+                if (!sheet.isRecycled) sheet.recycle()
+            }
+        }.getOrNull()
+
+        val result = if (!decoded.isNullOrEmpty()) decoded else listOf(avatar.bitmap)
+        avatarFramesCache[cleanKey] = result
+        avatarFirstFrameCache[cleanKey] = result.first()
+        return result
+    }
+
+    suspend fun loadAvatarFramesAsync(context: Context, key: String): List<ImageBitmap> {
+        peekCachedAvatarFrames(key)?.let { return it }
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.Default) {
+            resolveAvatarFrames(appContext, key)
+        }
     }
 
     private fun newPixelCanvas(w: Int, h: Int): Pair<Bitmap, Canvas> {

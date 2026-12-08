@@ -176,6 +176,94 @@ class MediaSyncManager private constructor(
         _isSyncing.value = _isTraktSyncing.value
     }
 
+    private fun parseLightweightTmdbJson(
+        body: String,
+        cleanId: String,
+        fallbackTitle: String,
+        fallbackYear: Int?,
+        isTvEndpoint: Boolean
+    ): HydratedMediaMeta? {
+        return try {
+            val root = JSONObject(body)
+            val numericId = root.optLong("id", 0L).takeIf { it > 0L } ?: cleanId.toLongOrNull()
+            val resolvedTitle = root.optString("title").ifBlank { root.optString("name") }.ifBlank { fallbackTitle }
+            val posterPath = root.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
+            val backdropPath = root.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
+            val posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w780$it" }
+            val backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" } ?: posterUrl
+
+            val dateStr = root.optString("release_date").ifBlank { root.optString("first_air_date") }
+            val yearVal = dateStr.take(4).toIntOrNull() ?: fallbackYear
+            val voteAvg = root.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+
+            val runtimeMins = root.optInt("runtime", 0).takeIf { it > 0 }
+                ?: root.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
+            val durationMs = runtimeMins?.let { it * 60_000L }
+
+            val extIds = root.optJSONObject("external_ids")
+            val imdbStr = extIds?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
+                ?: root.optString("imdb_id").takeIf { it.startsWith("tt") }
+
+            val finalIdStr = numericId?.toString() ?: cleanId
+            if (imdbStr != null && numericId != null) {
+                TmdbBridge.recordIdMapping(numericId.toString(), imdbStr, isTvEndpoint)
+            }
+
+            HydratedMediaMeta(
+                mediaId = finalIdStr,
+                tmdbId = numericId,
+                imdbId = imdbStr,
+                title = resolvedTitle,
+                year = yearVal,
+                posterUrl = posterUrl,
+                backdropUrl = backdropUrl,
+                rating = voteAvg,
+                durationMs = durationMs
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun fetchNuvioCatalogFallbackMeta(
+        imdbId: String,
+        fallbackTitle: String,
+        fallbackYear: Int?,
+        isTv: Boolean
+    ): HydratedMediaMeta? = withContext(Dispatchers.IO) {
+        try {
+            val addonType = if (isTv) "series" else "movie"
+            val url = "https://catalog.nuvio.tv/meta/$addonType/$imdbId.json"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", TmdbBridge.DEFAULT_USER_AGENT)
+                .build()
+            val body = httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext null
+                resp.body?.string()
+            }
+            if (body.isNullOrBlank()) return@withContext null
+            val parsed = com.euthopiar.core.addons.AddonMetaParser.parseMeta(
+                payload = body,
+                addonName = "Nuvio Catalog"
+            ) ?: return@withContext null
+
+            HydratedMediaMeta(
+                mediaId = parsed.id.ifBlank { imdbId },
+                tmdbId = null,
+                imdbId = parsed.imdbId ?: imdbId,
+                title = parsed.title.ifBlank { fallbackTitle },
+                year = parsed.year ?: fallbackYear,
+                posterUrl = parsed.posterUrl,
+                backdropUrl = parsed.backdropUrl ?: parsed.posterUrl,
+                rating = parsed.rating?.toDoubleOrNull(),
+                durationMs = null
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun fetchLightweightTmdbMeta(
         rawId: String,
         fallbackTitle: String,
@@ -185,6 +273,14 @@ class MediaSyncManager private constructor(
         val cleanId = rawId.trim().removePrefix("tmdb:").removePrefix("tmdb/").substringBefore(':').substringBefore('/')
         if (cleanId.isBlank()) return@withContext null
 
+        TmdbBridge.getCachedTmdbDetailsJson(cleanId, isTv)?.let { cachedJson ->
+            parseLightweightTmdbJson(cachedJson, cleanId, fallbackTitle, fallbackYear, isTv)?.let { parsed ->
+                return@withContext parsed
+            }
+        }
+
+        if (TmdbBridge.isQuotaLimited()) return@withContext null
+
         val primaryEndpoint = if (isTv) "tv" else "movie"
         val altEndpoint = if (isTv) "movie" else "tv"
 
@@ -192,7 +288,8 @@ class MediaSyncManager private constructor(
             for (endpoint in listOf(primaryEndpoint, altEndpoint)) {
                 try {
                     val apiKey = TmdbBridge.DEFAULT_API_KEY
-                    val url = "${TmdbBridge.BASE_URL}/$endpoint/$cleanId?append_to_response=external_ids&api_key=$apiKey"
+                    val baseUrl = "${TmdbBridge.BASE_URL}/$endpoint/$cleanId?append_to_response=external_ids"
+                    val url = if (apiKey.isNotBlank()) "$baseUrl&api_key=$apiKey" else baseUrl
                     val req = Request.Builder()
                         .url(url)
                         .header("User-Agent", TmdbBridge.DEFAULT_USER_AGENT)
@@ -202,6 +299,19 @@ class MediaSyncManager private constructor(
                         resp.code to (resp.body?.string() ?: "")
                     }
 
+                    if (code in 200..299 && body.isNotBlank()) {
+                        TmdbBridge.cacheTmdbDetailsJson(endpoint, cleanId, body)
+                        runCatching { JSONObject(body).optJSONObject("external_ids") }.getOrNull()?.let { extObj ->
+                            TmdbBridge.cacheTmdbExternalIdsJson(endpoint, cleanId, extObj.toString())
+                        }
+                        parseLightweightTmdbJson(body, cleanId, fallbackTitle, fallbackYear, endpoint == "tv")?.let { parsed ->
+                            return@withContext parsed
+                        }
+                        break
+                    }
+
+                    TmdbBridge.inspectResponseForQuotaLimit(url, code, body)
+                    if (TmdbBridge.isQuotaLimited()) return@withContext null
                     if (code == 429) {
                         delay(350L * attempt)
                         break
@@ -209,46 +319,7 @@ class MediaSyncManager private constructor(
                     if (code == 404) {
                         continue
                     }
-                    if (code !in 200..299 || body.isBlank()) {
-                        break
-                    }
-
-                    val root = JSONObject(body)
-                    val numericId = root.optLong("id", 0L).takeIf { it > 0L } ?: cleanId.toLongOrNull()
-                    val resolvedTitle = root.optString("title").ifBlank { root.optString("name") }.ifBlank { fallbackTitle }
-                    val posterPath = root.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
-                    val backdropPath = root.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
-                    val posterUrl = posterPath?.let { "https://image.tmdb.org/t/p/w780$it" }
-                    val backdropUrl = backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" } ?: posterUrl
-
-                    val dateStr = root.optString("release_date").ifBlank { root.optString("first_air_date") }
-                    val yearVal = dateStr.take(4).toIntOrNull() ?: fallbackYear
-                    val voteAvg = root.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 }
-
-                    val runtimeMins = root.optInt("runtime", 0).takeIf { it > 0 }
-                        ?: root.optJSONArray("episode_run_time")?.optInt(0, 0)?.takeIf { it > 0 }
-                    val durationMs = runtimeMins?.let { it * 60_000L }
-
-                    val extIds = root.optJSONObject("external_ids")
-                    val imdbStr = extIds?.optString("imdb_id")?.takeIf { it.startsWith("tt") }
-                        ?: root.optString("imdb_id").takeIf { it.startsWith("tt") }
-
-                    val finalIdStr = numericId?.toString() ?: cleanId
-                    if (imdbStr != null && numericId != null) {
-                        TmdbBridge.recordIdMapping(numericId.toString(), imdbStr, endpoint == "tv")
-                    }
-
-                    return@withContext HydratedMediaMeta(
-                        mediaId = finalIdStr,
-                        tmdbId = numericId,
-                        imdbId = imdbStr,
-                        title = resolvedTitle,
-                        year = yearVal,
-                        posterUrl = posterUrl,
-                        backdropUrl = backdropUrl,
-                        rating = voteAvg,
-                        durationMs = durationMs
-                    )
+                    break
                 } catch (_: Exception) {}
             }
         }
@@ -324,7 +395,7 @@ class MediaSyncManager private constructor(
                     TmdbBridge.getCachedEnrichedDetails(lookupId, isTv)
                 } else null
 
-                val meta = if (cachedEnriched != null && !cachedEnriched.posterUrl.isNullOrBlank()) {
+                var meta = if (cachedEnriched != null && !cachedEnriched.posterUrl.isNullOrBlank()) {
                     val finalTmdbStr = cachedEnriched.tmdbId.takeIf { it.isNotBlank() } ?: resolvedTmdbStr
                     val finalImdbStr = cachedEnriched.imdbId?.takeIf { it.startsWith("tt") } ?: resolvedImdbStr
                     HydratedMediaMeta(
@@ -341,6 +412,15 @@ class MediaSyncManager private constructor(
                 } else if (!lookupId.isNullOrBlank()) {
                     fetchLightweightTmdbMeta(lookupId, title, year, isTv)
                 } else null
+
+                if (meta == null && !resolvedImdbStr.isNullOrBlank()) {
+                    meta = fetchNuvioCatalogFallbackMeta(
+                        imdbId = resolvedImdbStr!!,
+                        fallbackTitle = title,
+                        fallbackYear = year,
+                        isTv = isTv
+                    )
+                }
 
                 if (meta != null) {
                     val mergedImdb = meta.imdbId ?: resolvedImdbStr

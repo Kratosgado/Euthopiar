@@ -200,11 +200,16 @@ import com.euthopiar.ui.components.PosterCard
 import com.euthopiar.ui.components.PrimaryButton
 import com.euthopiar.ui.components.ProgressBarThin
 import com.euthopiar.ui.components.QualityBadge
+import com.euthopiar.ui.components.rememberPosterTint
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.components.TrailerPlayerSurface
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.util.shareMedia
 import com.euthopiar.ui.theme.adaptiveGlassSurface
+import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
+import com.euthopiar.ui.theme.glassElevationShadow
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.Accent
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppTypography
@@ -2668,14 +2673,21 @@ private fun DetailsActionBlock(
         }
     }
 
+    val primaryAmbientGlow = rememberPosterTint(
+        itemId = detail.id,
+        imageUrl = detail.backdropUrl ?: detail.posterUrl,
+        fallbackColor = Color.White
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Primary Play Pill (White pill)
+        // Primary Play Pill (Sculpted Luminous Porcelain CTA)
         val primaryLabel = if (isLiveTv) "Watch Live" else actionState.label
         PrimaryButton(
             text = primaryLabel,
             icon = LucideIcons.Play,
             onClick = onPlay,
             isFaded = !hasStreamEngine,
+            ambientGlowColor = primaryAmbientGlow,
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(playFocusRequester)
@@ -2867,14 +2879,11 @@ private fun ActionButtonItem(
     hazeState: HazeState? = null
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val haptic = LocalHapticFeedback.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    val scaleAnim by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) 0.96f else 1f,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
-        label = "actionBtnScale"
+    val isAmoled = LocalAmoledMode.current
+    val pressState = rememberLiquidPressState()
+    val pressProgress = animateLiquidPressProgress(
+        isPressed = pressState.isPressed,
+        enabled = true
     )
 
     val animatedProgress by animateFloatAsState(
@@ -2888,22 +2897,6 @@ private fun ActionButtonItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = label,
-                onClick = {
-                    try {
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    } catch (_: Throwable) {}
-                    onClick()
-                }
-            )
-            .graphicsLayer {
-                scaleX = scaleAnim
-                scaleY = scaleAnim
-            }
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -2915,22 +2908,34 @@ private fun ActionButtonItem(
             Box(
                 modifier = Modifier
                     .size(tileSize)
-                    .mediaDetailsGlassSurface(
-                        shape = tileShape,
-                        hazeState = hazeState,
-                        alphaFill = if (isActive) 0.14f else 0.07f
+                    .adaptiveGlassPressable(
+                        pressState = pressState,
+                        enabled = true,
+                        liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                        frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                        onClickLabel = label,
+                        onClick = onClick
                     )
-                    .tvFocusable(shape = tileShape),
+                    .tvFocusable(shape = tileShape)
+                    .glassElevationShadow(cornerRadius = 15.dp, elevationAlpha = if (isActive) 0.20f else 0.14f)
+                    .adaptiveGlassSurface(
+                        shape = tileShape,
+                        cornerRadius = 15.dp,
+                        hazeState = hazeState,
+                        appleHazeMaterial = EuthopiarGlassTokens.AppleHazeMaterial.THIN,
+                        pressProgress = pressProgress,
+                        isAmoled = isAmoled,
+                        variant = LiquidGlassVariant.DARK_CRYSTAL,
+                        touchPointNormalized = pressState.touchNormalized,
+                        pressState = pressState
+                    )
+                    .then(
+                        if (isActive) {
+                            Modifier.background(Color.White.copy(alpha = 0.08f), tileShape)
+                        } else Modifier
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-            if (isPressed) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(tileShape)
-                        .background(Color.White.copy(alpha = 0.06f))
-                )
-            }
 
             if (isDownloading) {
                 Box(contentAlignment = Alignment.Center) {

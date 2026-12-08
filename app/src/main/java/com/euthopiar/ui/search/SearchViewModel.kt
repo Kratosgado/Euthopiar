@@ -258,10 +258,10 @@ class SearchViewModel(
             return
         }
 
-        // Live discovery: if query length >= 2, automatically activate Results screen with debounce
-        if (clean.length >= 2) {
+        // Live discovery: if query length >= 3, automatically activate Results screen with debounce
+        if (clean.length >= 3) {
             isResultsActive.value = true
-            searchJob = launchGlobalSearch(query = clean, debounceMs = 350L)
+            searchJob = launchGlobalSearch(query = clean, debounceMs = 600L)
         }
     }
 

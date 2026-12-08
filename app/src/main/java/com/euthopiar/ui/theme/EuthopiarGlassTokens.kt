@@ -172,6 +172,16 @@ object EuthopiarGlassTokens {
         if (isAmoled) EuthopiarColors.GlassAmoledBase.copy(alpha = 0.72f)
         else BaseDark.copy(alpha = 0.66f)
 
+    fun resolveSheetContainerColor(
+        isLiquidGlass: Boolean,
+        isAmoled: Boolean,
+        blurEnabled: Boolean
+    ): Color = if (isLiquidGlass && blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        EuthopiarLiquidGlassTokens.sheetWindowFill(isAmoled = isAmoled, blurEnabled = true)
+    } else {
+        sheetWindowFill(isAmoled = isAmoled, blurEnabled = blurEnabled)
+    }
+
     fun sheetWindowFill(isAmoled: Boolean, blurEnabled: Boolean): Color =
         if (blurEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (isAmoled) EuthopiarColors.GlassAmoledBase.copy(alpha = 0.66f)
@@ -209,29 +219,34 @@ internal fun resolveWindowBlurRadiusPx(
     isLiquidGlass: Boolean
 ): Int {
     if (!enabled || dismissing || requestedBlurPx <= 0) return 0
-    return if (isLiquidGlass) (requestedBlurPx * 0.85f).toInt().coerceAtLeast(48) else requestedBlurPx
+    return if (isLiquidGlass) (requestedBlurPx * 0.68f).toInt().coerceAtLeast(30) else requestedBlurPx
 }
 
 private fun applyWindowBlurAttributes(window: Window, targetBlurPx: Int) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    runCatching {
-        val lp = window.attributes
-        if (targetBlurPx > 0) {
-            // Prevent Android's default dialog fade-out animation from holding FLAG_BLUR_BEHIND
-            // active in SurfaceFlinger after Compose removes or begins dismissing the overlay.
-            if (lp.windowAnimations != 0) {
-                window.setWindowAnimations(0)
+    Api31WindowBlur.apply(window, targetBlurPx)
+}
+
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+private object Api31WindowBlur {
+    fun apply(window: Window, targetBlurPx: Int) {
+        runCatching {
+            val lp = window.attributes
+            if (targetBlurPx > 0) {
+                if (lp.windowAnimations != 0) {
+                    window.setWindowAnimations(0)
+                }
+                window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.setDimAmount(0f)
+                window.setBackgroundBlurRadius(targetBlurPx)
+                lp.blurBehindRadius = targetBlurPx
+                window.attributes = lp
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                window.setBackgroundBlurRadius(0)
+                lp.blurBehindRadius = 0
+                window.attributes = lp
             }
-            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            window.setDimAmount(0f)
-            window.setBackgroundBlurRadius(targetBlurPx)
-            lp.blurBehindRadius = targetBlurPx
-            window.attributes = lp
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-            window.setBackgroundBlurRadius(0)
-            lp.blurBehindRadius = 0
-            window.attributes = lp
         }
     }
 }

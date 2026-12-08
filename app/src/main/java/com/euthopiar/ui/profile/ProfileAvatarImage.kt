@@ -1,5 +1,6 @@
 package com.euthopiar.ui.profile
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,17 +13,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription as a11yContentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -30,6 +40,11 @@ import com.euthopiar.data.profile.CustomAvatarRepository
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.LocalReduceMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Universal circular profile avatar component for Euthopiar.
@@ -44,6 +59,7 @@ fun ProfileAvatarImage(
     borderColor: Color? = null,
     borderWidth: Dp = 2.dp,
     contentDescription: String? = "Profile Avatar",
+    animate: Boolean = true,
 ) {
     val context = LocalContext.current
     val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
@@ -121,6 +137,7 @@ fun ProfileAvatarImage(
                 label = unlockedGiftedAvatar.label,
                 artUrl = unlockedGiftedAvatar.artUrl,
                 contentDescription = contentDescription,
+                animate = animate,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (imageModel != null) {
@@ -150,9 +167,27 @@ fun GiftedAvatarThumbnail(
     label: String,
     artUrl: String? = null,
     contentDescription: String? = label,
+    animate: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val isAnimatedSprite = remember(avatarKey, artUrl) {
+        artUrl.isNullOrBlank() && com.euthopiar.data.gifts.PixelArtCatalog.isAnimatedAvatar(avatarKey)
+    }
+
+    if (isAnimatedSprite) {
+        val bundledAvatar = remember(avatarKey, label) {
+            com.euthopiar.data.gifts.PixelArtCatalog.resolveAvatar(avatarKey, label)
+        }
+        AnimatedPixelAvatarImage(
+            bundled = bundledAvatar,
+            animate = animate,
+            contentDescription = contentDescription,
+            modifier = modifier,
+        )
+        return
+    }
+
     val resolvedAssetOrRemoteUri = remember(avatarKey, artUrl) {
         artUrl?.takeIf { it.isNotBlank() }
             ?: com.euthopiar.data.gifts.PixelArtCatalog.resolveBundledAvatarAssetUri(avatarKey)
@@ -163,6 +198,7 @@ fun GiftedAvatarThumbnail(
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(resolvedAssetOrRemoteUri)
+                .size(192)
                 .build(),
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
@@ -177,8 +213,89 @@ fun GiftedAvatarThumbnail(
             bitmap = bundledSprite.bitmap,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
-            filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+            filterQuality = FilterQuality.None,
             modifier = modifier,
+        )
+    }
+}
+
+/**
+ * Draw-only nearest-neighbor sprite animator for bundled pixel-art avatars.
+ * Decodes frames off the Main Thread and honors `LocalReduceMotion`.
+ */
+@Composable
+private fun AnimatedPixelAvatarImage(
+    bundled: com.euthopiar.data.gifts.BundledGiftedAvatar,
+    animate: Boolean,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val reduceMotion = LocalReduceMotion.current
+    val wantsAnimation = animate && !reduceMotion && bundled.frameCount > 1 && !bundled.spriteSheetAssetPath.isNullOrBlank()
+
+    val initialFrames = remember(bundled.key, wantsAnimation) {
+        if (wantsAnimation) {
+            com.euthopiar.data.gifts.PixelArtCatalog.peekCachedAvatarFrames(bundled.key)
+                ?: com.euthopiar.data.gifts.PixelArtCatalog.peekCachedAvatarFirstFrame(bundled.key)?.let(::listOf)
+                ?: listOf(bundled.bitmap)
+        } else {
+            listOf(com.euthopiar.data.gifts.PixelArtCatalog.peekCachedAvatarFirstFrame(bundled.key) ?: bundled.bitmap)
+        }
+    }
+
+    val frames by produceState(
+        initialValue = initialFrames,
+        key1 = bundled.key,
+        key2 = bundled.spriteSheetAssetPath,
+        key3 = wantsAnimation,
+    ) {
+        value = if (wantsAnimation) {
+            com.euthopiar.data.gifts.PixelArtCatalog.loadAvatarFramesAsync(context, bundled.key)
+        } else {
+            listOf(com.euthopiar.data.gifts.PixelArtCatalog.loadAvatarFirstFrameAsync(context, bundled.key))
+        }
+    }
+
+    val shouldAnimate = wantsAnimation && frames.size > 1
+    val frameIndexState = remember(bundled.key, frames.size) { mutableIntStateOf(0) }
+
+    if (shouldAnimate) {
+        val frameMs = bundled.frameDurationMs.toLong().coerceAtLeast(32L)
+        LaunchedEffect(bundled.key, frames.size, frameMs) {
+            delay(280L)
+            while (isActive) {
+                delay(frameMs)
+                frameIndexState.intValue = (frameIndexState.intValue + 1) % frames.size
+            }
+        }
+    }
+
+    Canvas(
+        modifier = modifier
+            .clipToBounds()
+            .then(
+                if (contentDescription != null) {
+                    Modifier.semantics { a11yContentDescription = contentDescription }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        val idx = if (shouldAnimate) frameIndexState.intValue.coerceIn(0, frames.lastIndex) else 0
+        val activeFrame = frames[idx]
+        val srcW = activeFrame.width.coerceAtLeast(1)
+        val srcH = activeFrame.height.coerceAtLeast(1)
+        val scale = max(size.width / srcW.toFloat(), size.height / srcH.toFloat())
+        val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+        val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+        val dstX = ((size.width - dstW) * 0.5f).roundToInt()
+        val dstY = ((size.height - dstH) * 0.5f).roundToInt()
+        drawImage(
+            image = activeFrame,
+            dstOffset = IntOffset(dstX, dstY),
+            dstSize = IntSize(dstW, dstH),
+            filterQuality = FilterQuality.None,
         )
     }
 }

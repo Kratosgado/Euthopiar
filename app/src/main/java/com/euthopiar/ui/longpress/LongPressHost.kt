@@ -26,14 +26,6 @@ fun LongPressHost(
     }
 
     when (style) {
-        LongPressSheetStyle.HERO_PEEK -> {
-            HeroPeekSheet(
-                item = item,
-                actions = actions,
-                onDismiss = onDismiss,
-                modifier = modifier
-            )
-        }
         LongPressSheetStyle.GLASS_MENU -> {
             GlassMenuSheet(
                 item = item,
@@ -42,32 +34,8 @@ fun LongPressHost(
                 modifier = modifier
             )
         }
-        LongPressSheetStyle.TINTED_RESUME -> {
-            TintedResumeSheet(
-                item = item,
-                actions = actions,
-                onDismiss = onDismiss,
-                modifier = modifier
-            )
-        }
         LongPressSheetStyle.TRAILER_CARD -> {
             TrailerCardSheet(
-                item = item,
-                actions = actions,
-                onDismiss = onDismiss,
-                modifier = modifier
-            )
-        }
-        LongPressSheetStyle.PILL_ACTIONS -> {
-            PillActionsSheet(
-                item = item,
-                actions = actions,
-                onDismiss = onDismiss,
-                modifier = modifier
-            )
-        }
-        LongPressSheetStyle.REACTION_LIST -> {
-            ReactionListSheet(
                 item = item,
                 actions = actions,
                 onDismiss = onDismiss,

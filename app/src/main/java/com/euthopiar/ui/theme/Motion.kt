@@ -164,16 +164,24 @@ object EuthopiarMotionTokens {
         visibilityThreshold = 0.001f
     )
 
-    // 8. Interactive Liquid Glass Buttons (juicy fluid expansion + quick touch bloom & smooth optical decay)
-    const val LiquidButtonSwellScalePill = 1.08f
-    const val LiquidButtonSwellScaleCircle = 1.16f
+    // 8. Interactive Liquid Glass Buttons (viscoelastic droplet swell, directional rubber-band pull & recoil)
+    const val LiquidButtonSwellScalePill = 1.075f
+    const val LiquidButtonSwellScaleCircle = 1.15f
     val SpringLiquidButtonPress = spring<Float>(
-        dampingRatio = 0.70f,
-        stiffness = 280f
+        dampingRatio = 0.72f,
+        stiffness = 340f
     )
     val SpringLiquidButtonRelease = spring<Float>(
-        dampingRatio = 0.54f,
-        stiffness = 230f
+        dampingRatio = 0.48f,
+        stiffness = 225f
+    )
+    val SpringLiquidDragFollow = spring<Float>(
+        dampingRatio = 0.84f,
+        stiffness = 780f
+    )
+    val SpringLiquidElasticRecoil = spring<Float>(
+        dampingRatio = 0.44f,
+        stiffness = 220f
     )
     val SpringLiquidIllumination = spring<Float>(
         dampingRatio = 0.94f,

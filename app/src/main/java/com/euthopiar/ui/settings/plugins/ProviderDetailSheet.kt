@@ -88,15 +88,11 @@ fun ProviderDetailSheet(
     var isDescriptionExpanded by remember { mutableStateOf(false) }
     var showUninstallConfirm by remember { mutableStateOf(false) }
 
-    val containerBg = if (isLiquidGlass && effectiveBlur) {
-        if (isAmoled) EuthopiarLiquidGlassTokens.GlazeAmoled.copy(alpha = 0.56f)
-        else EuthopiarLiquidGlassTokens.GlazeDark.copy(alpha = 0.48f)
-    } else {
-        EuthopiarGlassTokens.sheetWindowFill(
-            isAmoled = isAmoled,
-            blurEnabled = effectiveBlur
-        )
-    }
+    val containerBg = EuthopiarGlassTokens.resolveSheetContainerColor(
+        isLiquidGlass = isLiquidGlass,
+        isAmoled = isAmoled,
+        blurEnabled = effectiveBlur
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -105,24 +101,12 @@ fun ProviderDetailSheet(
         shape = ShapeSheet,
         containerColor = containerBg,
         tonalElevation = 0.dp,
-        scrimColor = if (isLiquidGlass) Color.Black.copy(alpha = 0.44f) else Color.Black.copy(alpha = EuthopiarGlassTokens.ScrimAlpha),
+        scrimColor = if (isLiquidGlass) Color.Black.copy(alpha = 0.42f) else Color.Black.copy(alpha = EuthopiarGlassTokens.ScrimAlpha),
         dragHandle = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                PluginsHairlineDivider()
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Dimens.spacing12, bottom = Dimens.spacing8),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = Dimens.dragHandleWidth, height = Dimens.dragHandleHeight)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (isLiquidGlass) 0.56f else 0.30f))
-                    )
-                }
-            }
+            com.euthopiar.ui.components.EuthopiarSheetDragHandle(
+                isLiquidGlass = isLiquidGlass,
+                isAmoled = isAmoled
+            )
         }
     ) {
         com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {

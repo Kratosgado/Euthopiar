@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
@@ -82,15 +83,21 @@ import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.LocalGlassStyle
+import com.euthopiar.ui.theme.LocalLiquidLightState
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeDialog
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.ShapeS
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
+import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
 import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.rememberGpuToggleProgress
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
 
@@ -225,16 +232,32 @@ fun ProfileGlassPill(
     enabled: Boolean = true,
     fontSize: Int = 13
 ) {
+    val isAmoled = LocalAmoledMode.current
+    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val lightState = LocalLiquidLightState.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val currentFill = if (isPressed) ProfileGlassTokens.GlassFillPressed else ProfileGlassTokens.GlassFill
+    val pressState = rememberLiquidPressState()
+    val pressProgress = animateLiquidPressProgress(
+        isPressed = pressState.isPressed,
+        enabled = enabled && isLiquidGlass
+    )
+    val currentFill = if (isLiquidGlass) {
+        Color.White.copy(alpha = 0.10f)
+    } else if (isPressed) {
+        ProfileGlassTokens.GlassFillPressed
+    } else {
+        ProfileGlassTokens.GlassFill
+    }
 
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
-            .pressable(
+            .adaptiveGlassPressable(
+                pressState = pressState,
                 enabled = enabled,
-                scaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                liquidSwellScale = 1.04f,
+                frostedScaleDown = EuthopiarMotionTokens.PressScaleLarge,
                 interactionSource = interactionSource,
                 role = Role.Button,
                 onClick = onClick
@@ -247,7 +270,19 @@ fun ProfileGlassPill(
                 .height(visualHeight)
                 .clip(CircleShape)
                 .background(currentFill)
-                .border(ProfileGlassTokens.HairlineWidthDp, ProfileGlassTokens.HairlineBorder, CircleShape)
+                .then(
+                    if (isLiquidGlass) {
+                        Modifier.liquidGlassButtonEdgeOverlay(
+                            shape = CircleShape,
+                            isAmoled = isAmoled,
+                            pressProgress = pressProgress,
+                            touchNormalized = pressState.touchNormalized,
+                            lightState = lightState
+                        )
+                    } else {
+                        Modifier.border(ProfileGlassTokens.HairlineWidthDp, ProfileGlassTokens.HairlineBorder, CircleShape)
+                    }
+                )
                 .padding(horizontal = horizontalPadding),
             contentAlignment = Alignment.Center
         ) {
@@ -291,18 +326,26 @@ fun ProfileWhitePillButton(
     isLoading: Boolean = false,
     enabled: Boolean = true
 ) {
+    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(Dimens.buttonHeight)
-            .pressable(
+            .adaptiveGlassPressable(
                 enabled = enabled && !isLoading,
-                scaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                liquidSwellScale = 1.03f,
+                frostedScaleDown = EuthopiarMotionTokens.PressScaleLarge,
                 role = Role.Button,
                 onClick = onClick
             )
             .clip(CircleShape)
-            .background(if (enabled) Color.White else Color.White.copy(alpha = 0.40f))
+            .background(
+                when {
+                    !enabled -> Color.White.copy(alpha = 0.40f)
+                    isLiquidGlass -> Color.White.copy(alpha = 0.95f)
+                    else -> Color.White
+                }
+            )
             .tvFocusable(shape = CircleShape),
         contentAlignment = Alignment.Center
     ) {

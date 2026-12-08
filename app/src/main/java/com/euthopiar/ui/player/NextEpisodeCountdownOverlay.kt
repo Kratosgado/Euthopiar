@@ -35,7 +35,10 @@ import com.euthopiar.ui.icons.LucideIcons
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.theme.animateLiquidPressProgress
+import com.euthopiar.ui.theme.rememberLiquidPressState
 
 @Composable
 fun NextEpisodeCountdownOverlay(
@@ -85,10 +88,14 @@ fun NextEpisodeCountdownOverlay(
                         modifier = Modifier.weight(1f)
                     )
 
+                    val dismissPressState = rememberLiquidPressState()
+                    val dismissPressProgress = animateLiquidPressProgress(dismissPressState.isPressed)
                     Box(
                         modifier = Modifier
                             .size(Dimens.minTouchTarget)
                             .playerPressable(
+                                pressState = dismissPressState,
+                                liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                 role = Role.Button,
                                 onClickLabel = "Cancel countdown",
                                 onClick = onCancel
@@ -98,7 +105,11 @@ fun NextEpisodeCountdownOverlay(
                         Box(
                             modifier = Modifier
                                 .size(Dimens.iconL)
-                                .videoOverlayGlass(CircleShape),
+                                .videoOverlayGlass(
+                                    shape = CircleShape,
+                                    pressState = dismissPressState,
+                                    pressProgress = dismissPressProgress
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -131,14 +142,14 @@ fun NextEpisodeCountdownOverlay(
                         modifier = Modifier
                             .weight(1f)
                             .height(Dimens.buttonHeight)
-                            .clip(CircleShape)
-                            .background(Color.White)
                             .playerPressable(
                                 isWhiteElement = true,
                                 role = Role.Button,
                                 onClickLabel = "Play now",
                                 onClick = onPlayNow
-                            ),
+                            )
+                            .clip(CircleShape)
+                            .background(Color.White),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -163,15 +174,22 @@ fun NextEpisodeCountdownOverlay(
                         }
                     }
 
+                    val cancelPressState = rememberLiquidPressState()
+                    val cancelPressProgress = animateLiquidPressProgress(cancelPressState.isPressed)
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .height(Dimens.buttonHeight)
-                            .videoOverlayGlass(CircleShape)
                             .playerPressable(
+                                pressState = cancelPressState,
                                 role = Role.Button,
                                 onClickLabel = "Cancel",
                                 onClick = onCancel
+                            )
+                            .videoOverlayGlass(
+                                shape = CircleShape,
+                                pressState = cancelPressState,
+                                pressProgress = cancelPressProgress
                             ),
                         contentAlignment = Alignment.Center
                     ) {

@@ -1,6 +1,7 @@
 package com.euthopiar.core.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,5 +32,45 @@ class DohDnsTest {
         val nxdomain = """{"Status":3,"Answer":[]}"""
         assertTrue(DohDns().parseDnsJson(nxdomain, "missing.invalid").isEmpty())
         assertTrue(DohDns().parseDnsJson("not-json", "missing.invalid").isEmpty())
+    }
+
+    @Test
+    fun resolveMetadataCacheMaxAgeSeconds_assignsSmartPerEndpointTtls() {
+        val vaultHost = "euthopiar-vault.sehgalvansh716.workers.dev"
+        val tmdbHost = "api.themoviedb.org"
+
+        // 30 days: external_ids & find
+        assertEquals(2_592_000, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550/external_ids"))
+        assertEquals(2_592_000, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399/external_ids"))
+        assertEquals(2_592_000, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/find/tt0137523"))
+
+        // 14 days: images
+        assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550/images"))
+        assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399/images"))
+
+        // 24 hours: season & movie/tv detail paths
+        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/tv/1399/season/1"))
+        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550"))
+        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399"))
+
+        // 12 hours: discover, popular, top_rated, now_playing, upcoming
+        assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/discover/movie"))
+        assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/popular"))
+        assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/top_rated"))
+        assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/now_playing"))
+        assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/upcoming"))
+
+        // 6 hours: trending, default TMDB fallback, and Nuvio/Cinemeta
+        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/trending/all/day"))
+        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/genre/movie/list"))
+        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("catalog.nuvio.tv", "/meta/movie/tt0137523.json"))
+        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("v3-cinemeta.strem.io", "/meta/series/tt0944947.json"))
+        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("thearcreactorguy.github.io", "/Euthopiar-Catalogs/home_global.json"))
+
+        // 1 hour: search
+        assertEquals(3_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/search/multi"))
+
+        // Non-metadata hosts return null
+        assertNull(resolveMetadataCacheMaxAgeSeconds("example.com", "/3/movie/550"))
     }
 }
