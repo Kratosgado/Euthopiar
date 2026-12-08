@@ -164,9 +164,6 @@ class MainActivity : ComponentActivity() {
             }
             delay(1_500L)
             try {
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(applicationContext).syncAll()
-            } catch (_: Exception) {}
-            try {
                 com.euthopiar.data.sync.MediaSyncManager.getInstance(applicationContext).syncAll()
             } catch (_: Exception) {}
         }
@@ -211,19 +208,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         PipController.onRequestPip = { enterPipMode() }
         com.euthopiar.data.tv.TvCompanionManager.getInstance(applicationContext).onAppForegrounded()
-        lifecycleScope.launch(Dispatchers.IO) {
-            if (com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.value) {
-                com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.first { !it }
-                delay(250L)
-            }
-            com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(applicationContext).syncAll()
-        }
     }
 
     override fun onStop() {
         super.onStop()
         com.euthopiar.data.tv.TvCompanionManager.getInstance(applicationContext).onAppBackgrounded()
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(applicationContext).flushPendingChangesAsync()
     }
 
     fun enterPipMode() {
@@ -362,32 +351,6 @@ class MainActivity : ComponentActivity() {
             intent.data = null
             com.euthopiar.data.tv.TvCompanionManager.getInstance(applicationContext)
                 .handleIncomingPairUri(pairData)
-            return
-        }
-        val isCustomGiftUri = uri.scheme?.equals("euthopiar", ignoreCase = true) == true &&
-            uri.host.equals("gift", ignoreCase = true)
-        val isWebGiftUri = uri.scheme?.equals("https", ignoreCase = true) == true &&
-            uri.host?.endsWith("workers.dev", ignoreCase = true) == true &&
-            (uri.path == "/gift" || uri.path?.startsWith("/gift/") == true)
-        if (isCustomGiftUri || isWebGiftUri) {
-            val rawSeg = uri.pathSegments
-                ?.lastOrNull { !it.equals("gift", ignoreCase = true) && it.isNotBlank() }
-                ?: uri.getQueryParameter("code")
-                ?: ""
-            val normalizedCode = com.euthopiar.core.gifts.CosmeticSanitizer.normalizeGiftCode(rawSeg)
-            intent.data = null
-            val gm = com.euthopiar.data.gifts.GiftManager.getInstance(applicationContext)
-            lifecycleScope.launch(Dispatchers.IO) {
-                if (normalizedCode.isNotBlank()) {
-                    gm.stashPendingGiftCode(normalizedCode)
-                    val syncMgr = com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(applicationContext)
-                    val uid = syncMgr.sessionFlow.value?.userId
-                    if (!uid.isNullOrBlank()) {
-                        gm.redeemCodeOrStash(syncMgr.giftClient, normalizedCode, uid)
-                    }
-                }
-                gm.requestOpenGiftBox(normalizedCode.ifBlank { null })
-            }
             return
         }
         if (uri.scheme?.equals("Euthopiar", ignoreCase = true) == true &&

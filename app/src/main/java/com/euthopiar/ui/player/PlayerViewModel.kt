@@ -276,7 +276,6 @@ class PlayerViewModel(
     application: Application
 ) : AndroidViewModel(application) {
 
-    private val playbackSyncCoordinator by lazy { com.euthopiar.data.sync.supabase.PlaybackSyncCoordinator(getApplication()) }
     private val repository: ProviderRepository = ProviderRepository.Default
     private val downloadRepository: com.euthopiar.download.DownloadRepository =
         com.euthopiar.download.DownloadRepository.getInstance(application)
@@ -364,10 +363,12 @@ class PlayerViewModel(
     private var activeRefreshableSource: com.euthopiar.core.streams.RefreshableSource? = null
     private var bufferingStallStartTime: Long? = null
     private var transientIoRetryCount: Int = 0
+    private var userExplicitServerSelection: Boolean = false
     /** "Choose source before playing" preference snapshot for the current load. */
     private var pickSourceFirst: Boolean = false
     private var pickModeResumeMs: Long? = null
-    private var userExplicitServerSelection: Boolean = false
+    private var originalAudioApplied: Boolean = false
+    private var englishEmbeddedSubApplied: Boolean = false
     private var isCurrentLiveStream: Boolean = false
     private var hasStartedPlayback: Boolean = false
     private var playbackStartTimestampMs: Long = 0L
@@ -815,6 +816,8 @@ class PlayerViewModel(
                     .setAllowVideoNonSeamlessAdaptiveness(true)
                     .setAllowAudioMixedMimeTypeAdaptiveness(true)
                     .setAllowAudioMixedChannelCountAdaptiveness(true)
+                    .setPreferredTextLanguage("en")
+                    .setSelectUndeterminedTextLanguage(false)
             )
         }
 
@@ -971,11 +974,9 @@ class PlayerViewModel(
                     Player.STATE_ENDED -> {
                         _uiState.update { it.copy(isBuffering = false, isPlaying = false) }
                         val endSaveJob = savePlaybackProgress(
-                            notifyCloud = false,
                             triggerScrobble = true,
                             scrobbleAction = "stop"
                         )
-                        playbackSyncCoordinator.onPlaybackEndedOrExited(endSaveJob)
                         if (_uiState.value.selectedSleepTimer == SleepTimerOption.END_OF_EPISODE) {
                             _uiState.update { it.copy(selectedSleepTimer = SleepTimerOption.OFF) }
                             showToast("Bedtime sleep timer: paused at end of episode")
@@ -1003,7 +1004,6 @@ class PlayerViewModel(
                     resetAutoHideTimer()
                     applyDialogueBoost()
                     applyNightModeDrc()
-                    playbackSyncCoordinator.onPlaybackResumed()
                     val pos = exoPlayer?.currentPosition ?: _uiState.value.currentPositionMs
                     val dur = exoPlayer?.duration?.takeIf { it > 0L } ?: _uiState.value.durationMs
                     val pct = if (dur > 0L) (pos.toFloat() / dur.toFloat()) * 100f else 0f
@@ -1012,21 +1012,9 @@ class PlayerViewModel(
                     }
                 } else {
                     savePlaybackProgress(
-                        notifyCloud = false,
                         triggerScrobble = true,
                         scrobbleAction = "pause"
                     )
-                    playbackSyncCoordinator.onPlaybackPaused()
-                }
-            }
-
-            override fun onPositionDiscontinuity(
-                oldPosition: Player.PositionInfo,
-                newPosition: Player.PositionInfo,
-                reason: Int
-            ) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
-                    playbackSyncCoordinator.onPlaybackSeeked()
                 }
             }
 
@@ -1554,6 +1542,8 @@ class PlayerViewModel(
         fastStartJob = null
         failedServerIds.clear()
         failedAudioTrackIds.clear()
+        originalAudioApplied = false
+        englishEmbeddedSubApplied = false
         activeRefreshableSource = null
         bufferingStallStartTime = null
         isUpNextDismissed = false
@@ -1604,7 +1594,6 @@ class PlayerViewModel(
         } catch (_: Throwable) {}
         try {
             com.euthopiar.ui.player.sequential.SequentialStreamManager.releaseActiveSession()
-                awaitingSourceSelection = false,
         } catch (_: Throwable) {}
         p2pStateJob?.cancel()
         streamJob?.cancel()
@@ -1621,6 +1610,7 @@ class PlayerViewModel(
                 playbackSpeed = 1.0f,
                 isLoading = true,
                 isBuffering = true,
+                awaitingSourceSelection = false,
                 userError = null,
                 errorMessage = null,
                 mediaType = type,
@@ -1893,6 +1883,11 @@ class PlayerViewModel(
                     isBuffering = if (pickSourceFirst) false else it.isBuffering
                 )
             }
+            if (isExternalSubtitlesEnabled && !isCurrentLiveStream) {
+                launch(Dispatchers.IO) {
+                    autoFetchExternalSubtitlesIfNeeded(_uiState.value.mediaTitle.ifBlank { title ?: mediaId }, season, episode)
+                }
+            }
             try {
                 val hasDebrid = resolveUserHasDebrid()
                 android.util.Log.d("PlayerViewModel", "Calling getStreamFlow for $targetEpisodeData on provider $provider (hasDebrid=$hasDebrid)")
@@ -2062,7 +2057,7 @@ class PlayerViewModel(
                                         headers = emission.track.headers
                                     )
                                     val isEng = emission.track.language.contains("eng", ignoreCase = true)
-                                    val shouldAutoSelect = _uiState.value.selectedSubtitle.id == "off" && (isEng || collectedSubtitles.size == 1)
+                                    val shouldAutoSelect = _uiState.value.selectedSubtitle.id == "off" && isEng
                                     _uiState.update { state ->
                                         state.copy(
                                             availableSubtitles = (state.availableSubtitles + opt).distinctBy { it.url ?: it.id },
@@ -2139,11 +2134,6 @@ class PlayerViewModel(
                                                     _uiState.update { it.copy(isLoading = false, userError = null, errorMessage = null, selectedServer = targetServer) }
                                                     playStreamSource(targetServer.streamSource, collectedSubtitles, seekToPosition = resumePosition)
                                                 }
-                                                if (isExternalSubtitlesEnabled && collectedSubtitles.isEmpty()) {
-                                                    launch(Dispatchers.IO) {
-                                                        autoFetchExternalSubtitlesIfNeeded(title ?: mediaId, season, episode)
-                                                    }
-                                                }
                                             }
                                         }
                                         is com.euthopiar.core.model.StreamEmission.SubtitleFound -> {
@@ -2172,7 +2162,7 @@ class PlayerViewModel(
                                                     headers = emission.track.headers
                                                 )
                                                 val isEng = emission.track.language.contains("eng", ignoreCase = true)
-                                                val shouldAutoSelect = _uiState.value.selectedSubtitle.id == "off" && (isEng || collectedSubtitles.size == 1)
+                                                val shouldAutoSelect = _uiState.value.selectedSubtitle.id == "off" && isEng
                                                 _uiState.update { state ->
                                                     state.copy(
                                                         availableSubtitles = (state.availableSubtitles + opt).distinctBy { it.url ?: it.id },
@@ -2203,7 +2193,6 @@ class PlayerViewModel(
                         it.id !in failedServerIds && it.healthCategory != ServerHealthCategory.UNWATCHABLE
                     }
                     val bestServer = candidates.maxByOrNull {
-                            awaitingSourceSelection = false,
                         scoreServerForInitialAutoPlay(it, hasDebrid, prefHeight)
                     } ?: _uiState.value.availableServers.firstOrNull { it.id !in failedServerIds }
                     if (bestServer != null) {
@@ -2218,9 +2207,9 @@ class PlayerViewModel(
                 if (!hasStartedPlayback && _uiState.value.availableServers.isEmpty()) {
                     android.util.Log.w("PlayerViewModel", "getStreamFlow yielded 0 streams for $targetEpisodeData")
                     _uiState.update {
-                            awaitingSourceSelection = false,
                         it.copy(
                             isLoading = false,
+                            awaitingSourceSelection = false,
                             userError = com.euthopiar.ui.util.UserError.NoSources,
                             errorMessage = null
                         )
@@ -2235,6 +2224,7 @@ class PlayerViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            awaitingSourceSelection = false,
                             userError = e.toUserError(),
                             errorMessage = null
                         )
@@ -3346,7 +3336,7 @@ class PlayerViewModel(
 
         if (detectedAudio.size > 1) {
             val prefLang = userPreferredAudioLanguage
-            val preferredTrack = if (prefLang != null) {
+            val userTrack = if (prefLang != null) {
                 detectedAudio.firstOrNull { opt ->
                     !opt.isAuto && (
                         opt.language?.equals(prefLang, ignoreCase = true) == true ||
@@ -3354,6 +3344,15 @@ class PlayerViewModel(
                     )
                 }
             } else null
+            // No explicit user choice: default to the original-language track, never a dub.
+            val originalCode = originalLanguageCode()
+            val originalTrack = if (prefLang == null && originalCode != null && !originalAudioApplied) {
+                detectedAudio.firstOrNull { opt ->
+                    !opt.isAuto && !isDubbedAudioLabel(opt.label) &&
+                        opt.language?.let { normalizeLangCode(it) } == originalCode
+                }
+            } else null
+            val preferredTrack = userTrack ?: originalTrack
 
             val activeSelected = preferredTrack ?: _uiState.value.selectedAudioTrack
             val effectiveSelected = if (activeSelected.id in detectedAudio.map { a -> a.id }) {
@@ -3362,7 +3361,16 @@ class PlayerViewModel(
                 detectedAudio.first()
             }
             if (preferredTrack != null && !effectiveSelected.isAuto) {
-                selectAudioTrack(effectiveSelected)
+                if (originalTrack != null && userTrack == null) {
+                    originalAudioApplied = true
+                    if (!originalTrack.isSelected) {
+                        selectAudioTrack(effectiveSelected)
+                        // Auto choice, not a user preference: keep it from sticking to later titles.
+                        userPreferredAudioLanguage = null
+                    }
+                } else {
+                    selectAudioTrack(effectiveSelected)
+                }
             }
             _uiState.update {
                 it.copy(
@@ -3379,6 +3387,10 @@ class PlayerViewModel(
                 val existing = state.availableSubtitles
                 val merged = (existing + detectedSubs).distinctBy { it.label }
                 state.copy(availableSubtitles = merged)
+            }
+            if (!englishEmbeddedSubApplied && _uiState.value.selectedSubtitle.id == "off") {
+                englishEmbeddedSubApplied = true
+                detectedSubs.firstOrNull { isEnglishSubtitleLabel(it.language) }?.let { selectSubtitle(it) }
             }
         }
 
@@ -3866,6 +3878,9 @@ class PlayerViewModel(
             }
         }
 
+        // Explicit dubs lose to original-audio releases.
+        if (isDubbedSource(option)) score -= 400.0
+
         // 2. Match Confidence Tier
         val matchScore = src.matchScore
         if (matchScore >= 0.80) {
@@ -4229,9 +4244,6 @@ class PlayerViewModel(
             }
         }
 
-                isLoading = if (state.awaitingSourceSelection) true else state.isLoading,
-                isBuffering = if (state.awaitingSourceSelection) true else state.isBuffering,
-                awaitingSourceSelection = false,
         val defaultAutoQuality = VideoQualityOption(
             id = "auto",
             label = "Auto (Adaptive)",
@@ -4248,6 +4260,9 @@ class PlayerViewModel(
                 selectedServer = serverOption,
                 availableQualities = updatedQualities,
                 selectedQuality = keepQuality ?: defaultAutoQuality,
+                isLoading = if (state.awaitingSourceSelection) true else state.isLoading,
+                isBuffering = if (state.awaitingSourceSelection) true else state.isBuffering,
+                awaitingSourceSelection = false,
                 userError = null,
                 errorMessage = null
             )
@@ -4257,6 +4272,22 @@ class PlayerViewModel(
             source = serverOption.streamSource,
             subtitles = streamResult?.subtitles ?: emptyList(),
             seekToPosition = currentPos
+        )
+        updateMediaFormatInfo()
+        if (showFailoverNotice) {
+            _uiState.update {
+                it.copy(
+                    failoverNotice = FailoverNotice(
+                        serverName = serverOption.serverName,
+                        resolutionLabel = serverOption.resolutionLabel.ifBlank { "Auto" }
+                    )
+                )
+            }
+        } else if (isUserExplicit) {
+            showToast("Switched to ${serverOption.serverName}")
+        }
+    }
+
     /**
      * Leaves the pre-play source picker and starts the best-ranked source.
      * When [rememberChoice] is true, "Choose source before playing" is switched off for future plays.
@@ -4379,22 +4410,6 @@ class PlayerViewModel(
                 android.util.Log.w("PlayerViewModel", "downloadSource failed", e)
                 showToast("Download failed to start")
             }
-        }
-    }
-
-        )
-        updateMediaFormatInfo()
-        if (showFailoverNotice) {
-            _uiState.update {
-                it.copy(
-                    failoverNotice = FailoverNotice(
-                        serverName = serverOption.serverName,
-                        resolutionLabel = serverOption.resolutionLabel.ifBlank { "Auto" }
-                    )
-                )
-            }
-        } else {
-            showToast("Switched to ${serverOption.serverName}")
         }
     }
 
@@ -4846,7 +4861,7 @@ class PlayerViewModel(
         _uiState.update { it.copy(currentPositionMs = clamped, isScrubbing = false) }
         updateSubtitleForPosition(clamped)
         resetAutoHideTimer()
-        savePlaybackProgress(notifyCloud = false, triggerScrobble = false)
+        savePlaybackProgress(triggerScrobble = false)
     }
 
     fun seekRelative(deltaMs: Long) {
@@ -4992,7 +5007,7 @@ class PlayerViewModel(
     }
 
     fun playNextEpisode() {
-        savePlaybackProgress(notifyCloud = false, triggerScrobble = true)
+        savePlaybackProgress(triggerScrobble = true)
         val curSeason = _uiState.value.seasonNumber ?: 1
         val curEpisode = _uiState.value.episodeNumber ?: 1
         val eps = loadedEpisodes.ifEmpty { _uiState.value.availableEpisodes }
@@ -5011,7 +5026,7 @@ class PlayerViewModel(
     }
 
     fun playPrevEpisode() {
-        savePlaybackProgress(notifyCloud = false, triggerScrobble = true)
+        savePlaybackProgress(triggerScrobble = true)
         val curSeason = _uiState.value.seasonNumber ?: 1
         val curEpisode = _uiState.value.episodeNumber ?: 1
         val eps = loadedEpisodes.ifEmpty { _uiState.value.availableEpisodes }
@@ -5197,7 +5212,7 @@ class PlayerViewModel(
             setEpisodeSelectorOpen(false)
             return
         }
-        savePlaybackProgress(notifyCloud = false, triggerScrobble = true)
+        savePlaybackProgress(triggerScrobble = true)
         setEpisodeSelectorOpen(false)
         val mediaId = currentMediaId ?: return
         loadStream(
@@ -5491,7 +5506,7 @@ class PlayerViewModel(
                     val now = System.currentTimeMillis()
                     if (now - lastProgressSaveTimestamp >= 5000L && player.isPlaying && pos > 0L && deferred == null) {
                         lastProgressSaveTimestamp = now
-                        savePlaybackProgress(notifyCloud = false, triggerScrobble = false)
+                        savePlaybackProgress(triggerScrobble = false)
                     }
                 }
                 val currentSpeed = exoPlayer?.playbackParameters?.speed ?: 1.0f
@@ -5978,9 +5993,35 @@ class PlayerViewModel(
         }
     }
 
+    private fun isEnglishSubtitleLabel(label: String?): Boolean {
+        val l = label?.trim()?.lowercase() ?: return false
+        return l == "en" || l.startsWith("en-") || l.contains("eng")
+    }
+
+    private fun normalizeLangCode(code: String): String =
+        ExternalSubtitleEngine.iso6392ToBcp47(code).substringBefore('-')
+
+    /** ISO 639-1 code of the title's original language, or null when unknown. */
+    private fun originalLanguageCode(): String? {
+        val raw = currentOriginalLanguage?.takeIf { it.isNotBlank() }
+            ?: if (_uiState.value.mediaType == MediaType.ANIME) "ja" else null
+        return raw?.let { normalizeLangCode(it) }
+    }
+
+    private fun isDubbedAudioLabel(label: String?): Boolean =
+        label != null && Regex("""\b(dub|dubbed|dubbing)\b""", RegexOption.IGNORE_CASE).containsMatchIn(label)
+
+    /** True for sources that are explicitly a dub (release type or "dub"/"VF"/"latino" style tokens). */
+    private fun isDubbedSource(opt: ServerSourceOption): Boolean {
+        val src = opt.streamSource
+        if (src.releaseType == com.euthopiar.core.model.AudioReleaseType.DUB) return true
+        val text = listOfNotNull(opt.serverName, opt.label, src.description, src.language).joinToString(" ")
+        return Regex("""\b(dubbed|dub|vf|vff|truefrench|latino)\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+    }
+
     private suspend fun autoFetchExternalSubtitlesIfNeeded(title: String, season: Int?, episode: Int?) {
         if (!isExternalSubtitlesEnabled) return
-        if (_uiState.value.availableSubtitles.size > 1) return
+        if (_uiState.value.availableSubtitles.any { isEnglishSubtitleLabel(it.language ?: it.label) }) return
         try {
             val imdb = currentImdbId ?: Regex("""tt\d+""").find("${currentMediaId.orEmpty()} ${currentEpisodeData.orEmpty()}")?.value
             val curUrl = _uiState.value.selectedServer?.streamSource?.url
@@ -6019,7 +6060,7 @@ class PlayerViewModel(
                     withContext(Dispatchers.Main) {
                         val shouldAutoSelect = _uiState.value.selectedSubtitle.id == "off"
                         val autoSub = if (shouldAutoSelect) {
-                            newOptions.firstOrNull { it.language?.contains("eng", ignoreCase = true) == true } ?: newOptions.first()
+                            newOptions.firstOrNull { isEnglishSubtitleLabel(it.language ?: it.label) }
                         } else null
 
                         _uiState.update { state ->
@@ -6038,7 +6079,6 @@ class PlayerViewModel(
     }
 
     fun savePlaybackProgress(
-        notifyCloud: Boolean = false,
         triggerScrobble: Boolean = false,
         scrobbleAction: String? = null
     ): Job? {
@@ -6084,8 +6124,7 @@ class PlayerViewModel(
                 posterUrl = currentPosterUrl,
                 provider = currentProvider ?: _uiState.value.providerName,
                 mediaType = currentType.name,
-                episodeData = currentEpisodeData,
-                notifyCloud = notifyCloud
+                episodeData = currentEpisodeData
             )
         }
     }
@@ -6103,8 +6142,7 @@ class PlayerViewModel(
     }
 
     fun onExitPlayer() {
-        val saveJob = savePlaybackProgress(notifyCloud = false, triggerScrobble = true)
-        playbackSyncCoordinator.onPlaybackEndedOrExited(saveJob)
+        val saveJob = savePlaybackProgress(triggerScrobble = true)
         seekDebounceJob?.cancel()
         pendingSeekTargetMs = null
         pendingDeferredSeekMs = null
@@ -6265,6 +6303,9 @@ class PlayerViewModel(
                     m >= 0.65 -> 1
                     else -> 2
                 }
+            }.thenBy { opt ->
+                // Original-language releases always rank above explicit dubs.
+                if (isDubbedSource(opt)) 1 else 0
             }.thenBy { opt ->
                 val res = opt.resolutionLabel.lowercase()
                 when {

@@ -59,7 +59,6 @@ import com.euthopiar.ui.profile.ProfileGlassChip
 import com.euthopiar.ui.profile.ProfileGlassPill
 import com.euthopiar.ui.profile.ProfileManagementSheet
 import com.euthopiar.ui.profile.SettingsHairlineRow
-import com.euthopiar.ui.settings.components.GoogleCloudAccountCard
 import com.euthopiar.ui.settings.components.settingsPressable
 import com.euthopiar.ui.settings.models.SettingsCategory
 import com.euthopiar.ui.settings.models.SettingsPage
@@ -94,8 +93,6 @@ fun SettingsRootScreen(
     val tvConnectionState by tvManager.connectionState.collectAsState()
     val tvConnectedDevice by tvManager.connectedTv.collectAsState()
     val tvSavedDevice by tvManager.savedTv.collectAsState()
-    val giftManager = remember(context) { com.euthopiar.data.gifts.GiftManager.getInstance(context) }
-    val unopenedGiftsCount by giftManager.unopenedGiftsCount.collectAsState()
 
     val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
@@ -373,22 +370,6 @@ fun SettingsRootScreen(
                     }
                 }
 
-                // 3b. Google Cloud Sync Card
-                item(key = "google_cloud_sync_card") {
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = Dimens.spacing20)
-                            .padding(bottom = Dimens.spacing24)
-                            .gpuStaggeredEntrance(
-                                key = "google_cloud_sync_card",
-                                index = 1,
-                                revealedKeys = revealedKeys
-                            )
-                    ) {
-                        GoogleCloudAccountCard()
-                    }
-                }
-
                 // 4. Settings Groups
 
                 // Group 1: General
@@ -489,46 +470,6 @@ fun SettingsRootScreen(
                                     )
                                     onNavigateToPage(SettingsPage.Plugins.route)
                                 }
-                            )
-                        }
-                        SettingsRowHairline()
-                    }
-
-                    item(key = "row_gifts") {
-                        Box(
-                            modifier = Modifier.gpuStaggeredEntrance(
-                                key = "row_gifts",
-                                index = 6,
-                                revealedKeys = revealedKeys
-                            )
-                        ) {
-                            SettingsHairlineRow(
-                                title = SettingsPage.Gifts.title,
-                                subtitle = if (unopenedGiftsCount > 0) {
-                                    "$unopenedGiftsCount gift waiting to unwrap"
-                                } else {
-                                    SettingsPage.Gifts.subtitle
-                                },
-                                icon = SettingsPage.Gifts.icon,
-                                onClick = { onNavigateToPage(SettingsPage.Gifts.route) }
-                            )
-                        }
-                        SettingsRowHairline()
-                    }
-
-                    item(key = "row_supporters") {
-                        Box(
-                            modifier = Modifier.gpuStaggeredEntrance(
-                                key = "row_supporters",
-                                index = 6,
-                                revealedKeys = revealedKeys
-                            )
-                        ) {
-                            SettingsHairlineRow(
-                                title = SettingsPage.Supporters.title,
-                                subtitle = SettingsPage.Supporters.subtitle,
-                                icon = SettingsPage.Supporters.icon,
-                                onClick = { onNavigateToPage(SettingsPage.Supporters.route) }
                             )
                         }
                         SettingsRowHairline()

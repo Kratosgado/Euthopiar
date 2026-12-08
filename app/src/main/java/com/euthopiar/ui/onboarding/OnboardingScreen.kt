@@ -124,7 +124,6 @@ import com.euthopiar.data.profile.ProfileManager
 import com.euthopiar.data.profile.ProfileType
 import com.euthopiar.data.profile.defaultAvatarPresets
 import com.euthopiar.data.profile.hashPin
-import com.euthopiar.data.sync.supabase.SupabaseSyncManager
 import com.euthopiar.ui.icons.EuthopiarIcons
 import com.euthopiar.ui.profile.AvatarWithThinRing
 import com.euthopiar.ui.profile.DashedCircleButton
@@ -189,9 +188,6 @@ fun OnboardingScreen(
     // Current page: 0 = Welcome, 1 = Profile, 2 = Customize
     var currentPage by remember { mutableIntStateOf(0) }
     var previousPage by remember { mutableIntStateOf(0) }
-    val syncManager = remember { SupabaseSyncManager.getInstance(context) }
-    var isSigningInWithGoogle by remember { mutableStateOf(false) }
-    var googleSignInError by remember { mutableStateOf<String?>(null) }
 
     // Page 2: Profile Creation State
     var profileName by remember { mutableStateOf("") }
@@ -242,8 +238,6 @@ fun OnboardingScreen(
             preferencesRepository.setAmoledMode(isAmoledActive)
             preferencesRepository.setContentRegionPreset(selectedRegionPreset)
             TmdbBridge.activeRegionPreset = selectedRegionPreset
-
-            syncManager.scheduleSync(500L)
 
             onComplete()
             if (!reduceMotion) {
@@ -373,41 +367,8 @@ fun OnboardingScreen(
                         topRowPosters = postersState.topRowPosters,
                         bottomRowPosters = postersState.bottomRowPosters,
                         isLoading = postersState.isLoading,
-                        isSigningIn = isSigningInWithGoogle,
-                        signInError = googleSignInError,
-                        onGoogleSignIn = {
-                            val act = context as? Activity
-                            if (act != null) {
-                                googleSignInError = null
-                                isSigningInWithGoogle = true
-                                coroutineScope.launch {
-                                    val res = syncManager.signInWithGoogle(act)
-                                    isSigningInWithGoogle = false
-                                    if (res.isSuccess) {
-                                        val session = res.getOrThrow()
-                                        val restoredPrimary = profileManager.profiles.value.firstOrNull { it.id == "default_user" }
-                                        val restoredName = restoredPrimary?.name?.takeIf { it.isNotBlank() && it != "Primary" }
-                                            ?: session.displayName
-                                            ?: session.email?.substringBefore("@")
-                                            ?: "Primary"
-                                        profileName = restoredName
-                                        if (restoredPrimary != null) {
-                                            profileAvatarId = restoredPrimary.avatarId
-                                            profileRole = restoredPrimary.type
-                                            isKidsProfile = restoredPrimary.isKidsProfile
-                                            profilePinHash = restoredPrimary.pinHash
-                                        }
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        navigateToPage(1)
-                                    } else {
-                                        googleSignInError = res.exceptionOrNull()?.message ?: "Google sign-in failed"
-                                    }
-                                }
-                            }
-                        },
                         onGetStarted = {
                             executeDebounced {
-                                googleSignInError = null
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 navigateToPage(1)
                             }
@@ -470,7 +431,7 @@ fun OnboardingScreen(
 
 /**
  * PAGE 1: WELCOME
- * Full-bleed poster collage + crisp manifesto + Google / Guest actions.
+ * Full-bleed poster collage + crisp manifesto + Get started action.
  */
 @Composable
 private fun OnboardingPage1Welcome(
@@ -478,9 +439,6 @@ private fun OnboardingPage1Welcome(
     topRowPosters: List<ShowcasePosterItem> = ShowcaseRowTop,
     bottomRowPosters: List<ShowcasePosterItem> = ShowcaseRowBottom,
     isLoading: Boolean = false,
-    isSigningIn: Boolean = false,
-    signInError: String? = null,
-    onGoogleSignIn: () -> Unit = {},
     onGetStarted: () -> Unit,
 ) {
     val windowDims = rememberWindowDimensions()
@@ -548,26 +506,10 @@ private fun OnboardingPage1Welcome(
 
                     Spacer(modifier = Modifier.height(if (windowDims.isCompactHeight) Dimens.spacing16 else Dimens.spacing24))
 
-                    OnboardingGoogleSignInButton(
-                        isLoading = isSigningIn,
-                        onClick = onGoogleSignIn,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    if (!signInError.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(Dimens.spacing8))
-                        Text(
-                            text = signInError,
-                            style = AppGlassTypography.caption.copy(color = EuthopiarColors.DestructiveText),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-
                     Spacer(modifier = Modifier.height(Dimens.spacing12))
 
                     OnboardingWhitePillButton(
-                        text = "Continue as Guest",
+                        text = "Get started",
                         onClick = onGetStarted,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -621,26 +563,10 @@ private fun OnboardingPage1Welcome(
 
                 Spacer(modifier = Modifier.height(Dimens.spacing24))
 
-                OnboardingGoogleSignInButton(
-                    isLoading = isSigningIn,
-                    onClick = onGoogleSignIn,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (!signInError.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.height(Dimens.spacing8))
-                    Text(
-                        text = signInError,
-                        style = AppGlassTypography.caption.copy(color = EuthopiarColors.DestructiveText),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
                 Spacer(modifier = Modifier.height(Dimens.spacing12))
 
                 OnboardingWhitePillButton(
-                    text = "Continue as Guest",
+                    text = "Get started",
                     onClick = onGetStarted,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -2355,76 +2281,3 @@ private fun OnboardingLivePreviewCard(
     }
 }
 
-@Composable
-fun OnboardingGoogleSignInButton(
-    isLoading: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val haptic = LocalHapticFeedback.current
-    val reduceMotion = LocalReduceMotion.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) EuthopiarMotionTokens.PressScaleCard else 1f,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
-        label = "googleBtnScale"
-    )
-
-    Box(
-        modifier = modifier
-            .height(52.dp)
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clip(CircleShape)
-            .background(EuthopiarColors.SurfaceSubtle)
-            .border(
-                width = Dimens.HairlineWidth,
-                color = EuthopiarColors.HairlineBorder,
-                shape = CircleShape
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = !isLoading,
-                role = Role.Button
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onClick()
-            }
-            .padding(horizontal = Dimens.spacing16),
-        contentAlignment = Alignment.Center
-    ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(Dimens.iconM),
-                color = Color.White,
-                strokeWidth = Dimens.spacing2
-            )
-        } else {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_google_logo),
-                    contentDescription = "Google",
-                    modifier = Modifier.size(Dimens.iconM)
-                )
-                Spacer(modifier = Modifier.width(Dimens.spacing12))
-                Text(
-                    text = "Sign in with Google",
-                    style = AppTypography.labelLarge.copy(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        color = Color.White
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}

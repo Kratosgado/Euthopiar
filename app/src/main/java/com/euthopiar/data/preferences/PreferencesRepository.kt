@@ -6,7 +6,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.euthopiar.core.model.ContentRegionPreset
-import com.euthopiar.core.sync.supabase.SupabaseSession
 import com.euthopiar.ui.longpress.LongPressSheetStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -95,8 +94,8 @@ class PreferencesRepository private constructor(private val context: Context) {
     private object PreferencesKeys {
         val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
         val AUTO_PLAY_NEXT_EPISODE = booleanPreferencesKey("auto_play_next_episode")
-        val ASK_SOURCE_BEFORE_PLAY = booleanPreferencesKey("ask_source_before_play")
         val SEEK_INTERVAL_SECONDS = intPreferencesKey("seek_interval_seconds")
+        val ASK_SOURCE_BEFORE_PLAY = booleanPreferencesKey("ask_source_before_play")
         val SUBTITLE_SIZE_SP = intPreferencesKey("subtitle_size_sp")
         val SUBTITLE_BACKGROUND_ENABLED = booleanPreferencesKey("subtitle_background_enabled")
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
@@ -178,34 +177,6 @@ class PreferencesRepository private constructor(private val context: Context) {
         val LAST_APP_VERSION = stringPreferencesKey("last_app_version")
         val LAST_APP_VERSION_CODE = intPreferencesKey("last_app_version_code")
         val WALKTHROUGH_COMPLETED_VERSION = stringPreferencesKey("walkthrough_completed_version")
-
-        // 1.6 Supabase Cloud Sync
-        val SUPABASE_ACCESS_TOKEN = stringPreferencesKey("supabase_access_token")
-        val SUPABASE_REFRESH_TOKEN = stringPreferencesKey("supabase_refresh_token")
-        val SUPABASE_EXPIRES_IN = longPreferencesKey("supabase_expires_in")
-        val SUPABASE_EXPIRES_AT = longPreferencesKey("supabase_expires_at")
-        val SUPABASE_USER_ID = stringPreferencesKey("supabase_user_id")
-        val SUPABASE_USER_EMAIL = stringPreferencesKey("supabase_user_email")
-        val SUPABASE_USER_DISPLAY_NAME = stringPreferencesKey("supabase_user_display_name")
-        val SUPABASE_USER_AVATAR = stringPreferencesKey("supabase_user_avatar")
-        val SUPABASE_LAST_SYNC_TIMESTAMP = longPreferencesKey("supabase_last_sync_timestamp")
-        val SUPABASE_LAST_SYNCED_USER_ID = stringPreferencesKey("supabase_last_synced_user_id")
-        val SUPABASE_PLAYBACK_WATERMARK = stringPreferencesKey("supabase_playback_watermark")
-        val SUPABASE_WATCHLIST_WATERMARK = stringPreferencesKey("supabase_watchlist_watermark")
-        val SUPABASE_PLAYLISTS_WATERMARK = stringPreferencesKey("supabase_playlists_watermark")
-        val SUPABASE_ADDONS_WATERMARK = stringPreferencesKey("supabase_addons_watermark")
-        val SUPABASE_SYNC_ADDONS = booleanPreferencesKey("supabase_sync_addons")
-        val SUPABASE_PENDING_DELETED_ADDON_URLS = stringSetPreferencesKey("supabase_pending_deleted_addon_urls")
-        val SUPABASE_CLOUD_SYNC_ENABLED = booleanPreferencesKey("supabase_cloud_sync_enabled")
-        val SUPABASE_SYNC_PLAYBACK = booleanPreferencesKey("supabase_sync_playback")
-        val SUPABASE_SYNC_WATCHLIST = booleanPreferencesKey("supabase_sync_watchlist")
-        val SUPABASE_SYNC_PLAYLISTS = booleanPreferencesKey("supabase_sync_playlists")
-        val SUPABASE_SYNC_SETTINGS = booleanPreferencesKey("supabase_sync_settings")
-        val SUPABASE_LAST_PULL_TIMESTAMP = longPreferencesKey("supabase_last_pull_timestamp")
-        val SUPABASE_HASH_PROFILES = stringPreferencesKey("supabase_hash_profiles")
-        val SUPABASE_HASH_SETTINGS = stringPreferencesKey("supabase_hash_settings")
-        val SUPABASE_HASH_ADDONS = stringPreferencesKey("supabase_hash_addons")
-        val SUPABASE_HASH_PLAYLISTS = stringPreferencesKey("supabase_hash_playlists")
 
         // 1.7 Stream Source Policy & Smart Cache Management
         val P2P_STREAMS_ENABLED = booleanPreferencesKey("p2p_streams_enabled")
@@ -382,15 +353,6 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-    /** When true, the player waits for the user to pick a source instead of auto-starting the best one. */
-    val askSourceBeforePlay: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.ASK_SOURCE_BEFORE_PLAY] ?: false
-        }
-
             preferences[PreferencesKeys.LAST_CACHE_RECLAIMED_BYTES] ?: 0L
         }
         .distinctUntilChanged()
@@ -418,6 +380,15 @@ class PreferencesRepository private constructor(private val context: Context) {
         }
         .map { preferences ->
             preferences[PreferencesKeys.AUTO_PLAY_NEXT_EPISODE] ?: true
+        }
+
+    /** When true, the player waits for the user to pick a source instead of auto-starting the best one. */
+    val askSourceBeforePlay: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.ASK_SOURCE_BEFORE_PLAY] ?: false
         }
 
     val seekIntervalSeconds: Flow<Int> = context.preferencesDataStore.data
@@ -638,12 +609,6 @@ class PreferencesRepository private constructor(private val context: Context) {
         }
     }
 
-    suspend fun setAskSourceBeforePlay(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.ASK_SOURCE_BEFORE_PLAY] = enabled
-        }
-    }
-
     suspend fun clearRecentSearchesForProfile(profileId: String) {
         context.preferencesDataStore.edit { preferences ->
             val profileKey = stringPreferencesKey("recent_searches_csv_$profileId")
@@ -670,6 +635,12 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setAutoPlayNextEpisode(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.AUTO_PLAY_NEXT_EPISODE] = enabled
+        }
+    }
+
+    suspend fun setAskSourceBeforePlay(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.ASK_SOURCE_BEFORE_PLAY] = enabled
         }
     }
 
@@ -749,7 +720,6 @@ class PreferencesRepository private constructor(private val context: Context) {
             }
             preferences[PreferencesKeys.DISABLED_PLUGINS] = current
         }
-        runCatching { com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync() }
     }
 
     suspend fun setExtraContentEnabled(enabled: Boolean) {
@@ -1048,7 +1018,6 @@ class PreferencesRepository private constructor(private val context: Context) {
             }
             preferences[PreferencesKeys.MEDIA_REACTIONS] = current.entries.joinToString(";") { "${it.key}=${it.value}" }
         }
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
     }
 
     val reduceMotion: Flow<Boolean> = context.preferencesDataStore.data
@@ -1082,14 +1051,12 @@ class PreferencesRepository private constructor(private val context: Context) {
             val current = preferences[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] ?: emptySet()
             preferences[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] = if (hidden) current + clean else current - clean
         }
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
     }
 
     suspend fun resetHiddenDefaultAvatars() {
         context.preferencesDataStore.edit { preferences ->
             preferences.remove(PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS)
         }
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
     }
 
     val uiBlurEnabled: Flow<Boolean> = context.preferencesDataStore.data
@@ -1180,7 +1147,6 @@ class PreferencesRepository private constructor(private val context: Context) {
             val updated = if (mediaId in current) current - mediaId else current + mediaId
             preferences[PreferencesKeys.FAVORITE_MEDIA_IDS] = updated.joinToString(",")
         }
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
     }
 
     suspend fun setFavorite(mediaId: String, isFavorite: Boolean) {
@@ -1190,7 +1156,6 @@ class PreferencesRepository private constructor(private val context: Context) {
             val updated = if (isFavorite) current + mediaId else current - mediaId
             preferences[PreferencesKeys.FAVORITE_MEDIA_IDS] = updated.joinToString(",")
         }
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
     }
 
     suspend fun setFavoritesBatch(mediaIds: Collection<String>, isFavorite: Boolean) {
@@ -1201,7 +1166,6 @@ class PreferencesRepository private constructor(private val context: Context) {
             val updated = if (isFavorite) current + mediaIds else current - mediaIds
             preferences[PreferencesKeys.FAVORITE_MEDIA_IDS] = updated.joinToString(",")
         }
-        com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
     }
 
     val playbackBufferSizeMb: Flow<Int> = context.preferencesDataStore.data
@@ -1426,536 +1390,6 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setWalkthroughCompletedVersion(version: String) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.WALKTHROUGH_COMPLETED_VERSION] = version
-        }
-    }
-
-    val supabaseSession: Flow<SupabaseSession?> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            val token = preferences[PreferencesKeys.SUPABASE_ACCESS_TOKEN]
-            val refresh = preferences[PreferencesKeys.SUPABASE_REFRESH_TOKEN]
-            val userId = preferences[PreferencesKeys.SUPABASE_USER_ID]
-            if (token != null && refresh != null && userId != null) {
-                SupabaseSession(
-                    accessToken = token,
-                    refreshToken = refresh,
-                    expiresIn = preferences[PreferencesKeys.SUPABASE_EXPIRES_IN] ?: 3600L,
-                    expiresAtMs = preferences[PreferencesKeys.SUPABASE_EXPIRES_AT] ?: (System.currentTimeMillis() + 3600_000L),
-                    userId = userId,
-                    email = preferences[PreferencesKeys.SUPABASE_USER_EMAIL],
-                    displayName = preferences[PreferencesKeys.SUPABASE_USER_DISPLAY_NAME],
-                    avatarUrl = preferences[PreferencesKeys.SUPABASE_USER_AVATAR]
-                )
-            } else null
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseSession(session: SupabaseSession?) {
-        context.preferencesDataStore.edit { preferences ->
-            if (session != null) {
-                preferences[PreferencesKeys.SUPABASE_ACCESS_TOKEN] = session.accessToken
-                preferences[PreferencesKeys.SUPABASE_REFRESH_TOKEN] = session.refreshToken
-                preferences[PreferencesKeys.SUPABASE_EXPIRES_IN] = session.expiresIn
-                preferences[PreferencesKeys.SUPABASE_EXPIRES_AT] = session.expiresAtMs
-                preferences[PreferencesKeys.SUPABASE_USER_ID] = session.userId
-                val email = session.email
-                if (email != null) preferences[PreferencesKeys.SUPABASE_USER_EMAIL] = email else preferences.remove(PreferencesKeys.SUPABASE_USER_EMAIL)
-                val displayName = session.displayName
-                if (displayName != null) preferences[PreferencesKeys.SUPABASE_USER_DISPLAY_NAME] = displayName else preferences.remove(PreferencesKeys.SUPABASE_USER_DISPLAY_NAME)
-                val avatarUrl = session.avatarUrl
-                if (avatarUrl != null) preferences[PreferencesKeys.SUPABASE_USER_AVATAR] = avatarUrl else preferences.remove(PreferencesKeys.SUPABASE_USER_AVATAR)
-                preferences[PreferencesKeys.SUPABASE_LAST_SYNCED_USER_ID] = session.userId
-            } else {
-                preferences.remove(PreferencesKeys.SUPABASE_ACCESS_TOKEN)
-                preferences.remove(PreferencesKeys.SUPABASE_REFRESH_TOKEN)
-                preferences.remove(PreferencesKeys.SUPABASE_EXPIRES_IN)
-                preferences.remove(PreferencesKeys.SUPABASE_EXPIRES_AT)
-                preferences.remove(PreferencesKeys.SUPABASE_USER_ID)
-                preferences.remove(PreferencesKeys.SUPABASE_USER_EMAIL)
-                preferences.remove(PreferencesKeys.SUPABASE_USER_DISPLAY_NAME)
-                preferences.remove(PreferencesKeys.SUPABASE_USER_AVATAR)
-            }
-        }
-    }
-
-    suspend fun clearSupabaseSession() {
-        setSupabaseSession(null)
-        clearSupabaseSyncCache()
-    }
-
-    val supabaseLastPullTimestamp: Flow<Long> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_LAST_PULL_TIMESTAMP] ?: 0L
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseLastPullTimestamp(timestamp: Long) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_LAST_PULL_TIMESTAMP] = timestamp
-        }
-    }
-
-    val supabaseHashProfiles: Flow<String?> = context.preferencesDataStore.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[PreferencesKeys.SUPABASE_HASH_PROFILES] }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseHashProfiles(hash: String?) {
-        context.preferencesDataStore.edit { prefs ->
-            if (hash != null) prefs[PreferencesKeys.SUPABASE_HASH_PROFILES] = hash
-            else prefs.remove(PreferencesKeys.SUPABASE_HASH_PROFILES)
-        }
-    }
-
-    val supabaseHashSettings: Flow<String?> = context.preferencesDataStore.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[PreferencesKeys.SUPABASE_HASH_SETTINGS] }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseHashSettings(hash: String?) {
-        context.preferencesDataStore.edit { prefs ->
-            if (hash != null) prefs[PreferencesKeys.SUPABASE_HASH_SETTINGS] = hash
-            else prefs.remove(PreferencesKeys.SUPABASE_HASH_SETTINGS)
-        }
-    }
-
-    val supabaseHashAddons: Flow<String?> = context.preferencesDataStore.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[PreferencesKeys.SUPABASE_HASH_ADDONS] }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseHashAddons(hash: String?) {
-        context.preferencesDataStore.edit { prefs ->
-            if (hash != null) prefs[PreferencesKeys.SUPABASE_HASH_ADDONS] = hash
-            else prefs.remove(PreferencesKeys.SUPABASE_HASH_ADDONS)
-        }
-    }
-
-    val supabaseHashPlaylists: Flow<String?> = context.preferencesDataStore.data
-        .catch { if (it is IOException) emit(emptyPreferences()) else throw it }
-        .map { it[PreferencesKeys.SUPABASE_HASH_PLAYLISTS] }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseHashPlaylists(hash: String?) {
-        context.preferencesDataStore.edit { prefs ->
-            if (hash != null) prefs[PreferencesKeys.SUPABASE_HASH_PLAYLISTS] = hash
-            else prefs.remove(PreferencesKeys.SUPABASE_HASH_PLAYLISTS)
-        }
-    }
-
-    suspend fun clearSupabaseSyncCache() {
-        context.preferencesDataStore.edit { prefs ->
-            prefs.remove(PreferencesKeys.SUPABASE_LAST_PULL_TIMESTAMP)
-            prefs.remove(PreferencesKeys.SUPABASE_HASH_PROFILES)
-            prefs.remove(PreferencesKeys.SUPABASE_HASH_SETTINGS)
-            prefs.remove(PreferencesKeys.SUPABASE_HASH_ADDONS)
-            prefs.remove(PreferencesKeys.SUPABASE_HASH_PLAYLISTS)
-        }
-    }
-
-    val supabaseLastSyncTimestamp: Flow<Long> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_LAST_SYNC_TIMESTAMP] ?: 0L
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseLastSyncTimestamp(timestamp: Long) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_LAST_SYNC_TIMESTAMP] = timestamp
-        }
-    }
-
-    val supabaseCloudSyncEnabled: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_CLOUD_SYNC_ENABLED] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseCloudSyncEnabled(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_CLOUD_SYNC_ENABLED] = enabled
-        }
-    }
-
-    val supabaseLastSyncedUserId: Flow<String?> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_LAST_SYNCED_USER_ID]
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseLastSyncedUserId(userId: String?) {
-        context.preferencesDataStore.edit { preferences ->
-            if (userId != null) preferences[PreferencesKeys.SUPABASE_LAST_SYNCED_USER_ID] = userId else preferences.remove(PreferencesKeys.SUPABASE_LAST_SYNCED_USER_ID)
-        }
-    }
-
-    val supabasePlaybackWatermark: Flow<String?> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_PLAYBACK_WATERMARK]
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabasePlaybackWatermark(watermark: String?) {
-        context.preferencesDataStore.edit { preferences ->
-            if (watermark != null) preferences[PreferencesKeys.SUPABASE_PLAYBACK_WATERMARK] = watermark else preferences.remove(PreferencesKeys.SUPABASE_PLAYBACK_WATERMARK)
-        }
-    }
-
-    val supabaseWatchlistWatermark: Flow<String?> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_WATCHLIST_WATERMARK]
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseWatchlistWatermark(watermark: String?) {
-        context.preferencesDataStore.edit { preferences ->
-            if (watermark != null) preferences[PreferencesKeys.SUPABASE_WATCHLIST_WATERMARK] = watermark else preferences.remove(PreferencesKeys.SUPABASE_WATCHLIST_WATERMARK)
-        }
-    }
-
-    val supabasePlaylistsWatermark: Flow<String?> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_PLAYLISTS_WATERMARK]
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabasePlaylistsWatermark(watermark: String?) {
-        context.preferencesDataStore.edit { preferences ->
-            if (watermark != null) preferences[PreferencesKeys.SUPABASE_PLAYLISTS_WATERMARK] = watermark else preferences.remove(PreferencesKeys.SUPABASE_PLAYLISTS_WATERMARK)
-        }
-    }
-
-    val supabaseSyncPlayback: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_PLAYBACK] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseSyncPlayback(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_PLAYBACK] = enabled
-        }
-    }
-
-    val supabaseSyncWatchlist: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_WATCHLIST] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseSyncWatchlist(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_WATCHLIST] = enabled
-        }
-    }
-
-    val supabaseSyncPlaylists: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_PLAYLISTS] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseSyncPlaylists(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_PLAYLISTS] = enabled
-        }
-    }
-
-    val supabaseSyncSettings: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_SETTINGS] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseSyncSettings(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_SETTINGS] = enabled
-        }
-    }
-
-    val supabaseAddonsWatermark: Flow<String?> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_ADDONS_WATERMARK]
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseAddonsWatermark(watermark: String?) {
-        context.preferencesDataStore.edit { preferences ->
-            if (watermark != null) preferences[PreferencesKeys.SUPABASE_ADDONS_WATERMARK] = watermark else preferences.remove(PreferencesKeys.SUPABASE_ADDONS_WATERMARK)
-        }
-    }
-
-    val supabaseSyncAddons: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_ADDONS] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSupabaseSyncAddons(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUPABASE_SYNC_ADDONS] = enabled
-        }
-    }
-
-    val supabasePendingDeletedAddonUrls: Flow<Set<String>> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] ?: emptySet()
-        }
-        .distinctUntilChanged()
-
-    suspend fun addPendingDeletedAddonUrl(url: String, addonType: String? = null) {
-        val trimmed = url.trim()
-        if (trimmed.isBlank()) return
-        val norm = com.euthopiar.core.addons.AddonRepository.normalizeAddonUrl(trimmed)
-        val entry = if (!addonType.isNullOrBlank()) "$addonType|$trimmed" else trimmed
-        context.preferencesDataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] ?: emptySet()
-            val filtered = current.filterNot { existing ->
-                val rawUrl = existing.substringAfter('|', existing).trim()
-                rawUrl == trimmed || com.euthopiar.core.addons.AddonRepository.normalizeAddonUrl(rawUrl) == norm
-            }.toSet()
-            preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] = filtered + entry
-        }
-    }
-
-    suspend fun removePendingDeletedAddonUrl(url: String) {
-        val trimmed = url.trim()
-        if (trimmed.isBlank()) return
-        val norm = com.euthopiar.core.addons.AddonRepository.normalizeAddonUrl(trimmed)
-        context.preferencesDataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] ?: emptySet()
-            val filtered = current.filterNot { existing ->
-                val rawUrl = existing.substringAfter('|', existing).trim()
-                rawUrl == trimmed || com.euthopiar.core.addons.AddonRepository.normalizeAddonUrl(rawUrl) == norm
-            }.toSet()
-            preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] = filtered
-        }
-    }
-
-    suspend fun clearPendingDeletedAddonUrls(urls: Set<String>) {
-        if (urls.isEmpty()) return
-        context.preferencesDataStore.edit { preferences ->
-            val current = preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] ?: emptySet()
-            preferences[PreferencesKeys.SUPABASE_PENDING_DELETED_ADDON_URLS] = current - urls
-        }
-    }
-
-    suspend fun getAllSyncableSettings(): Map<String, String> {
-        val prefs = context.preferencesDataStore.data.first()
-        val result = mutableMapOf<String, String>()
-        prefs[PreferencesKeys.CARD_SCALE_MODE]?.let { result["card_scale_mode"] = it }
-        prefs[PreferencesKeys.NAVBAR_STYLE]?.let { result["navbar_style"] = it }
-        prefs[PreferencesKeys.TOP_10_STYLE]?.let { result["top_10_style"] = it }
-        prefs[PreferencesKeys.SECTION_LABEL_STYLE]?.let { result["section_label_style"] = it }
-        prefs[PreferencesKeys.LONG_PRESS_STYLE]?.let { result["long_press_style"] = it }
-        prefs[PreferencesKeys.CONTENT_REGION_PRESET]?.let { result["content_region_preset"] = it }
-        prefs[PreferencesKeys.AMOLED_MODE]?.let { result["amoled_mode"] = it.toString() }
-        val migratedV170 = prefs[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] == true
-        val effectiveUiBlur = resolveUiBlurEnabledPreference(
-            storedBlurEnabled = prefs[PreferencesKeys.UI_BLUR_ENABLED],
-            migratedToV170Default = migratedV170
-        )
-        result["ui_blur_enabled"] = effectiveUiBlur.toString()
-        val effectiveGlassStyle = resolveGlassStylePreference(
-            storedStyleId = prefs[PreferencesKeys.GLASS_STYLE],
-            migratedToV170Default = migratedV170
-        )
-        result["glass_style"] = effectiveGlassStyle.id
-        result["glass_style_default_epoch"] = LIQUID_GLASS_DEFAULT_EPOCH
-        prefs[PreferencesKeys.DEFAULT_QUALITY]?.let { result["default_quality"] = it }
-        prefs[PreferencesKeys.AUTO_PLAY_NEXT_EPISODE]?.let { result["auto_play_next_episode"] = it.toString() }
-        prefs[PreferencesKeys.SEEK_INTERVAL_SECONDS]?.let { result["seek_interval_seconds"] = it.toString() }
-        prefs[PreferencesKeys.AUTO_SKIP_INTRO]?.let { result["auto_skip_intro"] = it.toString() }
-        prefs[PreferencesKeys.SKIP_INTRO_DURATION_SECONDS]?.let { result["skip_intro_duration_seconds"] = it.toString() }
-        prefs[PreferencesKeys.SKIP_OUTRO_DURATION_SECONDS]?.let { result["skip_outro_duration_seconds"] = it.toString() }
-        prefs[PreferencesKeys.COUNTDOWN_NEXT_EPISODE_SECONDS]?.let { result["countdown_next_episode_seconds"] = it.toString() }
-        prefs[PreferencesKeys.SUBTITLE_SIZE_SP]?.let { result["subtitle_size_sp"] = it.toString() }
-        prefs[PreferencesKeys.SUBTITLE_COLOR]?.let { result["subtitle_color"] = it }
-        prefs[PreferencesKeys.SUBTITLE_OUTLINE]?.let { result["subtitle_outline"] = it.toString() }
-        prefs[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED]?.let { result["subtitle_background_enabled"] = it.toString() }
-        prefs[PreferencesKeys.EXTERNAL_SUBTITLES_ENABLED]?.let { result["external_subtitles_enabled"] = it.toString() }
-        prefs[PreferencesKeys.HARDWARE_ACCELERATION_ENABLED]?.let { result["hardware_acceleration_enabled"] = it.toString() }
-        prefs[PreferencesKeys.SMART_FAILOVER_ENABLED]?.let { result["smart_failover_enabled"] = it.toString() }
-        prefs[PreferencesKeys.AUDIO_PASSTHROUGH_ENABLED]?.let { result["audio_passthrough_enabled"] = it.toString() }
-        prefs[PreferencesKeys.WIFI_ONLY_DOWNLOADS]?.let { result["wifi_only_downloads"] = it.toString() }
-        prefs[PreferencesKeys.P2P_STREAMS_ENABLED]?.let { result["p2p_streams_enabled"] = it.toString() }
-        prefs[PreferencesKeys.AUTO_CACHE_CLEANUP_ENABLED]?.let { result["auto_cache_cleanup_enabled"] = it.toString() }
-        prefs[PreferencesKeys.MAX_CACHE_LIMIT_MB]?.let { result["max_cache_limit_mb"] = it.toString() }
-        prefs[PreferencesKeys.CACHE_RETENTION_DAYS]?.let { result["cache_retention_days"] = it.toString() }
-        prefs[PreferencesKeys.AUTO_CLEAR_P2P_ON_EXIT]?.let { result["auto_clear_p2p_on_exit"] = it.toString() }
-        prefs[PreferencesKeys.EXTRA_CONTENT_ENABLED]?.let { result["extra_content_enabled"] = it.toString() }
-        prefs[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS]?.let { result["search_plugins_and_addons"] = it.toString() }
-        prefs[PreferencesKeys.INCLUDE_ADULT_RESULTS]?.let { result["include_adult_results"] = it.toString() }
-        prefs[PreferencesKeys.REDUCE_MOTION]?.let { result["reduce_motion"] = it.toString() }
-        result["hidden_default_avatar_ids"] = (prefs[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] ?: emptySet()).sorted().joinToString(",")
-        result["favorite_media_ids"] = prefs[PreferencesKeys.FAVORITE_MEDIA_IDS] ?: ""
-        result["media_reactions"] = prefs[PreferencesKeys.MEDIA_REACTIONS] ?: ""
-        prefs[PreferencesKeys.ACTIVE_PROVIDER]?.let { if (it.isNotBlank()) result["active_provider"] = it }
-        prefs[PreferencesKeys.REPOSITORY_URLS]?.let { urls ->
-            if (urls.isNotEmpty()) result["repository_urls"] = urls.joinToString(",")
-        }
-        result["disabled_plugins"] = (prefs[PreferencesKeys.DISABLED_PLUGINS] ?: emptySet()).sorted().joinToString(",")
-        return result
-    }
-
-    suspend fun applySyncableSettings(
-        settings: Map<String, String>,
-        isInitialRestore: Boolean = false
-    ) {
-        context.preferencesDataStore.edit { prefs ->
-            settings["card_scale_mode"]?.let { prefs[PreferencesKeys.CARD_SCALE_MODE] = it }
-            settings["navbar_style"]?.let { prefs[PreferencesKeys.NAVBAR_STYLE] = it }
-            settings["top_10_style"]?.let { prefs[PreferencesKeys.TOP_10_STYLE] = it }
-            settings["section_label_style"]?.let { prefs[PreferencesKeys.SECTION_LABEL_STYLE] = it }
-            settings["long_press_style"]?.let { prefs[PreferencesKeys.LONG_PRESS_STYLE] = it }
-            settings["content_region_preset"]?.let { presetId ->
-                prefs[PreferencesKeys.CONTENT_REGION_PRESET] = presetId
-                com.euthopiar.core.util.TmdbBridge.activeRegionPreset = ContentRegionPreset.fromId(presetId)
-            }
-            settings["amoled_mode"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AMOLED_MODE] = it }
-            val resolvedSyncBlur = resolveSyncableUiBlurEnabled(
-                incomingBlurEnabled = settings["ui_blur_enabled"]?.toBooleanStrictOrNull(),
-                incomingEpoch = settings["glass_style_default_epoch"]
-            )
-            if (resolvedSyncBlur != null) {
-                prefs[PreferencesKeys.UI_BLUR_ENABLED] = resolvedSyncBlur
-            }
-            val resolvedSyncGlass = resolveSyncableGlassStyle(
-                incomingStyleId = settings["glass_style"],
-                incomingEpoch = settings["glass_style_default_epoch"]
-            )
-            if (resolvedSyncGlass != null) {
-                prefs[PreferencesKeys.GLASS_STYLE] = resolvedSyncGlass.id
-                prefs[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
-            }
-            settings["default_quality"]?.let { prefs[PreferencesKeys.DEFAULT_QUALITY] = it }
-            settings["auto_play_next_episode"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUTO_PLAY_NEXT_EPISODE] = it }
-            settings["seek_interval_seconds"]?.toIntOrNull()?.let { prefs[PreferencesKeys.SEEK_INTERVAL_SECONDS] = it }
-            settings["auto_skip_intro"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUTO_SKIP_INTRO] = it }
-            settings["skip_intro_duration_seconds"]?.toIntOrNull()?.let { prefs[PreferencesKeys.SKIP_INTRO_DURATION_SECONDS] = it }
-            settings["skip_outro_duration_seconds"]?.toIntOrNull()?.let { prefs[PreferencesKeys.SKIP_OUTRO_DURATION_SECONDS] = it }
-            settings["countdown_next_episode_seconds"]?.toIntOrNull()?.let { prefs[PreferencesKeys.COUNTDOWN_NEXT_EPISODE_SECONDS] = it }
-            settings["subtitle_size_sp"]?.toIntOrNull()?.let { prefs[PreferencesKeys.SUBTITLE_SIZE_SP] = it }
-            settings["subtitle_color"]?.let { prefs[PreferencesKeys.SUBTITLE_COLOR] = it }
-            settings["subtitle_outline"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.SUBTITLE_OUTLINE] = it }
-            settings["subtitle_background_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED] = it }
-            settings["external_subtitles_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.EXTERNAL_SUBTITLES_ENABLED] = it }
-            settings["hardware_acceleration_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.HARDWARE_ACCELERATION_ENABLED] = it }
-            settings["smart_failover_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.SMART_FAILOVER_ENABLED] = it }
-            settings["audio_passthrough_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUDIO_PASSTHROUGH_ENABLED] = it }
-            settings["wifi_only_downloads"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.WIFI_ONLY_DOWNLOADS] = it }
-            settings["p2p_streams_enabled"]?.toBooleanStrictOrNull()?.let { enabled ->
-                prefs[PreferencesKeys.P2P_STREAMS_ENABLED] = enabled
-                com.euthopiar.core.p2p.P2pSettingsRepository.ensureLoaded()
-                com.euthopiar.core.p2p.P2pSettingsRepository.setP2pEnabled(enabled)
-            }
-            settings["auto_cache_cleanup_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUTO_CACHE_CLEANUP_ENABLED] = it }
-            settings["max_cache_limit_mb"]?.toIntOrNull()?.let { prefs[PreferencesKeys.MAX_CACHE_LIMIT_MB] = it.coerceIn(250, 2048) }
-            settings["cache_retention_days"]?.toIntOrNull()?.let { prefs[PreferencesKeys.CACHE_RETENTION_DAYS] = it.coerceIn(1, 90) }
-            settings["auto_clear_p2p_on_exit"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.AUTO_CLEAR_P2P_ON_EXIT] = it }
-            settings["extra_content_enabled"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.EXTRA_CONTENT_ENABLED] = it }
-            settings["search_plugins_and_addons"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS] = it }
-            settings["include_adult_results"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.INCLUDE_ADULT_RESULTS] = it }
-            settings["reduce_motion"]?.toBooleanStrictOrNull()?.let { prefs[PreferencesKeys.REDUCE_MOTION] = it }
-
-            settings["favorite_media_ids"]?.let { remoteFavsRaw ->
-                if (isInitialRestore) {
-                    val localFavsRaw = prefs[PreferencesKeys.FAVORITE_MEDIA_IDS] ?: ""
-                    val mergedFavs = (localFavsRaw.split(",") + remoteFavsRaw.split(","))
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .toSet()
-                    prefs[PreferencesKeys.FAVORITE_MEDIA_IDS] = mergedFavs.joinToString(",")
-                } else {
-                    prefs[PreferencesKeys.FAVORITE_MEDIA_IDS] = remoteFavsRaw
-                }
-            }
-
-            settings["media_reactions"]?.let { remoteReactions ->
-                if (isInitialRestore) {
-                    if (remoteReactions.isNotBlank()) {
-                        val localRaw = prefs[PreferencesKeys.MEDIA_REACTIONS] ?: ""
-                        val mergedMap = mutableMapOf<String, String>()
-                        localRaw.split(";").forEach { entry ->
-                            val parts = entry.split("=")
-                            if (parts.size == 2 && parts[0].isNotBlank()) mergedMap[parts[0]] = parts[1]
-                        }
-                        remoteReactions.split(";").forEach { entry ->
-                            val parts = entry.split("=")
-                            if (parts.size == 2 && parts[0].isNotBlank()) mergedMap[parts[0]] = parts[1]
-                        }
-                        prefs[PreferencesKeys.MEDIA_REACTIONS] = mergedMap.entries.joinToString(";") { "${it.key}=${it.value}" }
-                    }
-                } else {
-                    prefs[PreferencesKeys.MEDIA_REACTIONS] = remoteReactions
-                }
-            }
-
-            settings["active_provider"]?.let { if (it.isNotBlank()) prefs[PreferencesKeys.ACTIVE_PROVIDER] = it }
-
-            if (isInitialRestore) {
-                settings["repository_urls"]?.let { remoteUrlsCsv ->
-                    val remoteUrls = remoteUrlsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                    if (remoteUrls.isNotEmpty()) {
-                        val currentUrls = prefs[PreferencesKeys.REPOSITORY_URLS] ?: emptySet()
-                        prefs[PreferencesKeys.REPOSITORY_URLS] = currentUrls + remoteUrls
-                    }
-                }
-            }
-
-            settings["disabled_plugins"]?.let { remoteDisabledCsv ->
-                val remoteDisabled = remoteDisabledCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                prefs[PreferencesKeys.DISABLED_PLUGINS] = remoteDisabled
-            }
-
-            settings["hidden_default_avatar_ids"]?.let { hiddenCsv ->
-                val hiddenIds = hiddenCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                prefs[PreferencesKeys.HIDDEN_DEFAULT_AVATAR_IDS] = hiddenIds
-            }
         }
     }
 

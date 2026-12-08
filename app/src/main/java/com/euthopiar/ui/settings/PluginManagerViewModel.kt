@@ -13,7 +13,6 @@ import com.euthopiar.core.js.network.httpRequestRaw
 import com.euthopiar.core.model.PluginManifest
 import com.euthopiar.core.registry.PluginRegistry
 import com.euthopiar.data.preferences.PreferencesRepository
-import com.euthopiar.data.sync.supabase.SupabaseSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -395,9 +394,7 @@ class PluginManagerViewModel(
                 val count = pluginService.installAllFromRepo(trimmed)
                 if (count >= 0) {
                     preferencesRepository.addRepositoryUrl(trimmed)
-                    preferencesRepository.removePendingDeletedAddonUrl(trimmed)
                     loadPlugins()
-                    SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
                     withContext(Dispatchers.Main) {
                         onResult(true, "Installed $count plugins from repository")
                     }
@@ -438,9 +435,7 @@ class PluginManagerViewModel(
     fun removeRepository(url: String) {
         viewModelScope.launch {
             pluginService.removeRepository(url)
-            preferencesRepository.addPendingDeletedAddonUrl(url, "js_repo")
             loadPlugins()
-            SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
         }
     }
 
@@ -448,8 +443,6 @@ class PluginManagerViewModel(
         viewModelScope.launch {
             val res = addonRepository.installAddon(url)
             if (res.isSuccess) {
-                preferencesRepository.removePendingDeletedAddonUrl(url)
-                SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
             }
             withContext(Dispatchers.Main) {
                 if (res.isSuccess) {
@@ -464,8 +457,6 @@ class PluginManagerViewModel(
     fun removeAddon(manifestUrl: String) {
         viewModelScope.launch {
             addonRepository.removeAddon(manifestUrl)
-            preferencesRepository.addPendingDeletedAddonUrl(manifestUrl, "stremio")
-            SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
         }
     }
 

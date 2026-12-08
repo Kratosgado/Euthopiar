@@ -23,7 +23,6 @@ import com.euthopiar.data.profile.ProfileManager
 import com.euthopiar.data.repository.Playlist
 import com.euthopiar.data.repository.PlaylistItem
 import com.euthopiar.data.repository.PlaylistRepository
-import com.euthopiar.data.sync.supabase.SupabaseSyncManager
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,7 +47,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Unified MediaSyncManager orchestrating full two-way synchronization across Trakt.tv and Simkl.
  *
- * Coordinated with [SupabaseSyncManager] via [SyncCoordinator.dataMutex] and respects
+ * Serialized through [SyncCoordinator.dataMutex] and respects
  * [TrackerReconciliationPolicy] so deletions, dismissals, profile isolation, and single-flight
  * OAuth token refreshes behave safely under concurrent user activity.
  */
@@ -542,17 +541,6 @@ class MediaSyncManager private constructor(
             return@withContext Result.success(Unit)
         }
 
-        if (SyncCoordinator.isGoogleInitialRestoreActive.get()) {
-            if (!force) {
-                return@withContext Result.success(Unit)
-            }
-            withTimeoutOrNull(15_000L) {
-                while (SyncCoordinator.isGoogleInitialRestoreActive.get()) {
-                    delay(200L)
-                }
-            }
-        }
-
         if (syncMutex.isLocked) {
             enqueuePendingTarget(target)
             return@withContext Result.success(Unit)
@@ -676,11 +664,6 @@ class MediaSyncManager private constructor(
                     }
 
                     repairMissingLocalPosters(syncProfileId)
-                }
-
-                // Trigger Google Cloud sync AFTER releasing dataMutex if trackers modified local data
-                if (didMutateLocal) {
-                    SupabaseSyncManager.getInstance(context).scheduleSync(1500L)
                 }
 
                 val timestamp = System.currentTimeMillis()
@@ -2441,9 +2424,6 @@ class MediaSyncManager private constructor(
                     if (traktToken.isNotBlank() && traktListsEnabled && isTraktSessionStillValid(traktGen)) {
                         val didMutate = SyncCoordinator.dataMutex.withLock {
                             syncTraktListsInternal(traktToken, currentProfileId(), traktGen).didMutateLocal
-                        }
-                        if (didMutate) {
-                            SupabaseSyncManager.getInstance(context).scheduleSync(1500L)
                         }
                     }
                 }

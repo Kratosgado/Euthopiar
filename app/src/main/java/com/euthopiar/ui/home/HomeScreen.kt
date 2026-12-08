@@ -106,7 +106,6 @@ fun HomeScreen(
     onContinueWatchingClick: ((com.euthopiar.data.local.PlaybackHistoryEntity) -> Unit)? = null,
     onPlayHero: ((MediaItem, com.euthopiar.data.local.PlaybackHistoryEntity?) -> Unit)? = null,
     onNavigateToPluginManager: (() -> Unit)? = null,
-    onOpenGiftBox: (() -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(),
     registry: PluginRegistry = PluginRegistry.Default,
     liquidBackdropController: LiquidBackdropController? = null,
@@ -850,14 +849,6 @@ fun HomeScreen(
                     onOpenUpdatePopup = { _, _ -> showUpdateDialog = true },
                     onDismiss = { updateManager.dismissBannerForSession() }
                 )
-            }
-            if (onOpenGiftBox != null) {
-                Box(modifier = Modifier.adaptiveHorizontalSafePadding()) {
-                    com.euthopiar.ui.gifts.HomeGiftBanner(
-                        onOpenGiftBox = onOpenGiftBox,
-                        hazeState = if (isPreviewActive) null else homeHazeState
-                    )
-                }
             }
         }
 

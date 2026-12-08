@@ -19,12 +19,8 @@ class LibraryRepository(
     private val watchlistDao: WatchlistDao,
     private val playbackHistoryDao: PlaybackHistoryDao,
     private val profileManager: ProfileManager? = null,
-    private val syncManagerProvider: (() -> com.euthopiar.data.sync.MediaSyncManager)? = null,
-    private val supabaseSyncManagerProvider: (() -> com.euthopiar.data.sync.supabase.SupabaseSyncManager)? = null
+    private val syncManagerProvider: (() -> com.euthopiar.data.sync.MediaSyncManager)? = null
 ) {
-    private fun notifyCloudSync() {
-        supabaseSyncManagerProvider?.invoke()?.scheduleSync()
-    }
     private fun currentProfileId(): String = profileManager?.activeProfile?.value?.id ?: "default_user"
 
     private suspend fun nextWatchlistTs(mediaId: String, profileId: String, now: Long): Long {
@@ -118,7 +114,6 @@ class LibraryRepository(
             val isTv = mediaDetail.type.name.contains("TV", ignoreCase = true) || mediaDetail.type.name.contains("ANIME", ignoreCase = true)
             syncManagerProvider?.invoke()?.notifyMediaCompleted(mediaDetail.id, mediaDetail.title, isTv)
         }
-        notifyCloudSync()
     }
 
     suspend fun setWatchlistStatus(item: MediaItem, status: String) {
@@ -152,7 +147,6 @@ class LibraryRepository(
             val isTv = item.type.name.contains("TV", ignoreCase = true) || item.type.name.contains("ANIME", ignoreCase = true)
             syncManagerProvider?.invoke()?.notifyMediaCompleted(item.id, item.title, isTv)
         }
-        notifyCloudSync()
     }
 
     suspend fun toggleWatchlist(item: MediaItem): Boolean {
@@ -163,7 +157,6 @@ class LibraryRepository(
             watchlistDao.softDelete(item.id, profileId, now)
             val isTv = item.type.name.contains("TV", ignoreCase = true) || item.type.name.contains("ANIME", ignoreCase = true)
             syncManagerProvider?.invoke()?.notifyWatchlistRemoved(item.id, item.title, isTv)
-            notifyCloudSync()
             false
         } else {
             val ts = nextWatchlistTs(item.id, profileId, now)
@@ -184,7 +177,6 @@ class LibraryRepository(
             )
             watchlistDao.insert(entity)
             syncManagerProvider?.invoke()?.notifyWatchlistAdded(item)
-            notifyCloudSync()
             true
         }
     }
@@ -197,7 +189,6 @@ class LibraryRepository(
             watchlistDao.softDelete(mediaDetail.id, profileId, now)
             val isTv = mediaDetail.type.name.contains("TV", ignoreCase = true) || mediaDetail.type.name.contains("ANIME", ignoreCase = true)
             syncManagerProvider?.invoke()?.notifyWatchlistRemoved(mediaDetail.id, mediaDetail.title, isTv)
-            notifyCloudSync()
             false
         } else {
             val ts = nextWatchlistTs(mediaDetail.id, profileId, now)
@@ -218,7 +209,6 @@ class LibraryRepository(
             )
             watchlistDao.insert(entity)
             syncManagerProvider?.invoke()?.notifyWatchlistAdded(mediaDetail)
-            notifyCloudSync()
             true
         }
     }
@@ -233,7 +223,6 @@ class LibraryRepository(
             title = existing?.title,
             isTv = com.euthopiar.data.sync.TrackerReconciliationPolicy.isTvMediaType(existing?.mediaType)
         )
-        notifyCloudSync()
     }
 
     suspend fun removeFromWatchlistBatch(mediaIds: List<String>) {
@@ -253,7 +242,6 @@ class LibraryRepository(
                 .ifEmpty { mediaIds.map { Triple(it, null, false) } }
             watchlistDao.softDeleteBatch(mediaIds, profileId, now)
             syncManagerProvider?.invoke()?.notifyWatchlistRemovedBatch(removedMeta)
-            notifyCloudSync()
         }
     }
 
@@ -264,7 +252,6 @@ class LibraryRepository(
             val ts = nextWatchlistTs(item.mediaId, profileId, now)
             watchlistDao.insert(item.copy(profileId = profileId, isDeleted = false, isDirty = true, clientUpdatedAtMs = ts))
         }
-        notifyCloudSync()
     }
 
     suspend fun insertPlaybackHistoryBatch(items: List<PlaybackHistoryEntity>) {
@@ -288,7 +275,6 @@ class LibraryRepository(
             )
         }
         playbackHistoryDao.upsertBatch(scoped)
-        notifyCloudSync()
     }
 
     suspend fun addToWatchlist(
@@ -320,7 +306,6 @@ class LibraryRepository(
             clientUpdatedAtMs = ts
         )
         watchlistDao.insert(entity)
-        notifyCloudSync()
     }
 
     suspend fun updatePlaybackProgress(
@@ -333,8 +318,7 @@ class LibraryRepository(
         posterUrl: String?,
         provider: String? = null,
         mediaType: String? = null,
-        episodeData: String? = null,
-        notifyCloud: Boolean = true
+        episodeData: String? = null
     ) {
         val season = episodeItem?.seasonNumber
         val episode = episodeItem?.episodeNumber
@@ -352,8 +336,7 @@ class LibraryRepository(
             posterUrl = posterUrl,
             provider = provider,
             mediaType = mediaType,
-            episodeData = episodeData,
-            notifyCloud = notifyCloud
+            episodeData = episodeData
         )
     }
 
@@ -369,8 +352,7 @@ class LibraryRepository(
         posterUrl: String?,
         provider: String? = null,
         mediaType: String? = null,
-        episodeData: String? = null,
-        notifyCloud: Boolean = true
+        episodeData: String? = null
     ) {
         updatePlaybackProgressInternal(
             mediaId = mediaId,
@@ -384,8 +366,7 @@ class LibraryRepository(
             posterUrl = posterUrl,
             provider = provider,
             mediaType = mediaType,
-            episodeData = episodeData,
-            notifyCloud = notifyCloud
+            episodeData = episodeData
         )
     }
 
@@ -401,8 +382,7 @@ class LibraryRepository(
         posterUrl: String?,
         provider: String? = null,
         mediaType: String? = null,
-        episodeData: String? = null,
-        notifyCloud: Boolean = true
+        episodeData: String? = null
     ) {
         val profileId = currentProfileId()
         val id = PlaybackHistoryEntity.buildId(provider, mediaId, seasonNumber, episodeNumber, profileId)
@@ -460,9 +440,6 @@ class LibraryRepository(
         )
 
         playbackHistoryDao.upsert(entity)
-        if (notifyCloud) {
-            notifyCloudSync()
-        }
 
         // Synchronize Watchlist status if this media is bookmarked (never auto-complete whole TV series on one episode)
         if (watchlistDao.countWatchlist(mediaId, profileId) > 0) {
@@ -474,7 +451,6 @@ class LibraryRepository(
     suspend fun updateWatchlistStatus(mediaId: String, status: String) {
         val now = System.currentTimeMillis()
         watchlistDao.updateStatus(mediaId, status, currentProfileId(), now)
-        notifyCloudSync()
     }
 
     suspend fun getPlaybackProgress(
@@ -507,34 +483,29 @@ class LibraryRepository(
     suspend fun dismissFromContinueWatching(id: String) {
         val now = System.currentTimeMillis()
         playbackHistoryDao.dismissFromContinueWatching(id, now)
-        notifyCloudSync()
     }
 
     suspend fun dismissBatchFromContinueWatching(ids: List<String>) {
         if (ids.isNotEmpty()) {
             val now = System.currentTimeMillis()
             playbackHistoryDao.dismissBatchFromContinueWatching(ids, now)
-            notifyCloudSync()
         }
     }
 
     suspend fun clearContinueWatching(provider: String? = null) {
         val now = System.currentTimeMillis()
         playbackHistoryDao.clearContinueWatching(provider, currentProfileId(), now)
-        notifyCloudSync()
     }
 
     suspend fun removeFromHistory(id: String) {
         val now = System.currentTimeMillis()
         playbackHistoryDao.softDelete(id, now)
-        notifyCloudSync()
     }
 
     suspend fun removeFromHistoryBatch(ids: List<String>) {
         if (ids.isNotEmpty()) {
             val now = System.currentTimeMillis()
             playbackHistoryDao.softDeleteBatch(ids, now)
-            notifyCloudSync()
         }
     }
 
@@ -542,7 +513,6 @@ class LibraryRepository(
         if (mediaIds.isNotEmpty()) {
             val now = System.currentTimeMillis()
             playbackHistoryDao.softDeleteBatchByMediaId(mediaIds, currentProfileId(), now)
-            notifyCloudSync()
         }
     }
 
@@ -565,21 +535,18 @@ class LibraryRepository(
                 watchlistDao.updateStatus(existing.mediaId, "COMPLETED", profileId, now)
             }
             syncManagerProvider?.invoke()?.notifyMediaCompleted(existing.mediaId, existing.title, existing.seasonNumber != null, existing.seasonNumber, existing.episodeNumber)
-            notifyCloudSync()
         } else {
             // Check if it's a mediaId in watchlist directly
             if (watchlistDao.countWatchlist(id, profileId) > 0) {
                 watchlistDao.updateStatus(id, "COMPLETED", profileId, now)
             }
             syncManagerProvider?.invoke()?.notifyMediaCompleted(id, "", false)
-            notifyCloudSync()
         }
     }
 
     suspend fun clearHistory() {
         val now = System.currentTimeMillis()
         playbackHistoryDao.softClearHistory(currentProfileId(), now)
-        notifyCloudSync()
     }
 
     companion object {
@@ -596,8 +563,7 @@ class LibraryRepository(
                         db.watchlistDao(),
                         db.playbackHistoryDao(),
                         profileMgr,
-                        syncManagerProvider = { com.euthopiar.data.sync.MediaSyncManager.getInstance(appContext) },
-                        supabaseSyncManagerProvider = { com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(appContext) }
+                        syncManagerProvider = { com.euthopiar.data.sync.MediaSyncManager.getInstance(appContext) }
                     ).also { instance = it }
                 }
             }

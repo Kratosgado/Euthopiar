@@ -32,12 +32,6 @@
 -keep @androidx.room.Entity class com.euthopiar.** { *; }
 -keep @androidx.room.Dao interface com.euthopiar.** { *; }
 
-# Keep Google Credentials / Play Services Identity flows cleanly under R8 minification
--keep class androidx.credentials.** { *; }
--keep class com.google.android.libraries.identity.googleid.** { *; }
--keep class com.google.android.gms.auth.api.** { *; }
--keep class com.google.android.gms.common.** { *; }
--keep class com.google.android.gms.tasks.** { *; }
 
 # Suppress benign OkHttp / Conscrypt /BouncyCastle / JSR-305 warnings
 -dontwarn org.conscrypt.**

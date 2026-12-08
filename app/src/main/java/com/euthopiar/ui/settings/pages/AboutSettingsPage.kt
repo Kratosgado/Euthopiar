@@ -75,8 +75,7 @@ import com.euthopiar.ui.theme.tabularNumbers
 fun AboutSettingsPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onNavigateToUpdates: (() -> Unit)? = null,
-    onNavigateToSupporters: (() -> Unit)? = null
+    onNavigateToUpdates: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val reduceMotion = LocalReduceMotion.current
@@ -211,21 +210,6 @@ fun AboutSettingsPage(
             }
         )
 
-        if (onNavigateToSupporters != null) {
-            OpenSettingsRow(
-                title = "BMAC Supporters Wall",
-                subtitle = "Members and donators supporting Euthopiar",
-                onClick = onNavigateToSupporters,
-                trailingContent = {
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = SettingsTokens.TextWhite42,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            )
-        }
 
         OpenSettingsRow(
             title = "Application Updates",

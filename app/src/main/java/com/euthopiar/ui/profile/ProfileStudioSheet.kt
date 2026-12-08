@@ -925,49 +925,6 @@ fun ProfileStudioSheet(
                                 )
                             }
 
-                            val previewEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
-                            if (!previewEntitlements.hasAnyCosmetics && com.euthopiar.core.BuildConfig.IS_SIDELOAD_BUILD) {
-                                Spacer(modifier = Modifier.height(Dimens.spacing20))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Pixel Art Scenes & Collector Avatars",
-                                        style = AppGlassTypography.sectionLabel
-                                    )
-                                    Text(
-                                        text = "Supporter Perks",
-                                        style = AppGlassTypography.caption.copy(
-                                            fontSize = 11.sp,
-                                            color = EuthopiarColors.TextWhite45
-                                        )
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(Dimens.spacing8))
-                                HairlineDivider()
-                                Spacer(modifier = Modifier.height(Dimens.spacing12))
-                                com.euthopiar.ui.gifts.SupporterCosmeticsPreviewCard(
-                                    claimButtonLabel = "Gift Box",
-                                    previewProfileName = name.ifBlank { existingProfile?.name ?: "Your Profile" },
-                                    onViewSupportersClick = {
-                                        animateDismiss {
-                                            com.euthopiar.data.gifts.GiftManager
-                                                .getInstance(context)
-                                                .requestOpenSupportersWall()
-                                        }
-                                    },
-                                    onClaimOrTransferClick = {
-                                        animateDismiss {
-                                            com.euthopiar.data.gifts.GiftManager
-                                                .getInstance(context)
-                                                .requestOpenGiftBox(null)
-                                        }
-                                    }
-                                )
-                            }
-
                             Spacer(modifier = Modifier.height(Dimens.spacing24))
 
                             // 4. Profile Name Section

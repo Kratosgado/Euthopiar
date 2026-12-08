@@ -93,8 +93,8 @@ Search movies, series & anime, then slice results by **type, genre and year**. F
 ### 🎞️ Rich Details & Trailer Cinema
 **IMDb** and **Rotten Tomatoes** ratings, full cast & crew, and instant zero-overlay native ExoPlayer trailer preview with letterbox zoom.
 
-### ☁️ Google Cloud, Trakt.tv & Simkl Sync
-One-tap Google Cloud Account sync (playback, watchlist, playlists & settings) plus two-way Trakt.tv & Simkl scrobbling across all your devices.
+### ☁️ Trakt.tv & Simkl Sync
+Two-way Trakt.tv & Simkl scrobbling and watchlist sync.
 
 ### 📥 Downloads & Offline Mode
 Save titles and watch **offline**. Planes, trains, dead zones, no problem.
@@ -215,7 +215,6 @@ cd Euthopiar
 - [x] ☁️ Trakt.tv & Simkl two-way cloud sync & scrobbling
 - [x] 🎬 Native zero-overlay trailer cinema player
 - [x] 🎨 High-craft Lucide vector design system & Material You monochrome icon
-- [x] 🔑 One-tap Google Cloud Account & real-time cross-device sync
 - [x] 📐 Dynamic 3-tier card scaling & inline IMDb rating badges
 - [x] 📺 **Android TV app** — Released! ([TheARCreactorGUY/EuthopiarTV](https://github.com/TheARCreactorGUY/EuthopiarTV))
 - [x] 📲 **Mobile ↔ Android TV Companion** (Smart Hybrid Handoff, Live D-Pad Remote, Phone Keyboard & Config Push)

@@ -79,20 +79,6 @@ enum class SettingsPage(
         category = SettingsCategory.Ecosystem,
         icon = androidx.compose.material.icons.Icons.Outlined.Tv
     ),
-    Gifts(
-        route = "settings/gifts",
-        title = "Creator Gift Box",
-        subtitle = "Unwrap drops, redeem codes & equip pixel art",
-        category = SettingsCategory.Ecosystem,
-        icon = androidx.compose.material.icons.Icons.Outlined.CardGiftcard
-    ),
-    Supporters(
-        route = "settings/supporters",
-        title = "BMAC Supporters",
-        subtitle = "Members & donators supporting Euthopiar",
-        category = SettingsCategory.Ecosystem,
-        icon = androidx.compose.material.icons.Icons.Outlined.Coffee
-    ),
     Storage(
         route = "settings/storage",
         title = "Storage & cache",

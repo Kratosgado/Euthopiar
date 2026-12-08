@@ -143,9 +143,6 @@ class ConfigurationBackupManager(private val context: Context) {
 
         fun isSensitiveKey(key: String): Boolean {
             val lower = key.lowercase()
-            if (lower.startsWith("supabase_sync_") || lower == "supabase_cloud_sync_enabled") {
-                return false
-            }
             return lower.contains("token") ||
                 lower.contains("secret") ||
                 lower.contains("api_key") ||
@@ -628,11 +625,6 @@ class ConfigurationBackupManager(private val context: Context) {
                 TmdbBridge.activeRegionPreset = preset
                 TmdbBridge.clearHomeCatalogCache()
             }
-
-            // 11. Trigger Supabase Safe Sync Replication if authenticated
-            try {
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).syncAll(forceFull = true)
-            } catch (_: Exception) {}
 
             Result.success(Unit)
         } catch (e: Exception) {

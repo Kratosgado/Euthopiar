@@ -1,11 +1,9 @@
 package com.euthopiar.data.sync
 
 import kotlinx.coroutines.sync.Mutex
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Shared cross-engine coordination primitives for Google Cloud (Supabase) and
- * third-party trackers (Trakt.tv / Simkl).
+ * Shared coordination primitives for the third-party trackers (Trakt.tv / Simkl).
  *
  * Lock ordering (strict 2-level DAG, deadlock-free):
  *   engine-private syncMutex -> SyncCoordinator.dataMutex
@@ -15,5 +13,4 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 object SyncCoordinator {
     val dataMutex = Mutex()
-    val isGoogleInitialRestoreActive = AtomicBoolean(false)
 }

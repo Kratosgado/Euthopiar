@@ -180,7 +180,7 @@ class LiquidAndAppleHazeTokensTest {
     @Test
     fun `settings root and subpages use matched lateral push and pop transitions`() {
         assertTrue(EuthopiarNavTransitions.isLateralChildRoute("settings/playback"))
-        assertTrue(EuthopiarNavTransitions.isLateralChildRoute("settings/gifts"))
+        assertTrue(EuthopiarNavTransitions.isLateralChildRoute("settings/about"))
         assertFalse(EuthopiarNavTransitions.isLateralChildRoute("profile"))
 
         val pushExit = EuthopiarNavTransitions.tabExit("profile", "settings/appearance", reduceMotion = false)

@@ -246,7 +246,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                 if (syncToRemote) {
                     com.euthopiar.data.sync.MediaSyncManager.getInstance(context).notifyPlaylistsChanged()
                 }
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
             } catch (_: Exception) {}
         }
         return newPlaylist
@@ -270,7 +269,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                         } else it
                     }
                 }
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
             } catch (_: Exception) {}
         }
     }
@@ -324,7 +322,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                 if (syncToRemote) {
                     com.euthopiar.data.sync.MediaSyncManager.getInstance(context).notifyPlaylistsChanged()
                 }
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
             } catch (_: Exception) {}
         }
     }
@@ -355,7 +352,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                     }
                 }
                 com.euthopiar.data.sync.MediaSyncManager.getInstance(context).notifyPlaylistsChanged()
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
             } catch (_: Exception) {}
         }
     }
@@ -378,7 +374,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                         } else it
                     }
                 }
-                com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
             } catch (_: Exception) {}
         }
     }
@@ -391,42 +386,6 @@ class PlaylistRepository private constructor(private val context: Context) {
     suspend fun getAllPlaylistsIncludingDeleted(): List<Playlist> {
         awaitLoaded()
         return _rawPlaylists.value
-    }
-
-    suspend fun mergeRemotePlaylists(remotePlaylists: List<com.euthopiar.core.sync.supabase.CloudPlaylist>) {
-        if (remotePlaylists.isEmpty()) return
-        awaitLoaded()
-        val jsonParser = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val updatedRaw = updatePlaylistsState { localList ->
-            val localMap = localList.associateBy { it.id }.toMutableMap()
-            for (remote in remotePlaylists) {
-                val existing = localMap[remote.playlistId]
-                val remoteWins = existing == null ||
-                    remote.clientUpdatedAtMs > existing.clientUpdatedAtMs ||
-                    (remote.clientUpdatedAtMs == existing.clientUpdatedAtMs && !existing.isDeleted && remote.isDeleted)
-                if (remoteWins) {
-                    val parsedItems = try {
-                        jsonParser.decodeFromString<List<PlaylistItem>>(remote.itemsJson)
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                    localMap[remote.playlistId] = Playlist(
-                        id = remote.playlistId,
-                        title = remote.title,
-                        items = parsedItems,
-                        createdAt = remote.createdAtMs,
-                        lastPlayedAt = remote.lastPlayedAtMs,
-                        isSystem = remote.isSystem,
-                        isDeleted = remote.isDeleted,
-                        clientUpdatedAtMs = remote.clientUpdatedAtMs
-                    )
-                }
-            }
-            localMap.values.toList()
-        }
-        try {
-            jsonStore.write(updatedRaw)
-        } catch (_: Exception) {}
     }
 
     /**
@@ -508,7 +467,6 @@ class PlaylistRepository private constructor(private val context: Context) {
         }
         try {
             jsonStore.write(updatedRaw)
-            com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(context).scheduleSync()
         } catch (_: Exception) {}
     }
 

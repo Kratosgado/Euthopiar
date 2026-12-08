@@ -9,7 +9,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.euthopiar.core.gifts.CosmeticSlot
-import com.euthopiar.core.gifts.GiftCategory
 import com.euthopiar.core.gifts.UnlockedCosmeticItem
 import kotlin.math.abs
 
@@ -81,51 +80,30 @@ object PixelArtCatalog {
     }
 
     /**
-     * Full client-known premium cosmetics catalog used when a verified Google VIP/Creator
-     * receipt grants `"creator_all_access"`, ensuring new cosmetics unlock automatically.
+     * Every cosmetic bundled with the app (avatars and pixel-art banners). Labels come from
+     * static data so no bitmaps are built until a cosmetic is actually drawn.
      */
     fun allBundledCosmeticDescriptors(): Map<CosmeticSlot, List<UnlockedCosmeticItem>> {
-        val seenKeys = LinkedHashSet<String>()
-        val avatars = ArrayList<UnlockedCosmeticItem>(bundledAvatarAssetUris.size + bundledAvatarKeys.size)
-        for (key in bundledAvatarKeys) {
-            val resolved = resolveAvatar(key)
-            if (seenKeys.add(resolved.key)) {
-                avatars.add(
-                    UnlockedCosmeticItem(
-                        slot = CosmeticSlot.AVATAR_PRESET,
-                        key = resolved.key,
-                        label = resolved.title,
-                        sourceTitle = "Creator Studio All-Access",
-                        grantCategory = GiftCategory.GOODWILL,
-                    )
-                )
-            }
+        val avatarKeys = LinkedHashSet<String>().apply {
+            addAll(bundledAvatarKeys)
+            addAll(bundledAvatarAssetUris.keys)
         }
-        for (key in bundledAvatarAssetUris.keys) {
-            if (seenKeys.add(key)) {
-                avatars.add(
-                    UnlockedCosmeticItem(
-                        slot = CosmeticSlot.AVATAR_PRESET,
-                        key = key,
-                        label = humanizeBundledAvatarLabel(key),
-                        sourceTitle = "Creator Studio All-Access",
-                        grantCategory = GiftCategory.GOODWILL,
-                    )
-                )
-            }
-        }
-
-        val banners = bundledBannerKeys.map { key ->
-            val resolved = resolveBanner(key)
+        val avatars = avatarKeys.map { key ->
             UnlockedCosmeticItem(
-                slot = CosmeticSlot.PIXEL_BANNER,
-                key = resolved.key,
-                label = resolved.title,
-                sourceTitle = "Creator Studio All-Access",
-                grantCategory = GiftCategory.GOODWILL,
+                slot = CosmeticSlot.AVATAR_PRESET,
+                key = key,
+                label = humanizeBundledAvatarLabel(key),
+                sourceTitle = "Bundled",
             )
         }
-
+        val banners = bundledBannerKeys.map { key ->
+            UnlockedCosmeticItem(
+                slot = CosmeticSlot.PIXEL_BANNER,
+                key = key,
+                label = animatedBannerSpecs[key]?.title ?: key,
+                sourceTitle = "Bundled",
+            )
+        }
         return mapOf(
             CosmeticSlot.AVATAR_PRESET to avatars,
             CosmeticSlot.PIXEL_BANNER to banners,

@@ -330,9 +330,6 @@ fun AppNavHost(
     val isAmoledMode by preferencesRepository.amoledMode.collectAsState(initial = true)
     val isUiBlurEnabled by preferencesRepository.uiBlurEnabled.collectAsState(initial = true)
     val glassStyle by preferencesRepository.glassStyle.collectAsState(initial = com.euthopiar.data.preferences.GlassStyle.LIQUID)
-    val giftManager = remember(context) { com.euthopiar.data.gifts.GiftManager.getInstance(context) }
-    val giftEntitlements by giftManager.entitlements.collectAsState()
-    val pendingEquipPromptGrant by giftManager.pendingEquipPromptGrant.collectAsState()
 
     val windowDimensions = com.euthopiar.ui.theme.rememberWindowDimensions()
 
@@ -363,8 +360,7 @@ fun AppNavHost(
         LocalTabReselection provides tabReselectionEvents,
         com.euthopiar.ui.theme.LocalAmoledMode provides isAmoledMode,
         com.euthopiar.ui.theme.LocalUiBlurEnabled provides isUiBlurEnabled,
-        com.euthopiar.ui.theme.LocalGlassStyle provides glassStyle,
-        com.euthopiar.data.gifts.LocalEntitlements provides giftEntitlements
+        com.euthopiar.ui.theme.LocalGlassStyle provides glassStyle
     ) {
         val profileManager = remember { com.euthopiar.data.profile.ProfileManager.getInstance(context) }
         val activeProfile by profileManager.activeProfile.collectAsState()
@@ -504,18 +500,6 @@ fun AppNavHost(
                         snackbarController.show(event.message)
                     }
                 }
-            }
-        }
-
-        LaunchedEffect(giftManager) {
-            giftManager.openGiftBoxEvents.collect {
-                navController.navigateSafely("settings/gifts")
-            }
-        }
-
-        LaunchedEffect(giftManager) {
-            giftManager.openSupportersWallEvents.collect {
-                navController.navigateSafely("settings/supporters")
             }
         }
 
@@ -758,7 +742,6 @@ fun AppNavHost(
                 HomeScreen(
                     registry = registry,
                     liquidBackdropController = if (captureLiquidBackdrop && isHomeActiveRoute) liquidBackdropController else null,
-                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") },
                     modifier = Modifier
                         .fillMaxSize()
                         .hazeSource(state = navbarHazeState),
@@ -1595,35 +1578,7 @@ fun AppNavHost(
             ) {
                 com.euthopiar.ui.settings.pages.AboutSettingsPage(
                     onBack = { navController.popBackStack() },
-                    onNavigateToUpdates = { navController.navigateSafely("settings/updates") },
-                    onNavigateToSupporters = { navController.navigateSafely("settings/supporters") }
-                )
-            }
-
-            composable(
-                route = "settings/gifts",
-                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
-                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
-                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
-                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
-            ) {
-                com.euthopiar.ui.gifts.GiftBoxScreen(
-                    onBack = { navController.popBackStack() },
-                    onShowMessage = { snackbarController.show(it) },
-                    onOpenSupportersWall = { navController.navigateSafely("settings/supporters") }
-                )
-            }
-
-            composable(
-                route = "settings/supporters",
-                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
-                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
-                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
-                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
-            ) {
-                com.euthopiar.ui.gifts.SupportersWallScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                    onNavigateToUpdates = { navController.navigateSafely("settings/updates") }
                 )
             }
 
@@ -1768,14 +1723,6 @@ fun AppNavHost(
                         )
                     }
                 }
-            }
-
-            pendingEquipPromptGrant?.let { grantToEquip ->
-                com.euthopiar.ui.gifts.PostUnboxEquipDialog(
-                    grant = grantToEquip,
-                    onDismiss = { giftManager.dismissEquipPrompt() },
-                    onEquippedFeedback = { msg -> snackbarController.show(msg) }
-                )
             }
 
             if (showGlobalTvRemoteSheet) {

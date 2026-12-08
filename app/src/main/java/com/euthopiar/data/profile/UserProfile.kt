@@ -52,7 +52,7 @@ private val VALID_DEFAULT_AVATAR_IDS = defaultAvatarPresets.map { it.id }.toSet(
 
 /**
  * Normalizes a profile avatar ID onto the current `default1..default8` asset set.
- * Preserves custom user photos (`custom:`, `file://`, `content://`, `/`) and Creator Gift avatars (`gift:`).
+ * Preserves custom user photos (`custom:`, `file://`, `content://`, `/`) and bundled collector avatars (`gift:`).
  * Switches removed previous default presets (`avatar_1..avatar_8`, legacy names, blank/unknown) cleanly to `default1`.
  */
 fun normalizeProfileAvatarId(rawId: String?): String {
@@ -165,12 +165,6 @@ class ProfileManager private constructor(context: Context) {
     private val appContext: Context = context.applicationContext
     private val prefs: SharedPreferences = appContext.getSharedPreferences("euthopiar_profiles", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
-
-    private fun notifyProfileSync() {
-        runCatching {
-            com.euthopiar.data.sync.supabase.SupabaseSyncManager.getInstance(appContext).scheduleSync()
-        }
-    }
 
     fun getPendingDeletedProfileIds(): Set<String> {
         return prefs.getStringSet(KEY_DELETED_PROFILE_IDS, emptySet())?.toSet() ?: emptySet()
@@ -346,49 +340,6 @@ class ProfileManager private constructor(context: Context) {
         return updateProfile(target.copy(equippedCosmetics = updatedMap))
     }
 
-    fun stripLockedCosmetics(
-        unlockedAvatarKeys: Set<String>,
-        unlockedBannerKeys: Set<String>,
-    ): Boolean {
-        val current = _profiles.value
-        var changed = false
-        val cleaned = current.map { prof ->
-            val cleanAvatar = if (prof.avatarId.startsWith("gift:") && prof.avatarId !in unlockedAvatarKeys) {
-                changed = true
-                DEFAULT_AVATAR_ID
-            } else {
-                prof.avatarId
-            }
-            val cleanPreset = if (prof.avatarPresetId.startsWith("gift:") && prof.avatarPresetId !in unlockedAvatarKeys) {
-                changed = true
-                DEFAULT_AVATAR_ID
-            } else {
-                prof.avatarPresetId
-            }
-            val banner = prof.equippedCosmetics["pixel_banner"]
-            val cleanCosmetics = if (!banner.isNullOrBlank() && banner !in unlockedBannerKeys) {
-                changed = true
-                prof.equippedCosmetics - "pixel_banner"
-            } else {
-                prof.equippedCosmetics
-            }
-            if (cleanAvatar != prof.avatarId || cleanPreset != prof.avatarPresetId || cleanCosmetics != prof.equippedCosmetics) {
-                prof.copy(
-                    avatarId = cleanAvatar,
-                    avatarPresetId = cleanPreset,
-                    equippedCosmetics = cleanCosmetics,
-                )
-            } else {
-                prof
-            }
-        }
-        if (!changed) return false
-        saveProfiles(cleaned)
-        cleaned.firstOrNull { it.id == _activeProfileId.value }?.let { _activeProfile.value = it }
-        notifyProfileSync()
-        return true
-    }
-
     private fun enforceCosmeticExclusivity(
         list: List<UserProfile>,
         winnerProfileId: String? = null,
@@ -470,7 +421,6 @@ class ProfileManager private constructor(context: Context) {
                 unlockProfile(activeUpdated.id)
             }
         }
-        notifyProfileSync()
         return true
     }
 
@@ -501,7 +451,6 @@ class ProfileManager private constructor(context: Context) {
         val updated = enforceCosmeticExclusivity(_profiles.value + newProfile, winnerProfileId = newProfile.id)
         saveProfiles(updated)
         removePendingDeletedProfileId(newProfile.id)
-        notifyProfileSync()
         return newProfile
     }
 
@@ -529,7 +478,6 @@ class ProfileManager private constructor(context: Context) {
             unlockProfile(finalProfile.id)
         }
         prefs.edit().putString(KEY_ACTIVE_ID, finalProfile.id).apply()
-        notifyProfileSync()
         return finalProfile
     }
 
@@ -573,82 +521,6 @@ class ProfileManager private constructor(context: Context) {
     }
 
     /**
-     * Merges remote profiles pulled from Supabase Cloud Sync with local profiles.
-     */
-    fun mergeRemoteProfiles(
-        remoteProfiles: List<com.euthopiar.core.sync.supabase.CloudUserProfile>,
-        allowRemotePinClear: Boolean = false
-    ) {
-        if (remoteProfiles.isEmpty()) return
-        val currentMap = _profiles.value.associateBy { it.id }.toMutableMap()
-        val pendingDeleted = getPendingDeletedProfileIds()
-        val previouslySynced = getSyncedProfileIds()
-        val remoteIds = mutableSetOf<String>()
-        val remoteActiveIds = mutableSetOf<String>()
-
-        for (remote in remoteProfiles) {
-            val normId = if (remote.profileId == "primary_profile") "default_user" else remote.profileId
-            remoteIds.add(normId)
-            if (remote.isDeleted) {
-                if (normId != "default_user") {
-                    currentMap.remove(normId)
-                }
-                continue
-            }
-            if (normId != "default_user" && normId in pendingDeleted) {
-                continue
-            }
-            remoteActiveIds.add(normId)
-            val existing = currentMap[normId]
-            val role = try {
-                ProfileType.valueOf(remote.profileType.uppercase())
-            } catch (_: Exception) {
-                existing?.type ?: if (normId == "default_user") ProfileType.ADMIN else ProfileType.STANDARD
-            }
-            val resolvedAvatarId = normalizeProfileAvatarId(remote.avatarId.ifBlank { existing?.avatarId })
-            val resolvedPinHash = if (allowRemotePinClear) {
-                remote.pinHash?.takeIf { it.isNotBlank() }
-            } else {
-                remote.pinHash?.takeIf { it.isNotBlank() } ?: existing?.pinHash
-            }
-            currentMap[normId] = UserProfile(
-                id = normId,
-                name = remote.name.ifBlank { existing?.name ?: "Primary" },
-                type = role,
-                isLocked = !resolvedPinHash.isNullOrBlank(),
-                pin = null,
-                pinHash = resolvedPinHash,
-                avatarId = resolvedAvatarId,
-                avatarPresetId = resolvedAvatarId,
-                avatarColorIndex = existing?.avatarColorIndex ?: 0,
-                isKids = (role == ProfileType.KIDS),
-                equippedCosmetics = if (remote.hasRemoteEquippedCosmetics) {
-                    remote.equippedCosmetics
-                } else {
-                    existing?.equippedCosmetics ?: emptyMap()
-                }
-            )
-        }
-        // Fallback reconciliation if server filtered out deleted profiles instead of returning tombstones
-        for (syncedId in previouslySynced) {
-            if (syncedId != "default_user" && syncedId !in remoteIds) {
-                currentMap.remove(syncedId)
-            }
-        }
-        markProfilesSynced(remoteActiveIds)
-
-        val finalList = enforceCosmeticExclusivity(currentMap.values.toList().ifEmpty { defaultProfiles() })
-        saveProfiles(finalList)
-        val currentActiveId = _activeProfileId.value
-        val resolvedActive = finalList.firstOrNull { it.id == currentActiveId } ?: finalList.first()
-        _activeProfile.value = resolvedActive
-        if (currentActiveId != resolvedActive.id) {
-            _activeProfileId.value = resolvedActive.id
-            prefs.edit().putString(KEY_ACTIVE_ID, resolvedActive.id).apply()
-        }
-    }
-
-    /**
      * Atomically restores user profiles from a validated configuration backup.
      */
     fun restoreProfiles(list: List<UserProfile>, activeId: String? = null) {
@@ -678,7 +550,6 @@ class ProfileManager private constructor(context: Context) {
         if (_activeProfile.value.id == normId) {
             switchProfile(updated.first().id)
         }
-        notifyProfileSync()
         return true
     }
 
