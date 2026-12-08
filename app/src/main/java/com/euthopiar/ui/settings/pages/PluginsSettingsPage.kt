@@ -68,6 +68,8 @@ import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.ShapeL
+import com.euthopiar.ui.theme.ShapeM
+import androidx.compose.ui.text.font.FontFamily
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.rememberCenteredContentPadding
 import com.euthopiar.ui.theme.tabularNumbers
@@ -115,6 +117,8 @@ fun PluginsSettingsPage(
     val p2pStreamsEnabled by viewModel.p2pStreamsEnabled.collectAsState()
     val searchPluginsAndAddons by viewModel.searchPluginsAndAddons.collectAsState()
     val includeAdultResults by viewModel.includeAdultResults.collectAsState()
+    val tmdbDirectEnabled by viewModel.tmdbDirectEnabled.collectAsState()
+    val tmdbApiKey by viewModel.tmdbApiKey.collectAsState()
     val isKidsProfile by viewModel.isKidsProfile.collectAsState()
     val hasActiveDebrid by viewModel.hasActiveDebrid.collectAsState()
 
@@ -662,6 +666,19 @@ fun PluginsSettingsPage(
                                 )
                             }
 
+                            // TMDB source: Euthopiar worker (default) or direct with the user's own API key
+                            item {
+                                TmdbSourceCard(
+                                    direct = tmdbDirectEnabled,
+                                    savedApiKey = tmdbApiKey,
+                                    onToggle = { enabled ->
+                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        viewModel.setTmdbDirectEnabled(enabled)
+                                    },
+                                    onSaveKey = { viewModel.setTmdbApiKey(it) }
+                                )
+                            }
+
                             // Section: INSTALLED · X with Update all action
                             item {
                                 Spacer(modifier = Modifier.height(4.dp))
@@ -1014,6 +1031,19 @@ fun PluginsSettingsPage(
                                         try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
                                         viewModel.setIncludeAdultResults(enabled)
                                     }
+                                )
+                            }
+
+                            // TMDB source: Euthopiar worker (default) or direct with the user's own API key
+                            item {
+                                TmdbSourceCard(
+                                    direct = tmdbDirectEnabled,
+                                    savedApiKey = tmdbApiKey,
+                                    onToggle = { enabled ->
+                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        viewModel.setTmdbDirectEnabled(enabled)
+                                    },
+                                    onSaveKey = { viewModel.setTmdbApiKey(it) }
                                 )
                             }
 
@@ -2044,5 +2074,122 @@ private fun SearchPreferenceToggleCard(
             checked = checked,
             onCheckedChange = onToggle
         )
+    }
+}
+
+@Composable
+private fun TmdbSourceCard(
+    direct: Boolean,
+    savedApiKey: String,
+    onToggle: (Boolean) -> Unit,
+    onSaveKey: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var keyInput by remember(savedApiKey) { mutableStateOf(savedApiKey) }
+    val dirty = keyInput.trim() != savedApiKey
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(ShapeL)
+            .background(EuthopiarColors.SurfaceLow)
+            .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeL)
+            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
+        verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pluginsPressable(role = Role.Switch) { onToggle(!direct) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(Dimens.spacing2)
+            ) {
+                Text(
+                    text = "Connect to TMDB directly",
+                    style = AppTypography.bodyMedium.copy(
+                        color = EuthopiarColors.TextWhite96,
+                        fontWeight = FontWeight.Medium
+                    )
+                )
+                Text(
+                    text = if (direct) {
+                        "Requests go to api.themoviedb.org with your own API key"
+                    } else {
+                        "Requests go through the Euthopiar proxy (can be slower)"
+                    },
+                    style = AppTypography.bodySmall.copy(color = EuthopiarColors.TextWhite54)
+                )
+            }
+            PluginsGlassToggle(checked = direct, onCheckedChange = onToggle)
+        }
+
+        if (direct) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                    .clip(ShapeM)
+                    .background(EuthopiarColors.SurfaceSubtle)
+                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeM)
+                    .padding(horizontal = Dimens.spacing16),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+            ) {
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (keyInput.isEmpty()) {
+                        Text(
+                            text = "TMDB API key (v3)",
+                            style = AppTypography.bodyMedium.copy(color = EuthopiarColors.TextWhite42),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it.filterNot(Char::isWhitespace) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = { if (dirty) onSaveKey(keyInput) }
+                        ),
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 13.sp,
+                            color = EuthopiarColors.TextWhite96
+                        ),
+                        cursorBrush = SolidColor(EuthopiarColors.TextWhite96),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (dirty) {
+                    Text(
+                        text = "Save",
+                        style = AppTypography.labelLarge.copy(
+                            color = EuthopiarColors.TextWhite96,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        modifier = Modifier
+                            .pluginsPressable(role = Role.Button) { onSaveKey(keyInput) }
+                            .padding(vertical = Dimens.spacing12, horizontal = Dimens.spacing4)
+                    )
+                }
+            }
+            Text(
+                text = if (savedApiKey.isBlank()) {
+                    "No key saved: the app's built-in key is used, which may not work against TMDB directly. Get a free key at themoviedb.org/settings/api. Stored on this device only."
+                } else {
+                    "Stored on this device only. Not synced or included in backups."
+                },
+                style = AppTypography.bodySmall.copy(color = EuthopiarColors.TextWhite54)
+            )
+        }
     }
 }

@@ -55,6 +55,20 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
 
         val appScope = CoroutineScope(Dispatchers.IO)
 
+        // TMDB source (worker vs. direct + personal key). Apply the saved value before any
+        // request fires, then follow changes.
+        try {
+            val prefsRepo = PreferencesRepository.getInstance(this)
+            val initial = kotlinx.coroutines.runBlocking {
+                prefsRepo.tmdbDirectEnabled.first() to prefsRepo.tmdbApiKey.first()
+            }
+            com.euthopiar.core.util.TmdbBridge.configureSource(initial.first, initial.second)
+            appScope.launch {
+                kotlinx.coroutines.flow.combine(prefsRepo.tmdbDirectEnabled, prefsRepo.tmdbApiKey) { d, k -> d to k }
+                    .collect { (d, k) -> com.euthopiar.core.util.TmdbBridge.configureSource(d, k) }
+            }
+        } catch (_: Exception) {}
+
         // Critical startup path: initialize plugins & restore active provider immediately
         appScope.launch {
             try {

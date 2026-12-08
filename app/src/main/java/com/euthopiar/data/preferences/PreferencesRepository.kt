@@ -109,6 +109,8 @@ class PreferencesRepository private constructor(private val context: Context) {
         val EXTRA_CONTENT_ENABLED = booleanPreferencesKey("extra_content_enabled")
         val SEARCH_PLUGINS_AND_ADDONS = booleanPreferencesKey("search_plugins_and_addons")
         val INCLUDE_ADULT_RESULTS = booleanPreferencesKey("include_adult_results")
+        val TMDB_DIRECT_ENABLED = booleanPreferencesKey("tmdb_direct_enabled")
+        val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key")
         val CONTENT_REGION_PRESET = stringPreferencesKey("content_region_preset")
         val CARD_SCALE_MODE = stringPreferencesKey("card_scale_mode")
         val NAVBAR_STYLE = stringPreferencesKey("navbar_style")
@@ -272,6 +274,34 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setIncludeAdultResults(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.INCLUDE_ADULT_RESULTS] = enabled
+        }
+    }
+
+    /** When true, TMDB requests go straight to api.themoviedb.org instead of the Euthopiar worker. */
+    val tmdbDirectEnabled: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { it[PreferencesKeys.TMDB_DIRECT_ENABLED] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setTmdbDirectEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.TMDB_DIRECT_ENABLED] = enabled }
+    }
+
+    /** User's personal TMDB API key. Device-local: excluded from settings sync and backups. */
+    val tmdbApiKey: Flow<String> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { it[PreferencesKeys.TMDB_API_KEY] ?: "" }
+        .distinctUntilChanged()
+
+    suspend fun setTmdbApiKey(key: String) {
+        context.preferencesDataStore.edit { prefs ->
+            val trimmed = key.trim()
+            if (trimmed.isEmpty()) prefs.remove(PreferencesKeys.TMDB_API_KEY)
+            else prefs[PreferencesKeys.TMDB_API_KEY] = trimmed
         }
     }
 

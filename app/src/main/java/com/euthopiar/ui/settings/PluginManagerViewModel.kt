@@ -118,6 +118,20 @@ class PluginManagerViewModel(
         viewModelScope.launch { preferencesRepository.setIncludeAdultResults(enabled) }
     }
 
+    val tmdbDirectEnabled: StateFlow<Boolean> = preferencesRepository.tmdbDirectEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val tmdbApiKey: StateFlow<String> = preferencesRepository.tmdbApiKey
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    fun setTmdbDirectEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setTmdbDirectEnabled(enabled) }
+    }
+
+    fun setTmdbApiKey(key: String) {
+        viewModelScope.launch { preferencesRepository.setTmdbApiKey(key) }
+    }
+
     val hasActiveDebrid: StateFlow<Boolean> = combine(
         preferencesRepository.debridEnabled,
         preferencesRepository.activeDebridProvider,

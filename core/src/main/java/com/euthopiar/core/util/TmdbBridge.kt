@@ -39,8 +39,25 @@ typealias TmdbEnrichedData = TmdbBridge.EnrichedMetadata
 
 object TmdbBridge {
 
-    const val BASE_URL: String = "https://euthopiar-vault.sehgalvansh716.workers.dev/3"
-    val DEFAULT_API_KEY: String = BuildConfig.TMDB_API_KEY
+    const val WORKER_BASE_URL: String = "https://euthopiar-vault.sehgalvansh716.workers.dev/3"
+    const val DIRECT_BASE_URL: String = "https://api.themoviedb.org/3"
+
+    @Volatile private var useDirect: Boolean = false
+    @Volatile private var personalApiKey: String = ""
+
+    /**
+     * Selects where TMDB requests go. Default: the Euthopiar worker with the built-in key.
+     * When [direct] is true, requests go to api.themoviedb.org. [apiKey] (the user's own key)
+     * is only ever used in that mode so it is never sent to the worker.
+     */
+    fun configureSource(direct: Boolean, apiKey: String) {
+        useDirect = direct
+        personalApiKey = apiKey.trim()
+    }
+
+    val BASE_URL: String get() = if (useDirect) DIRECT_BASE_URL else WORKER_BASE_URL
+    val DEFAULT_API_KEY: String
+        get() = if (useDirect && personalApiKey.isNotBlank()) personalApiKey else BuildConfig.TMDB_API_KEY
     const val DEFAULT_USER_AGENT: String =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 

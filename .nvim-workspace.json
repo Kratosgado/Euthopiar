@@ -1,0 +1,35 @@
+{
+  "name": "Euthopiar",
+  "folders": [
+    "~/Projects/apps/Euthopiar"
+  ],
+  "keymaps": [
+    {
+      "lhs": "<leader>Fr",
+      "rhs": ":WorkspaceTask install<CR>",
+      "desc": "Run on emulator"
+    }
+  ],
+  "tasks": [
+    {
+      "name": "emulator",
+      "folder": "Euthopiar",
+      "cmd": "emulator -avd phone64"
+    },
+    {
+      "name": "install",
+      "folder": "Euthopiar",
+      "cmd": "./gradlew :app:installDebug && { adb logcat -c || true; } && adb shell am start -W -n com.euthopiar.debug/com.euthopiar.MainActivity && pid=; for i in 1 2 3 4 5 6 7 8 9 10; do pid=$(adb shell pidof com.euthopiar.debug | tr -d '\\r'); [ -n \"$pid\" ] && break; sleep 0.3; done; [ -n \"$pid\" ] && adb logcat --pid=\"$pid\" || echo \"com.euthopiar.debug did not start\""
+    },
+    {
+      "name": "install-device",
+      "folder": "Euthopiar",
+      "cmd": "export ANDROID_SERIAL=R58RC352S3E; ./gradlew :app:installDebug && { adb logcat -c || true; } && adb shell am start -W -n com.euthopiar.debug/com.euthopiar.MainActivity && pid=; for i in 1 2 3 4 5 6 7 8 9 10; do pid=$(adb shell pidof com.euthopiar.debug | tr -d '\\r'); [ -n \"$pid\" ] && break; sleep 0.3; done; [ -n \"$pid\" ] && adb logcat --pid=\"$pid\" || echo \"com.euthopiar.debug did not start\""
+    },
+    {
+      "name": "build",
+      "folder": "Euthopiar",
+      "cmd": "./gradlew :app:assembleDebug"
+    }
+  ]
+}

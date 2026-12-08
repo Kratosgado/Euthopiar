@@ -256,6 +256,15 @@ fun getAllSettingsSearchEntries(): List<SettingsSearchEntry> = listOf(
         keywords = listOf("adult", "nsfw", "18+", "mature", "explicit", "include adult", "search"),
         icon = Icons.Outlined.Search
     ),
+    SettingsSearchEntry(
+        id = "tmdb_direct",
+        title = "Connect to TMDB Directly",
+        description = "Skip the Euthopiar proxy and use your own TMDB API key",
+        category = SettingsCategory.Ecosystem,
+        page = SettingsPage.Plugins,
+        keywords = listOf("tmdb", "api key", "proxy", "worker", "cloudflare", "direct", "slow", "metadata"),
+        icon = Icons.Outlined.Search
+    ),
 
     // Storage & Cache
     SettingsSearchEntry(
