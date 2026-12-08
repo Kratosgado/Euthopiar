@@ -137,6 +137,7 @@ fun PlayerSidePanel(
     servers: List<ServerSourceOption>,
     selectedServer: ServerSourceOption?,
     onSelectServer: (ServerSourceOption) -> Unit,
+    onDownloadServer: ((ServerSourceOption) -> Unit)? = null,
     qualities: List<VideoQualityOption>,
     selectedQuality: VideoQualityOption? = null,
     onSelectQuality: (VideoQualityOption) -> Unit,
@@ -366,7 +367,8 @@ fun PlayerSidePanel(
                                     onSelectServer = { server ->
                                         onSelectServer(server)
                                         onDismiss()
-                                    }
+                                    },
+                                    onDownloadServer = onDownloadServer
                                 )
                             }
                             PlayerSidePanelType.SPEED -> {

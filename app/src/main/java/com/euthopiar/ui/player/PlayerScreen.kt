@@ -584,6 +584,10 @@ fun PlayerScreen(
                 onPinchGestureActiveChanged = { active -> isPinchGestureInProgress = active },
                 onLockedScreenTap = { triggerShowUnlockButton() },
                 seekIntervalSeconds = uiState.seekIntervalSeconds,
+                isSwipeSeekEnabled = !uiState.isLiveStream && !uiState.isLoading && uiState.durationMs > 0L,
+                currentPositionMs = uiState.currentPositionMs,
+                durationMs = uiState.durationMs,
+                onSwipeSeek = { deltaMs -> viewModel.seekRelative(deltaMs) },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -924,6 +928,7 @@ fun PlayerScreen(
                     viewModel.selectServer(server)
                     viewModel.closeSidePanel()
                 },
+                onDownloadServer = { server -> viewModel.downloadSource(server) },
                 qualities = uiState.availableQualities,
                 selectedQuality = uiState.selectedQuality,
                 onSelectQuality = { q -> viewModel.selectQuality(q) },
@@ -955,6 +960,24 @@ fun PlayerScreen(
                 onInteraction = { viewModel.resetAutoHideTimer() },
                 modifier = Modifier.zIndex(20f)
             )
+
+            // Layer 11.2: Pre-play source picker ("Choose source before playing")
+            if (uiState.awaitingSourceSelection && uiState.userError == null && !uiState.isScreenLocked) {
+                PlayerSourcePicker(
+                    title = uiState.mediaTitle,
+                    subtitle = if (uiState.seasonNumber != null && uiState.episodeNumber != null) {
+                        "S${uiState.seasonNumber} E${uiState.episodeNumber}"
+                    } else null,
+                    servers = uiState.availableServers,
+                    isSearching = uiState.isSearchingStreams,
+                    onSelectServer = { server -> viewModel.selectServer(server) },
+                    onDownloadServer = { server -> viewModel.downloadSource(server) },
+                    onPlayBest = { viewModel.startBestSourceNow() },
+                    onAlwaysAutoStart = { viewModel.startBestSourceNow(rememberChoice = true) },
+                    onBack = onBack,
+                    modifier = Modifier.zIndex(30f)
+                )
+            }
 
             val controlsVisible = uiState.controlsVisible
             val reduceMotion = LocalReduceMotion.current
@@ -1035,6 +1058,7 @@ fun PlayerScreen(
                 exit = fadeOut(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else PlayerTokens.HudExitMs)),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .zIndex(40f)
                     .statusBarsPadding()
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .padding(top = Dimens.spacing72, start = Dimens.spacing16, end = Dimens.spacing16)

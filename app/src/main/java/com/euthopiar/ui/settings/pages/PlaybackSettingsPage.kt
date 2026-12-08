@@ -93,6 +93,7 @@ fun PlaybackSettingsPage(
     val reduceMotion = LocalReduceMotion.current
 
     val defaultQuality by viewModel.defaultQuality.collectAsState()
+    val askSourceBeforePlay by viewModel.askSourceBeforePlay.collectAsState()
     val autoPlayNext by viewModel.autoPlayNext.collectAsState()
     val autoSkipIntro by viewModel.autoSkipIntro.collectAsState()
     val skipIntroDuration by viewModel.skipIntroDuration.collectAsState()
@@ -176,6 +177,15 @@ fun PlaybackSettingsPage(
                     popoverWidth = 240.dp
                 )
             }
+        )
+
+        // 1b. Choose source before playing
+        OpenSettingsToggleRow(
+            title = "Choose source before playing",
+            subtitle = "Pick a stream yourself instead of auto-starting the best one",
+            checked = askSourceBeforePlay,
+            onCheckedChange = { viewModel.setAskSourceBeforePlay(it) },
+            hazeState = hazeState
         )
 
         // 2. Video Buffer Size Row

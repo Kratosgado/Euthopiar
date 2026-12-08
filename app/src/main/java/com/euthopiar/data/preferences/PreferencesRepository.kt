@@ -95,6 +95,7 @@ class PreferencesRepository private constructor(private val context: Context) {
     private object PreferencesKeys {
         val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
         val AUTO_PLAY_NEXT_EPISODE = booleanPreferencesKey("auto_play_next_episode")
+        val ASK_SOURCE_BEFORE_PLAY = booleanPreferencesKey("ask_source_before_play")
         val SEEK_INTERVAL_SECONDS = intPreferencesKey("seek_interval_seconds")
         val SUBTITLE_SIZE_SP = intPreferencesKey("subtitle_size_sp")
         val SUBTITLE_BACKGROUND_ENABLED = booleanPreferencesKey("subtitle_background_enabled")
@@ -381,6 +382,15 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
+    /** When true, the player waits for the user to pick a source instead of auto-starting the best one. */
+    val askSourceBeforePlay: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.ASK_SOURCE_BEFORE_PLAY] ?: false
+        }
+
             preferences[PreferencesKeys.LAST_CACHE_RECLAIMED_BYTES] ?: 0L
         }
         .distinctUntilChanged()
@@ -625,6 +635,12 @@ class PreferencesRepository private constructor(private val context: Context) {
             val joined = current.joinToString("\u001F")
             preferences[profileKey] = joined
             preferences[PreferencesKeys.RECENT_SEARCHES] = joined
+        }
+    }
+
+    suspend fun setAskSourceBeforePlay(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.ASK_SOURCE_BEFORE_PLAY] = enabled
         }
     }
 

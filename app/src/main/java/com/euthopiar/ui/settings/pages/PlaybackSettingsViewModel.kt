@@ -18,6 +18,9 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     private val _defaultQuality = MutableStateFlow("Auto")
     val defaultQuality: StateFlow<String> = _defaultQuality.asStateFlow()
 
+    private val _askSourceBeforePlay = MutableStateFlow(false)
+    val askSourceBeforePlay: StateFlow<Boolean> = _askSourceBeforePlay.asStateFlow()
+
     private val _autoPlayNext = MutableStateFlow(true)
     val autoPlayNext: StateFlow<Boolean> = _autoPlayNext.asStateFlow()
 
@@ -68,6 +71,7 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
 
     init {
         viewModelScope.launch { prefs.defaultQuality.collect { _defaultQuality.value = it } }
+        viewModelScope.launch { prefs.askSourceBeforePlay.collect { _askSourceBeforePlay.value = it } }
         viewModelScope.launch { prefs.autoPlayNextEpisode.collect { _autoPlayNext.value = it } }
         viewModelScope.launch { prefs.autoSkipIntro.collect { _autoSkipIntro.value = it } }
         viewModelScope.launch { prefs.skipIntroDurationSeconds.collect { _skipIntroDuration.value = it } }
@@ -89,6 +93,11 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     fun setDefaultQuality(quality: String) {
         _defaultQuality.value = quality
         viewModelScope.launch { prefs.setDefaultQuality(quality) }
+    }
+
+    fun setAskSourceBeforePlay(enabled: Boolean) {
+        _askSourceBeforePlay.value = enabled
+        viewModelScope.launch { prefs.setAskSourceBeforePlay(enabled) }
     }
 
     fun setAutoPlayNext(enabled: Boolean) {

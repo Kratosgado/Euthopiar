@@ -250,6 +250,8 @@ data class PlayerUiState(
     val p2pBufferProgress: Float = 0f,
     val p2pPhaseLabel: String? = null,
     val isSearchingStreams: Boolean = false,
+    /** True while the player is holding playback until the user picks a source. */
+    val awaitingSourceSelection: Boolean = false,
     val isLiveStream: Boolean = false,
     val logoUrl: String? = null,
     val genres: List<String> = emptyList(),
@@ -362,6 +364,9 @@ class PlayerViewModel(
     private var activeRefreshableSource: com.euthopiar.core.streams.RefreshableSource? = null
     private var bufferingStallStartTime: Long? = null
     private var transientIoRetryCount: Int = 0
+    /** "Choose source before playing" preference snapshot for the current load. */
+    private var pickSourceFirst: Boolean = false
+    private var pickModeResumeMs: Long? = null
     private var userExplicitServerSelection: Boolean = false
     private var isCurrentLiveStream: Boolean = false
     private var hasStartedPlayback: Boolean = false
@@ -1599,6 +1604,7 @@ class PlayerViewModel(
         } catch (_: Throwable) {}
         try {
             com.euthopiar.ui.player.sequential.SequentialStreamManager.releaseActiveSession()
+                awaitingSourceSelection = false,
         } catch (_: Throwable) {}
         p2pStateJob?.cancel()
         streamJob?.cancel()
@@ -1877,7 +1883,16 @@ class PlayerViewModel(
             hasStartedPlayback = false
             playbackStartTimestampMs = 0L
             autoUpgradedOnce = false
-            _uiState.update { it.copy(isSearchingStreams = true) }
+            pickSourceFirst = !isCurrentLiveStream && (preferencesRepository.askSourceBeforePlay.firstOrNull() ?: false)
+            pickModeResumeMs = if (pickSourceFirst) resumePosition else null
+            _uiState.update {
+                it.copy(
+                    isSearchingStreams = true,
+                    awaitingSourceSelection = pickSourceFirst,
+                    isLoading = if (pickSourceFirst) false else it.isLoading,
+                    isBuffering = if (pickSourceFirst) false else it.isBuffering
+                )
+            }
             try {
                 val hasDebrid = resolveUserHasDebrid()
                 android.util.Log.d("PlayerViewModel", "Calling getStreamFlow for $targetEpisodeData on provider $provider (hasDebrid=$hasDebrid)")
@@ -1923,7 +1938,7 @@ class PlayerViewModel(
                                     val updatedSelected = updatedList.find { it.id == state.selectedServer?.id }
                                         ?: updatedList.find { computeTransportKey(it.streamSource) == state.selectedServer?.let { s -> computeTransportKey(s.streamSource) } }
                                         ?: state.selectedServer
-                                        ?: option
+                                        ?: option.takeUnless { pickSourceFirst && !hasStartedPlayback }
                                     state.copy(
                                         availableServers = updatedList,
                                         selectedServer = updatedSelected
@@ -1939,7 +1954,7 @@ class PlayerViewModel(
 
                                 // FAST PLAYBACK: Readiness Window (450ms) & Auto-Start
                                 val curSelected = _uiState.value.selectedServer
-                                val needsStart = !userExplicitServerSelection && (!hasStartedPlayback || _uiState.value.errorMessage != null || _uiState.value.userError != null || (curSelected != null && curSelected.id in failedServerIds))
+                                val needsStart = !userExplicitServerSelection && !(pickSourceFirst && !hasStartedPlayback) && (!hasStartedPlayback || _uiState.value.errorMessage != null || _uiState.value.userError != null || (curSelected != null && curSelected.id in failedServerIds))
                                 if (needsStart) {
                                     val prefQualityStr = preferencesRepository.defaultQuality.firstOrNull() ?: "Auto"
                                     val prefHeight = qualityPreferenceHeight(prefQualityStr)
@@ -2108,7 +2123,7 @@ class PlayerViewModel(
                                                 val updatedSelected = updatedList.find { it.id == state.selectedServer?.id }
                                                     ?: updatedList.find { computeTransportKey(it.streamSource) == state.selectedServer?.let { s -> computeTransportKey(s.streamSource) } }
                                                     ?: state.selectedServer
-                                                    ?: option
+                                                    ?: option.takeUnless { pickSourceFirst && !hasStartedPlayback }
                                                 state.copy(availableServers = updatedList, selectedServer = updatedSelected)
                                             }
                                             val top8 = _uiState.value.availableServers.take(8)
@@ -2116,7 +2131,7 @@ class PlayerViewModel(
                                                 probeServerLatency(option)
                                             }
                                             val curSelected = _uiState.value.selectedServer
-                                            val needsStart = !userExplicitServerSelection && (!hasStartedPlayback || _uiState.value.errorMessage != null || _uiState.value.userError != null || (curSelected != null && curSelected.id in failedServerIds))
+                                            val needsStart = !userExplicitServerSelection && !(pickSourceFirst && !hasStartedPlayback) && (!hasStartedPlayback || _uiState.value.errorMessage != null || _uiState.value.userError != null || (curSelected != null && curSelected.id in failedServerIds))
                                             if (needsStart) {
                                                 hasStartedPlayback = true
                                                 withContext(Dispatchers.Main) {
@@ -2180,7 +2195,7 @@ class PlayerViewModel(
                     fastStartJob?.join()
                 }
 
-                if (!hasStartedPlayback && _uiState.value.availableServers.isNotEmpty()) {
+                if (!hasStartedPlayback && !pickSourceFirst && _uiState.value.availableServers.isNotEmpty()) {
                     val hasDebrid = isUserDebridActive()
                     val prefQualityStr = preferencesRepository.defaultQuality.firstOrNull() ?: "Auto"
                     val prefHeight = qualityPreferenceHeight(prefQualityStr)
@@ -2188,6 +2203,7 @@ class PlayerViewModel(
                         it.id !in failedServerIds && it.healthCategory != ServerHealthCategory.UNWATCHABLE
                     }
                     val bestServer = candidates.maxByOrNull {
+                            awaitingSourceSelection = false,
                         scoreServerForInitialAutoPlay(it, hasDebrid, prefHeight)
                     } ?: _uiState.value.availableServers.firstOrNull { it.id !in failedServerIds }
                     if (bestServer != null) {
@@ -2202,6 +2218,7 @@ class PlayerViewModel(
                 if (!hasStartedPlayback && _uiState.value.availableServers.isEmpty()) {
                     android.util.Log.w("PlayerViewModel", "getStreamFlow yielded 0 streams for $targetEpisodeData")
                     _uiState.update {
+                            awaitingSourceSelection = false,
                         it.copy(
                             isLoading = false,
                             userError = com.euthopiar.ui.util.UserError.NoSources,
@@ -4164,7 +4181,11 @@ class PlayerViewModel(
         }
     }
 
-    fun selectServer(serverOption: ServerSourceOption, isUserExplicit: Boolean = true) {
+    fun selectServer(
+        serverOption: ServerSourceOption,
+        isUserExplicit: Boolean = true,
+        showFailoverNotice: Boolean = !isUserExplicit
+    ) {
         sourcePrepJob?.cancel()
         sourcePrepJob = null
         fastStartJob?.cancel()
@@ -4178,7 +4199,8 @@ class PlayerViewModel(
         failedServerIds.remove(serverOption.id)
         failedAudioTrackIds.clear()
 
-        val currentPos = (pendingDeferredSeekMs ?: exoPlayer?.currentPosition?.takeIf { it > 0L } ?: _uiState.value.currentPositionMs).coerceAtLeast(0L)
+        val currentPos = (pendingDeferredSeekMs ?: exoPlayer?.currentPosition?.takeIf { it > 0L } ?: pickModeResumeMs ?: _uiState.value.currentPositionMs).coerceAtLeast(0L)
+        pickModeResumeMs = null
 
         // 1. Immediately stop playback & clear media items to prevent old audio/video bleed
         exoPlayer?.stop()
@@ -4207,6 +4229,9 @@ class PlayerViewModel(
             }
         }
 
+                isLoading = if (state.awaitingSourceSelection) true else state.isLoading,
+                isBuffering = if (state.awaitingSourceSelection) true else state.isBuffering,
+                awaitingSourceSelection = false,
         val defaultAutoQuality = VideoQualityOption(
             id = "auto",
             label = "Auto (Adaptive)",
@@ -4232,9 +4257,134 @@ class PlayerViewModel(
             source = serverOption.streamSource,
             subtitles = streamResult?.subtitles ?: emptyList(),
             seekToPosition = currentPos
+    /**
+     * Leaves the pre-play source picker and starts the best-ranked source.
+     * When [rememberChoice] is true, "Choose source before playing" is switched off for future plays.
+     */
+    fun startBestSourceNow(rememberChoice: Boolean = false) {
+        if (rememberChoice) {
+            pickSourceFirst = false
+            viewModelScope.launch { preferencesRepository.setAskSourceBeforePlay(false) }
+        }
+        val servers = _uiState.value.availableServers
+        if (servers.isEmpty()) {
+            // Nothing found yet: release the hold so the normal auto-start logic takes over.
+            pickSourceFirst = false
+            _uiState.update { it.copy(awaitingSourceSelection = false, isLoading = true, isBuffering = true) }
+            return
+        }
+        viewModelScope.launch {
+            val hasDebrid = isUserDebridActive()
+            val prefHeight = qualityPreferenceHeight(preferencesRepository.defaultQuality.firstOrNull() ?: "Auto")
+            val best = servers.filter {
+                it.id !in failedServerIds && it.healthCategory != ServerHealthCategory.UNWATCHABLE
+            }.maxByOrNull { scoreServerForInitialAutoPlay(it, hasDebrid, prefHeight) }
+                ?: servers.firstOrNull { it.id !in failedServerIds }
+                ?: servers.first()
+            hasStartedPlayback = true
+            playbackStartTimestampMs = System.currentTimeMillis()
+            selectServer(best, isUserExplicit = false, showFailoverNotice = false)
+        }
+    }
+
+    /** Downloads [server] for the media currently open in the player. */
+    fun downloadSource(server: ServerSourceOption) {
+        val src = server.streamSource
+        val mediaId = currentMediaId
+        if (mediaId == null || isCurrentLiveStream || src.isLive) {
+            showToast("This source can't be downloaded")
+            return
+        }
+        showToast("Preparing download...")
+        viewModelScope.launch {
+            try {
+                val state = _uiState.value
+                val isTv = state.mediaType == MediaType.TV_SERIES || state.mediaType == MediaType.ANIME
+                val detail = com.euthopiar.core.model.MediaDetail(
+                    id = mediaId,
+                    title = state.mediaTitle.ifBlank { mediaId },
+                    url = "",
+                    posterUrl = currentPosterUrl,
+                    backdropUrl = currentBackdropUrl,
+                    type = state.mediaType,
+                    year = currentYear,
+                    synopsis = null,
+                    provider = currentProvider,
+                    imdbId = currentImdbId
+                )
+                val episode = if (isTv) {
+                    val sn = state.seasonNumber ?: 1
+                    val en = state.episodeNumber ?: 1
+                    loadedEpisodes.firstOrNull { it.seasonNumber == sn && it.episodeNumber == en }
+                        ?: EpisodeItem(
+                            id = "${mediaId}_s${sn}e$en",
+                            title = state.episodeTitle.orEmpty(),
+                            seasonNumber = sn,
+                            episodeNumber = en,
+                            data = currentEpisodeData ?: "$mediaId:$sn:$en"
+                        )
+                } else null
+
+                val stream = com.euthopiar.core.streams.StreamItem(
+                    name = server.serverName.takeIf { it.isNotBlank() },
+                    description = src.description,
+                    url = src.url,
+                    infoHash = src.infoHash,
+                    fileIdx = src.fileIdx,
+                    quality = server.resolutionLabel.takeIf { it.isNotBlank() && !it.equals("Auto", ignoreCase = true) }
+                        ?: src.quality.takeIf { it.isNotBlank() },
+                    size = server.size ?: src.size,
+                    sourceName = src.serverName,
+                    addonName = src.addonName ?: src.serverName,
+                    addonId = src.addonId ?: src.serverName,
+                    streamType = src.streamType,
+                    headers = src.headers,
+                    responseHeaders = src.responseHeaders,
+                    seeders = src.seeders,
+                    isCached = src.isCached,
+                    matchScore = src.matchScore,
+                    container = src.container,
+                    trackers = src.trackers,
+                    hdrType = src.hdrType,
+                    codec = src.codec,
+                    sourceType = src.sourceType,
+                    tags = src.tags,
+                    isOfficialProvider = src.isOfficialProvider
+                )
+
+                val enabled = preferencesRepository.debridEnabled.firstOrNull() ?: false
+                val credentials = com.euthopiar.ui.details.downloads.resolveEffectiveDebridCredentials(
+                    debridEnabled = enabled,
+                    activeProviderId = preferencesRepository.activeDebridProvider.firstOrNull() ?: "NONE",
+                    realDebridKey = preferencesRepository.realDebridApiKey.firstOrNull().orEmpty(),
+                    allDebridKey = preferencesRepository.allDebridApiKey.firstOrNull().orEmpty(),
+                    torBoxKey = preferencesRepository.torBoxApiKey.firstOrNull().orEmpty()
+                )
+                val outcome = com.euthopiar.ui.details.downloads.resolveAndEnqueueStream(
+                    downloadRepository = downloadRepository,
+                    detail = detail,
+                    episode = episode,
+                    stream = stream,
+                    debrid = credentials,
+                    onProgressNotice = { showToast(it) }
+                )
+                when (val result = outcome.preflight) {
+                    is com.euthopiar.download.StoragePreflightResult.Sufficient -> showToast(outcome.statusMessage)
+                    is com.euthopiar.download.StoragePreflightResult.InsufficientSpace ->
+                        showToast("Not enough storage (${com.euthopiar.download.DownloadRepository.formatBytes(result.requiredBytes)} needed)")
+                    is com.euthopiar.download.StoragePreflightResult.UnsupportedStream -> showToast(result.reason)
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                android.util.Log.w("PlayerViewModel", "downloadSource failed", e)
+                showToast("Download failed to start")
+            }
+        }
+    }
+
         )
         updateMediaFormatInfo()
-        if (!isUserExplicit) {
+        if (showFailoverNotice) {
             _uiState.update {
                 it.copy(
                     failoverNotice = FailoverNotice(

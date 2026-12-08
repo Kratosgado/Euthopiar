@@ -623,6 +623,7 @@ fun StreamHeroCard(
     isSelected: Boolean,
     badgeLabel: String = "Recommended",
     onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAmoled = LocalAmoledMode.current
@@ -703,6 +704,9 @@ fun StreamHeroCard(
                 }
             }
 
+            if (onDownload != null) {
+                SourceDownloadButton(server = server, onClick = onDownload)
+            }
             if (isSelected) {
                 Spacer(modifier = Modifier.width(Dimens.spacing8))
                 Box(
@@ -853,6 +857,7 @@ fun SourceItemRow(
     server: ServerSourceOption,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onDownload: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val rowShape = PlayerTokens.RadiusSmall
@@ -921,7 +926,12 @@ fun SourceItemRow(
                 )
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            if (onDownload != null) {
+                SourceDownloadButton(server = server, onClick = onDownload)
+                Spacer(modifier = Modifier.width(4.dp))
+            } else {
+                Spacer(modifier = Modifier.width(12.dp))
+            }
 
             Box(
                 modifier = Modifier.size(PlayerTokens.SizeCheckCircle),
@@ -958,6 +968,32 @@ fun SourceItemRow(
     }
 }
 
+/** Small download action shown on each source row in the player. */
+@Composable
+private fun SourceDownloadButton(
+    server: ServerSourceOption,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(Dimens.minTouchTarget)
+            .clip(CircleShape)
+            .playerPressable(
+                role = Role.Button,
+                onClickLabel = "Download ${server.serverName}",
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = com.euthopiar.ui.icons.LucideIcons.Download,
+            contentDescription = "Download this source",
+            tint = EuthopiarColors.TextWhite88,
+            modifier = Modifier.size(Dimens.iconM)
+        )
+    }
+}
+
 /**
  * Tiered Sources List Content with Category Filter Pills, Sort Dropdown, and Hero Card.
  */
@@ -968,6 +1004,7 @@ fun SourcesListContent(
     isSearching: Boolean = false,
     contentTitle: String = "",
     onSelectServer: (ServerSourceOption) -> Unit,
+    onDownloadServer: ((ServerSourceOption) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf(StreamCategoryFilter.ALL) }
@@ -1117,7 +1154,8 @@ fun SourcesListContent(
                             server = heroServer,
                             isSelected = isSelected,
                             badgeLabel = if (selectedSort == SourceSortOption.BEST_MATCH) "Recommended" else "Top match",
-                            onClick = { onSelectServer(heroServer) }
+                            onClick = { onSelectServer(heroServer) },
+                            onDownload = onDownloadServer?.let { d -> { d(heroServer) } }
                         )
                     }
                 }
@@ -1129,7 +1167,8 @@ fun SourcesListContent(
                 SourceItemRow(
                     server = server,
                     isSelected = isSelected,
-                    onClick = { onSelectServer(server) }
+                    onClick = { onSelectServer(server) },
+                    onDownload = onDownloadServer?.let { d -> { d(server) } }
                 )
             }
         }

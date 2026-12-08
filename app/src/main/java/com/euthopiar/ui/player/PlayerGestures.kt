@@ -94,7 +94,7 @@ import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private enum class DragMode { NONE, BRIGHTNESS, VOLUME }
+private enum class DragMode { NONE, BRIGHTNESS, VOLUME, SEEK }
 
 /**
  * PlayerGestureOverlay: Master gesture matrix implementing:
@@ -121,6 +121,10 @@ fun PlayerGestureOverlay(
     onPinchGestureActiveChanged: (Boolean) -> Unit = {},
     onLockedScreenTap: () -> Unit = {},
     seekIntervalSeconds: Int = 10,
+    isSwipeSeekEnabled: Boolean = false,
+    currentPositionMs: Long = 0L,
+    durationMs: Long = 0L,
+    onSwipeSeek: (deltaMs: Long) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -174,6 +178,15 @@ fun PlayerGestureOverlay(
     val currentOnPinchScaleChanged by rememberUpdatedState(onPinchScaleChanged)
     val currentOnPinchGestureActiveChanged by rememberUpdatedState(onPinchGestureActiveChanged)
     val currentOnLockedScreenTap by rememberUpdatedState(onLockedScreenTap)
+    val currentSwipeSeekEnabled by rememberUpdatedState(isSwipeSeekEnabled)
+    val currentPositionMsState by rememberUpdatedState(currentPositionMs)
+    val currentDurationMsState by rememberUpdatedState(durationMs)
+    val currentOnSwipeSeek by rememberUpdatedState(onSwipeSeek)
+
+    // Swipe-to-seek HUD state
+    var swipeSeekVisible by remember { mutableStateOf(false) }
+    var swipeSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    var swipeSeekTargetMs by remember { mutableLongStateOf(0L) }
 
     var lastTapTime by remember { mutableLongStateOf(0L) }
     var lastTapOffset by remember { mutableStateOf(Offset.Zero) }
@@ -397,6 +410,8 @@ fun PlayerGestureOverlay(
                     val touchSlop = viewConfiguration.touchSlop
                     val minVerticalDragSlop = touchSlop * 2.5f
                     var isDragging = false
+                    var seekDragStartX = 0f
+                    var seekBasePositionMs = 0L
                     var isHold2xActive = false
                     var lastY = startPos.y
 
@@ -419,6 +434,11 @@ fun PlayerGestureOverlay(
                         val pressedPointers = event.changes.filter { it.pressed }
                         if (pressedPointers.size >= 2) {
                             holdJob?.cancel()
+                            if (currentDragMode == DragMode.SEEK) {
+                                swipeSeekVisible = false
+                                currentDragMode = DragMode.NONE
+                                isDragging = false
+                            }
                             if (isHold2xActive) {
                                 isHold2xActive = false
                                 currentOnHold2xEnd()
@@ -543,6 +563,12 @@ fun PlayerGestureOverlay(
                                     currentOnSingleTap()
                                 }
                             } else {
+                                if (currentDragMode == DragMode.SEEK) {
+                                    val delta = swipeSeekDeltaMs
+                                    swipeSeekVisible = false
+                                    swipeSeekDeltaMs = 0L
+                                    if (delta != 0L) currentOnSwipeSeek(delta)
+                                }
                                 // Terminal volume flush on drag gesture release (Section 3.4)
                                 if (currentDragMode == DragMode.VOLUME) {
                                     val finalVol = dragVolumeAcc.roundToInt().coerceIn(0, maxVolume)
@@ -572,6 +598,22 @@ fun PlayerGestureOverlay(
                         val totalDeltaX = abs(change.position.x - startPos.x)
                         val totalDeltaY = abs(change.position.y - startPos.y)
                         val canInitiateDrag = !currentControlsVisible && !isPinchActive && (isBrightnessDragZone || isVolumeDragZone)
+
+                        val canInitiateSeek = currentSwipeSeekEnabled && !isPinchActive &&
+                            currentDurationMsState > 0L && !isHold2xActive
+                        if (!isDragging && canInitiateSeek && totalDeltaX > touchSlop * 2f && totalDeltaX > (totalDeltaY * 1.5f)) {
+                            holdJob?.cancel()
+                            pendingSingleTapJob?.cancel()
+                            pendingSingleTapJob = null
+                            isDragging = true
+                            currentDragMode = DragMode.SEEK
+                            seekDragStartX = change.position.x
+                            seekBasePositionMs = currentPositionMsState
+                            swipeSeekDeltaMs = 0L
+                            swipeSeekTargetMs = seekBasePositionMs
+                            swipeSeekVisible = true
+                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                        }
 
                         if (!isDragging && canInitiateDrag && totalDeltaY > minVerticalDragSlop && totalDeltaY > (totalDeltaX * 1.8f)) {
                             holdJob?.cancel()
@@ -605,7 +647,16 @@ fun PlayerGestureOverlay(
                             lastY = change.position.y
                         }
 
-                        if (isDragging) {
+                        if (isDragging && currentDragMode == DragMode.SEEK) {
+                            change.consume()
+                            val duration = currentDurationMsState
+                            // A full-width swipe covers 10% of the media (1 to 10 minutes).
+                            val spanMs = (duration / 10L).coerceIn(60_000L, 600_000L)
+                            val rawDelta = ((change.position.x - seekDragStartX) / screenWidthPx * spanMs).toLong()
+                            val target = (seekBasePositionMs + rawDelta).coerceIn(0L, duration)
+                            swipeSeekTargetMs = target
+                            swipeSeekDeltaMs = target - seekBasePositionMs
+                        } else if (isDragging) {
                             change.consume()
                             val dragAmount = change.position.y - lastY
                             lastY = change.position.y
@@ -710,6 +761,36 @@ fun PlayerGestureOverlay(
                 isVolume = isVolumeHud,
                 percentage = hudPercentage
             )
+        }
+
+        // Swipe-to-seek HUD
+        AnimatedVisibility(
+            visible = swipeSeekVisible,
+            enter = fadeIn(tween(PlayerTokens.ReduceMotionFadeInMs)),
+            exit = fadeOut(tween(PlayerTokens.ReduceMotionFadeOutMs)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Column(
+                modifier = Modifier
+                    .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
+                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing12),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = formatSwipeSeekDelta(swipeSeekDeltaMs),
+                    style = PlayerTokens.PillText.copy(fontSize = 20.sp),
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "${formatSwipeSeekTime(swipeSeekTargetMs)} / ${formatSwipeSeekTime(durationMs)}",
+                    style = PlayerTokens.PillText,
+                    color = EuthopiarColors.TextWhite72,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
 
         // Top-center 2x Speed Pill
@@ -993,4 +1074,18 @@ private fun SeekRippleOverlay(
             )
         }
     }
+}
+
+
+private fun formatSwipeSeekTime(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val h = totalSeconds / 3600
+    val m = (totalSeconds % 3600) / 60
+    val sec = totalSeconds % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+private fun formatSwipeSeekDelta(deltaMs: Long): String {
+    val sign = if (deltaMs < 0) "-" else "+"
+    return sign + formatSwipeSeekTime(abs(deltaMs))
 }
