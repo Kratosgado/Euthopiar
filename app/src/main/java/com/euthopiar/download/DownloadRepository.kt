@@ -445,6 +445,19 @@ class DownloadRepository private constructor(private val context: Context) {
         }
         persistMetadata()
 
+        // Fetch the English subtitle alongside the video so offline playback has captions.
+        scope.launch(Dispatchers.IO) {
+            DownloadSubtitleStore.ensureEnglish(
+                context = context,
+                downloadId = id,
+                title = cleanDetailTitle,
+                season = episode?.seasonNumber,
+                episode = episode?.episodeNumber,
+                year = detail.year,
+                imdbId = detail.imdbId ?: detail.id.takeIf { it.startsWith("tt") }
+            )
+        }
+
         scope.launch(Dispatchers.IO) {
             try {
                 val db = com.euthopiar.data.local.AppDatabase.getInstance(context)
@@ -734,6 +747,7 @@ class DownloadRepository private constructor(private val context: Context) {
             } catch (_: Exception) {}
         }
         engine.removeDownload(id, target?.streamUrl)
+        DownloadSubtitleStore.delete(context, id)
         EuthopiarDownloadJobService.cancelUidtJob(context, id)
         _downloads.update { list -> list.filterNot { it.id == id } }
         persistMetadata()

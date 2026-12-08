@@ -267,7 +267,13 @@ fun PlayerScreen(
         }
     }
 
-    // Forced Immersive Landscape Setup & Teardown (pure #000000 AMOLED canvas including cutout band)
+    // After the portrait start, follow the device sensor (respecting the system auto-rotate setting)
+    LaunchedEffect(activity) {
+        delay(600L)
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+    }
+
+    // Immersive Setup & Teardown (pure #000000 AMOLED canvas including cutout band)
     DisposableEffect(activity) {
         val window = activity?.window
         val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -278,8 +284,8 @@ fun PlayerScreen(
             0
         }
 
-        // Lock landscape & Keep screen on
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // Start in portrait; the follow-up effect below hands control back to the sensor
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         // Hide status & navigation bars (immersive sticky) + extend pure black into display cutout

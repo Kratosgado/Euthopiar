@@ -1866,6 +1866,34 @@ class PlayerViewModel(
                     }
                     playStreamSource(offlineSource, emptyList(), seekToPosition = resumePosition, isOffline = true)
                 }
+                // Attach the stored English subtitle (fetched at download time; retried now if missing).
+                launch(Dispatchers.IO) {
+                    val subFile = com.euthopiar.download.DownloadSubtitleStore.ensureEnglish(
+                        context = getApplication(),
+                        downloadId = downloadedItem.id,
+                        title = _uiState.value.mediaTitle.ifBlank { downloadedItem.title },
+                        season = if (isTv) season else null,
+                        episode = if (isTv) episode else null,
+                        year = year,
+                        imdbId = currentImdbId
+                    ) ?: return@launch
+                    withContext(Dispatchers.Main) {
+                        val opt = SubtitleOption(
+                            id = "offline_sub_en",
+                            label = "English",
+                            language = "English",
+                            url = android.net.Uri.fromFile(subFile).toString()
+                        )
+                        val autoSelect = _uiState.value.selectedSubtitle.id == "off"
+                        _uiState.update { st ->
+                            st.copy(
+                                availableSubtitles = (st.availableSubtitles + opt).distinctBy { it.url ?: it.id },
+                                selectedSubtitle = if (autoSelect) opt else st.selectedSubtitle
+                            )
+                        }
+                        if (autoSelect) loadSubtitleCues(opt.url!!)
+                    }
+                }
                 return@launch
             }
 
@@ -4736,6 +4764,19 @@ class PlayerViewModel(
         subtitleJob?.cancel()
         subtitleJob = viewModelScope.launch(Dispatchers.IO) {
             try {
+                if (url.startsWith("file://")) {
+                    val bytes = java.io.File(android.net.Uri.parse(url).path.orEmpty()).readBytes()
+                    val content = CharsetNormalizer.decodeBytes(bytes, "English")
+                    val cues = if (AssSubtitleParser.isAss(content)) AssSubtitleParser.parse(content) else SubtitleParser.parse(content)
+                    withContext(Dispatchers.Main) {
+                        activeSubtitleCues = cues
+                        val currentPos = (exoPlayer?.currentPosition ?: 0L) + _uiState.value.subtitleOffsetMs
+                        val active = cues.firstOrNull { currentPos in it.startMs..it.endMs }
+                        _currentSubtitleCue.value = active
+                        _currentSubtitleText.value = active?.text
+                    }
+                    return@launch
+                }
                 val (cleanSubUrl, inlineHeaders) = com.euthopiar.core.network.PlayerPlaybackNetworking.extractUrlAndInlineHeaders(url, headers)
                 val reqBuilder = Request.Builder()
                     .url(cleanSubUrl)

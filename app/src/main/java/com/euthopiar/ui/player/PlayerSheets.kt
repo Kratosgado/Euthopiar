@@ -1048,9 +1048,15 @@ fun SourcesListContent(
         }
     }
 
-    val heroServer = sortedServers.firstOrNull()
-    val remainingServers = remember(sortedServers) {
-        if (sortedServers.size > 1) sortedServers.drop(1).distinctBy { it.id } else emptyList()
+    // The source that is currently playing is always pinned to the top of the list.
+    val orderedServers = remember(sortedServers, selectedServer?.id) {
+        val playing = selectedServer?.id?.let { id -> sortedServers.firstOrNull { it.id == id } }
+        if (playing == null) sortedServers else listOf(playing) + sortedServers.filter { it.id != playing.id }
+    }
+    val heroServer = orderedServers.firstOrNull()
+    val heroIsSortTop = heroServer != null && heroServer.id == sortedServers.firstOrNull()?.id
+    val remainingServers = remember(orderedServers) {
+        if (orderedServers.size > 1) orderedServers.drop(1).distinctBy { it.id } else emptyList()
     }
 
     val reduceMotion = LocalReduceMotion.current
@@ -1153,7 +1159,11 @@ fun SourcesListContent(
                         StreamHeroCard(
                             server = heroServer,
                             isSelected = isSelected,
-                            badgeLabel = if (selectedSort == SourceSortOption.BEST_MATCH) "Recommended" else "Top match",
+                            badgeLabel = when {
+                                !heroIsSortTop -> "Selected source"
+                                selectedSort == SourceSortOption.BEST_MATCH -> "Recommended"
+                                else -> "Top match"
+                            },
                             onClick = { onSelectServer(heroServer) },
                             onDownload = onDownloadServer?.let { d -> { d(heroServer) } }
                         )
