@@ -493,7 +493,7 @@ open class ProviderRepository(
                                 parsed.recommendations.isEmpty()
                             if (needsTmdbSupplement) {
                                 runCatching {
-                                    val cached = TmdbBridge.getCachedEnrichedDetails(effectiveImdb, isTv)
+                                    val cached = TmdbBridge.loadCachedEnrichedDetails(effectiveImdb, isTv)
                                     val enriched = cached ?: if (!TmdbBridge.isQuotaLimited()) {
                                         val client = metadataClientFactory()
                                         val tmdbId = TmdbBridge.findTmdbIdByImdb(client, effectiveImdb, isTv) ?: effectiveImdb

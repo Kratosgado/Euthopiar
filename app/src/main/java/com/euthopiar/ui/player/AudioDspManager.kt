@@ -36,8 +36,8 @@ object AudioDspMath {
     val MBC_KNEE_WIDTHS_DB = floatArrayOf(8.0f, 12.0f, 6.0f)
     val MBC_ATTACK_TIMES_MS = floatArrayOf(12.0f, 25.0f, 2.5f)
     val MBC_RELEASE_TIMES_MS = floatArrayOf(280.0f, 400.0f, 140.0f)
-    val MBC_GATE_THRESHOLDS_DBFS = floatArrayOf(-60.0f, -52.0f, -56.0f)
-    val MBC_EXPANDER_RATIOS = floatArrayOf(1.5f, 2.0f, 2.5f)
+    val MBC_GATE_THRESHOLDS_DBFS = floatArrayOf(-90.0f, -90.0f, -90.0f)
+    val MBC_EXPANDER_RATIOS = floatArrayOf(1.0f, 1.0f, 1.0f)
     val MBC_PRE_GAINS_DB = floatArrayOf(0.0f, 0.0f, 0.0f)
     val MBC_BASE_POST_GAINS_DB = floatArrayOf(1.5f, 7.5f, 2.0f)
 
@@ -154,21 +154,35 @@ class AudioDspManager(private val context: Context) {
     private var activeNightMode = false
     private var activeVolumeBoostDb = 0.0f
 
+    private fun isDspNeeded(): Boolean =
+        activeBoostLevel != DialogueBoostLevel.OFF || activeNightMode || activeVolumeBoostDb > 0.0f
+
     /**
-     * Attaches audio session ID or cleans up and reinitializes when session changes.
+     * Attaches audio session ID and lazily initializes AudioFX only when DSP is active.
      */
     fun setAudioSessionId(sessionId: Int) {
-        if (sessionId == currentSessionId && (dynamicsProcessing != null || equalizer != null || loudnessEnhancer != null)) {
+        if (sessionId <= 0) {
+            release()
             return
+        }
+        if (sessionId == currentSessionId) {
+            if (!isDspNeeded()) {
+                releaseAudioFxOnly()
+                return
+            }
+            if (dynamicsProcessing != null || equalizer != null || loudnessEnhancer != null) {
+                return
+            }
         }
         release()
         currentSessionId = sessionId
-        if (sessionId <= 0) return
 
         // Fresh probe for DynamicsProcessing on API 28+ for newly attached sessions
         dpAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-        initAudioFx(sessionId)
-        applyCurrentParameters()
+        if (isDspNeeded()) {
+            initAudioFx(sessionId)
+            applyCurrentParameters()
+        }
     }
 
     private fun initAudioFx(sessionId: Int) {
@@ -251,6 +265,13 @@ class AudioDspManager(private val context: Context) {
 
     private fun applyCurrentParameters() {
         if (currentSessionId <= 0) return
+        if (!isDspNeeded()) {
+            releaseAudioFxOnly()
+            return
+        }
+        if (dynamicsProcessing == null && equalizer == null && loudnessEnhancer == null) {
+            initAudioFx(currentSessionId)
+        }
 
         if (dpAvailable && dynamicsProcessing != null) {
             applyDynamicsProcessing()
@@ -303,15 +324,14 @@ class AudioDspManager(private val context: Context) {
                 // Unity input when MBC handles dynamic headroom
                 dp.setInputGainAllChannelsTo(0.0f)
             } else {
-                dp.setMbcAllChannelsTo(DynamicsProcessing.Mbc(false, false, 3))
+                dp.setMbcAllChannelsTo(DynamicsProcessing.Mbc(true, false, 3))
                 // Apply input gain scaling to protect limiter
                 val inputGain = AudioDspMath.calculateInputGainMbcDisabled(activeVolumeBoostDb, preEqGains)
                 dp.setInputGainAllChannelsTo(inputGain)
             }
 
             // Master enable: active if Dialogue Clarity, Night Mode DRC, or Volume Boost are non-zero
-            val needsDsp = activeBoostLevel != DialogueBoostLevel.OFF || activeNightMode || activeVolumeBoostDb > 0.0f
-            dp.enabled = needsDsp
+            dp.enabled = isDspNeeded()
         } catch (t: Throwable) {
             Log.w(TAG, "Error applying DynamicsProcessing: ${t.message}; falling back to legacy AudioFX")
             dpAvailable = false
@@ -376,9 +396,13 @@ class AudioDspManager(private val context: Context) {
         loudnessEnhancer = null
     }
 
-    fun release() {
+    private fun releaseAudioFxOnly() {
         releaseDynamicsProcessing()
         releaseLegacyAudioFx()
+    }
+
+    fun release() {
+        releaseAudioFxOnly()
         currentSessionId = 0
     }
 }

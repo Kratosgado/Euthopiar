@@ -107,6 +107,12 @@ class AudioDspAndMotionTest {
         assertEquals(1400, legacyGainsBoosted.loudnessEnhancerMb)
     }
 
+    @Test
+    fun testMbcGateDoesNotSilenceAmbience() {
+        assertTrue(AudioDspMath.MBC_GATE_THRESHOLDS_DBFS.all { it <= -85.0f })
+        assertTrue(AudioDspMath.MBC_EXPANDER_RATIOS.all { it == 1.0f })
+    }
+
     // =========================================================================
     // 2. SEEK INTERVAL RADIAL EXPANSION & MOTION PHYSICS TESTS
     // =========================================================================

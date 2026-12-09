@@ -48,10 +48,10 @@ class DohDnsTest {
         assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550/images"))
         assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399/images"))
 
-        // 24 hours: season & movie/tv detail paths
-        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/tv/1399/season/1"))
-        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550"))
-        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399"))
+        // 3 days: season; 7 days: movie/tv detail paths
+        assertEquals(259_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/tv/1399/season/1"))
+        assertEquals(604_800, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550"))
+        assertEquals(604_800, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399"))
 
         // 12 hours: discover, popular, top_rated, now_playing, upcoming
         assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/discover/movie"))
@@ -67,8 +67,8 @@ class DohDnsTest {
         assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("v3-cinemeta.strem.io", "/meta/series/tt0944947.json"))
         assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("thearcreactorguy.github.io", "/Euthopiar-Catalogs/home_global.json"))
 
-        // 1 hour: search
-        assertEquals(3_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/search/multi"))
+        // 12 hours: search
+        assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/search/multi"))
 
         // Non-metadata hosts return null
         assertNull(resolveMetadataCacheMaxAgeSeconds("example.com", "/3/movie/550"))

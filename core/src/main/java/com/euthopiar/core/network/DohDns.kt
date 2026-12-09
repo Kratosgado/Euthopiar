@@ -376,15 +376,15 @@ internal fun resolveMetadataCacheMaxAgeSeconds(host: String, path: String): Int?
             when {
                 p.endsWith("/external_ids") || p.contains("/find/") -> 2_592_000
                 p.endsWith("/images") -> 1_209_600
-                p.contains("/season/") -> 86_400
-                p.contains("/search/") -> 3_600
+                p.contains("/season/") -> 259_200
+                p.contains("/search/") -> 43_200
                 p.contains("/trending/") -> 21_600
                 p.contains("/discover/") ||
                     p.endsWith("/popular") ||
                     p.endsWith("/top_rated") ||
                     p.endsWith("/now_playing") ||
                     p.endsWith("/upcoming") -> 43_200
-                TMDB_DETAIL_PATH_REGEX.matches(p) -> 86_400
+                TMDB_DETAIL_PATH_REGEX.matches(p) -> 604_800
                 else -> 21_600
             }
         }

@@ -754,15 +754,22 @@ class HomeViewModel(
                     }
                 }
 
+                val skipVaultHeroCalls = com.euthopiar.core.util.TmdbBridge.isStaticCatalogReady() ||
+                    com.euthopiar.core.util.TmdbBridge.isQuotaLimited()
+
                 val candidatesWithLogos = candidates.filter { !it.logoUrl.isNullOrBlank() }.shuffled(providerRandom)
                 val otherCandidates = candidates.filter { it.logoUrl.isNullOrBlank() }.shuffled(providerRandom)
-                val heroCandidatesToResolve = (candidatesWithLogos + otherCandidates).take(6)
+                val heroCandidatesToResolve = if (candidatesWithLogos.size >= 4) {
+                    candidatesWithLogos.take(6)
+                } else {
+                    (candidatesWithLogos + otherCandidates).take(6)
+                }
 
                 // 4. Concurrently resolve logos for hero candidates
                 val resolvedHeroes = coroutineScope {
                     heroCandidatesToResolve.map { item ->
                         async(Dispatchers.IO) {
-                            if (!item.logoUrl.isNullOrBlank()) {
+                            if (!item.logoUrl.isNullOrBlank() || skipVaultHeroCalls) {
                                 item
                             } else {
                                 try {
@@ -863,7 +870,7 @@ class HomeViewModel(
 
                 // Non-blocking backfill for any hero slide whose logo timed out during initial paint
                 val missingHeroLogos = heroItems.filter { it.logoUrl.isNullOrBlank() }
-                if (missingHeroLogos.isNotEmpty()) {
+                if (missingHeroLogos.isNotEmpty() && !skipVaultHeroCalls && !com.euthopiar.core.util.TmdbBridge.isQuotaLimited()) {
                     heroLogoBackfillJob?.cancel()
                     heroLogoBackfillJob = viewModelScope.launch(Dispatchers.IO) {
                         val backfilled = coroutineScope {

@@ -113,6 +113,12 @@ class SearchViewModel(
     private val _cachedTrendingItems = MutableStateFlow<List<MediaItem>>(emptyList())
     val cachedTrendingItems: StateFlow<List<MediaItem>> = _cachedTrendingItems.asStateFlow()
 
+    private val _localMatches = MutableStateFlow<List<MediaItem>>(emptyList())
+    val localMatches: StateFlow<List<MediaItem>> = _localMatches.asStateFlow()
+
+    private val _submittedQuery = MutableStateFlow("")
+    val submittedQuery: StateFlow<String> = _submittedQuery.asStateFlow()
+
     private var searchJob: Job? = null
 
     init {
@@ -236,6 +242,8 @@ class SearchViewModel(
             clearQueryAndBack()
             return
         }
+        _localMatches.value = emptyList()
+        _submittedQuery.value = trimmed
         currentQuery.value = trimmed
         isResultsActive.value = true
         searchJob?.cancel()
@@ -250,6 +258,7 @@ class SearchViewModel(
         val clean = newQuery.trim()
         if (clean.isBlank()) {
             isRefining.value = false
+            _localMatches.value = emptyList()
             if (isResultsActive.value) {
                 _uiState.value = SearchUiState.Results("", emptyList())
             } else {
@@ -258,10 +267,13 @@ class SearchViewModel(
             return
         }
 
-        // Live discovery: if query length >= 3, automatically activate Results screen with debounce
-        if (clean.length >= 3) {
-            isResultsActive.value = true
-            searchJob = launchGlobalSearch(query = clean, debounceMs = 600L)
+        if (clean.length >= 2 && !isResultsActive.value) {
+            val catalogHits = com.euthopiar.core.util.TmdbBridge.searchLocalCachedCatalogs(clean, limit = 24)
+            val trendingHits = _cachedTrendingItems.value.filter { matchesSearchTokens(it.title, clean) }
+            val deduped = (catalogHits + trendingHits).distinctBy { it.type to it.id }
+            _localMatches.value = rankSearchResultsBestMatch(deduped, clean).take(8)
+        } else {
+            _localMatches.value = emptyList()
         }
     }
 
@@ -306,6 +318,7 @@ class SearchViewModel(
     fun backToSearch() {
         searchJob?.cancel()
         isRefining.value = false
+        _localMatches.value = emptyList()
         isResultsActive.value = false
         if (currentQuery.value.isBlank()) {
             loadTrending()
@@ -315,6 +328,8 @@ class SearchViewModel(
     fun clearQueryAndBack() {
         searchJob?.cancel()
         isRefining.value = false
+        _localMatches.value = emptyList()
+        _submittedQuery.value = ""
         currentQuery.value = ""
         isResultsActive.value = false
         loadTrending()
@@ -332,6 +347,8 @@ class SearchViewModel(
     fun clearQuery() {
         searchJob?.cancel()
         isRefining.value = false
+        _localMatches.value = emptyList()
+        _submittedQuery.value = ""
         currentQuery.value = ""
         if (isResultsActive.value) {
             _uiState.value = SearchUiState.Results("", emptyList())

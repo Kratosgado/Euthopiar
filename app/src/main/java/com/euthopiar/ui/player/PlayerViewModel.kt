@@ -739,9 +739,9 @@ class PlayerViewModel(
                         ChannelMixingMatrix(
                             3, 2,
                             floatArrayOf(
-                                1.0f, 0.0f,
-                                0.0f, 1.0f,
-                                0.7071f, 0.7071f
+                                0.7071f, 0.0f,
+                                0.0f, 0.7071f,
+                                0.5f, 0.5f
                             )
                         )
                     )
@@ -749,10 +749,10 @@ class PlayerViewModel(
                         ChannelMixingMatrix(
                             4, 2,
                             floatArrayOf(
-                                1.0f, 0.0f,
-                                0.0f, 1.0f,
                                 0.7071f, 0.0f,
-                                0.0f, 0.7071f
+                                0.0f, 0.7071f,
+                                0.5f, 0.0f,
+                                0.0f, 0.5f
                             )
                         )
                     )
@@ -760,11 +760,11 @@ class PlayerViewModel(
                         ChannelMixingMatrix(
                             5, 2,
                             floatArrayOf(
-                                1.0f, 0.0f,
-                                0.0f, 1.0f,
-                                0.7071f, 0.7071f,
-                                0.7071f, 0.0f,
-                                0.0f, 0.7071f
+                                0.5858f, 0.0f,
+                                0.0f, 0.5858f,
+                                0.4142f, 0.4142f,
+                                0.4142f, 0.0f,
+                                0.0f, 0.4142f
                             )
                         )
                     )
@@ -772,12 +772,12 @@ class PlayerViewModel(
                         ChannelMixingMatrix(
                             6, 2,
                             floatArrayOf(
-                                1.0f, 0.0f,
-                                0.0f, 1.0f,
-                                0.7071f, 0.7071f,
+                                0.5858f, 0.0f,
+                                0.0f, 0.5858f,
+                                0.4142f, 0.4142f,
                                 0.0f, 0.0f,
-                                0.7071f, 0.0f,
-                                0.0f, 0.7071f
+                                0.4142f, 0.0f,
+                                0.0f, 0.4142f
                             )
                         )
                     )
@@ -785,13 +785,13 @@ class PlayerViewModel(
                         ChannelMixingMatrix(
                             7, 2,
                             floatArrayOf(
-                                1.0f, 0.0f,
-                                0.0f, 1.0f,
-                                0.7071f, 0.7071f,
+                                0.55f, 0.0f,
+                                0.0f, 0.55f,
+                                0.3889f, 0.3889f,
                                 0.0f, 0.0f,
-                                0.5f, 0.5f,
-                                0.7071f, 0.0f,
-                                0.0f, 0.7071f
+                                0.275f, 0.275f,
+                                0.3889f, 0.0f,
+                                0.0f, 0.3889f
                             )
                         )
                     )
@@ -799,14 +799,14 @@ class PlayerViewModel(
                         ChannelMixingMatrix(
                             8, 2,
                             floatArrayOf(
-                                1.0f, 0.0f,
-                                0.0f, 1.0f,
-                                0.7071f, 0.7071f,
+                                0.55f, 0.0f,
+                                0.0f, 0.55f,
+                                0.3889f, 0.3889f,
                                 0.0f, 0.0f,
-                                0.5f, 0.0f,
-                                0.0f, 0.5f,
-                                0.7071f, 0.0f,
-                                0.0f, 0.7071f
+                                0.275f, 0.0f,
+                                0.0f, 0.275f,
+                                0.3889f, 0.0f,
+                                0.0f, 0.3889f
                             )
                         )
                     )
@@ -997,8 +997,10 @@ class PlayerViewModel(
                         probeAllPendingServers()
                         updateMediaFormatInfo()
                         resetAutoHideTimer()
-                        applyDialogueBoost()
-                        applyNightModeDrc()
+                        if (_uiState.value.dialogueBoostLevel != DialogueBoostLevel.OFF || _uiState.value.isNightModeDrcEnabled) {
+                            applyDialogueBoost()
+                            applyNightModeDrc()
+                        }
                     }
                     Player.STATE_ENDED -> {
                         _uiState.update { it.copy(isBuffering = false, isPlaying = false) }
@@ -1031,8 +1033,10 @@ class PlayerViewModel(
                 _uiState.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) {
                     resetAutoHideTimer()
-                    applyDialogueBoost()
-                    applyNightModeDrc()
+                    if (_uiState.value.dialogueBoostLevel != DialogueBoostLevel.OFF || _uiState.value.isNightModeDrcEnabled) {
+                        applyDialogueBoost()
+                        applyNightModeDrc()
+                    }
                     val pos = exoPlayer?.currentPosition ?: _uiState.value.currentPositionMs
                     val dur = exoPlayer?.duration?.takeIf { it > 0L } ?: _uiState.value.durationMs
                     val pct = if (dur > 0L) (pos.toFloat() / dur.toFloat()) * 100f else 0f
@@ -1691,10 +1695,17 @@ class PlayerViewModel(
         currentAniSkipTimestamps = null
         currentImdbId = Regex("""tt\d+""").find("$mediaId $targetEpisodeData")?.value
 
-        // Check in-memory TMDB enriched cache (0ms lookup, 0 network bytes)
+        // Check in-memory TMDB enriched & catalog caches (0ms lookup, 0 network bytes)
         val cachedEnriched = com.euthopiar.core.util.TmdbBridge.getCachedEnrichedDetails(mediaId, isTv)
+        val cachedCatalogItem = com.euthopiar.core.util.TmdbBridge.getCachedCatalogItem(mediaId, isTv)
+        val cachedLogo = cachedEnriched?.logoUrl?.takeIf { it.isNotBlank() }
+            ?: cachedCatalogItem?.logoUrl?.takeIf { it.isNotBlank() }
+            ?: com.euthopiar.core.util.TmdbBridge.getCachedLogo(mediaId, isTv)
         currentPosterUrl = cachedEnriched?.posterUrl?.takeIf { it.isNotBlank() }
-        currentBackdropUrl = cachedEnriched?.backdropUrl?.takeIf { it.isNotBlank() } ?: currentPosterUrl
+            ?: cachedCatalogItem?.posterUrl?.takeIf { it.isNotBlank() }
+        currentBackdropUrl = cachedEnriched?.backdropUrl?.takeIf { it.isNotBlank() }
+            ?: cachedCatalogItem?.backdropUrl?.takeIf { it.isNotBlank() }
+            ?: currentPosterUrl
         if (cachedEnriched != null) {
             if (currentImdbId == null && !cachedEnriched.imdbId.isNullOrBlank()) {
                 currentImdbId = cachedEnriched.imdbId
@@ -1705,6 +1716,8 @@ class PlayerViewModel(
             if (currentYear == null && (cachedEnriched.premiereYear != null || cachedEnriched.year != null)) {
                 currentYear = cachedEnriched.premiereYear ?: cachedEnriched.year
             }
+        } else if (currentYear == null && cachedCatalogItem?.year != null) {
+            currentYear = cachedCatalogItem.year
         }
 
         if (isTv && episode != null) {
@@ -1754,12 +1767,12 @@ class PlayerViewModel(
                 errorMessage = null,
                 mediaType = type,
                 isLiveStream = (type == MediaType.LIVE_TV),
-                mediaTitle = title ?: cachedEnriched?.title ?: mediaId,
-                backdropUrl = currentBackdropUrl ?: cachedEnriched?.backdropUrl,
-                logoUrl = cachedEnriched?.logoUrl,
-                genres = cachedEnriched?.genres ?: emptyList(),
-                rating = cachedEnriched?.rating,
-                contentRating = cachedEnriched?.contentRating,
+                mediaTitle = title ?: cachedEnriched?.title ?: cachedCatalogItem?.title ?: mediaId,
+                backdropUrl = currentBackdropUrl ?: cachedEnriched?.backdropUrl ?: cachedCatalogItem?.backdropUrl,
+                logoUrl = cachedLogo,
+                genres = cachedEnriched?.genres?.takeIf { it.isNotEmpty() } ?: cachedCatalogItem?.genres ?: emptyList(),
+                rating = cachedEnriched?.rating ?: cachedCatalogItem?.rating,
+                contentRating = cachedEnriched?.contentRating ?: cachedCatalogItem?.contentRating,
                 episodeTitle = if (isTv) epTitle else null,
                 seasonNumber = if (isTv) season else null,
                 episodeNumber = if (isTv) episode else null,
@@ -1806,6 +1819,34 @@ class PlayerViewModel(
                 null
             }
 
+            val effectiveEnriched = cachedEnriched
+                ?: com.euthopiar.core.util.TmdbBridge.loadCachedEnrichedDetails(mediaId, isTv)
+            if (cachedEnriched == null && effectiveEnriched != null) {
+                if (currentImdbId == null && !effectiveEnriched.imdbId.isNullOrBlank()) {
+                    currentImdbId = effectiveEnriched.imdbId
+                }
+                if (currentOriginalLanguage == null && !effectiveEnriched.originalLanguage.isNullOrBlank()) {
+                    currentOriginalLanguage = effectiveEnriched.originalLanguage
+                }
+                if (currentYear == null && (effectiveEnriched.premiereYear != null || effectiveEnriched.year != null)) {
+                    currentYear = effectiveEnriched.premiereYear ?: effectiveEnriched.year
+                }
+                currentPosterUrl = effectiveEnriched.posterUrl?.takeIf { it.isNotBlank() } ?: currentPosterUrl
+                currentBackdropUrl = effectiveEnriched.backdropUrl?.takeIf { it.isNotBlank() }
+                    ?: currentBackdropUrl
+                    ?: currentPosterUrl
+                _uiState.update {
+                    it.copy(
+                        mediaTitle = title ?: effectiveEnriched.title.ifBlank { it.mediaTitle },
+                        backdropUrl = currentBackdropUrl ?: it.backdropUrl,
+                        logoUrl = effectiveEnriched.logoUrl?.takeIf { l -> l.isNotBlank() } ?: it.logoUrl,
+                        genres = effectiveEnriched.genres.ifEmpty { it.genres },
+                        rating = effectiveEnriched.rating ?: it.rating,
+                        contentRating = effectiveEnriched.contentRating ?: it.contentRating
+                    )
+                }
+            }
+
             if (isTv) {
                 _uiState.update { it.copy(isEpisodesLoading = true) }
                 launch {
@@ -1829,10 +1870,10 @@ class PlayerViewModel(
                             it.copy(
                                 mediaTitle = detail.title.ifBlank { it.mediaTitle },
                                 episodeTitle = currentEpItem?.title ?: it.episodeTitle,
-                                logoUrl = detail.logoUrl ?: cachedEnriched?.logoUrl ?: it.logoUrl,
-                                genres = if (detail.genres.isNotEmpty()) detail.genres else (cachedEnriched?.genres ?: it.genres),
-                                rating = detail.rating ?: cachedEnriched?.rating ?: it.rating,
-                                contentRating = detail.contentRating ?: cachedEnriched?.contentRating ?: it.contentRating,
+                                logoUrl = detail.logoUrl ?: effectiveEnriched?.logoUrl ?: it.logoUrl,
+                                genres = if (detail.genres.isNotEmpty()) detail.genres else (effectiveEnriched?.genres ?: it.genres),
+                                rating = detail.rating ?: effectiveEnriched?.rating ?: it.rating,
+                                contentRating = detail.contentRating ?: effectiveEnriched?.contentRating ?: it.contentRating,
                                 hasNextEpisode = nextEp != null,
                                 upNextEpisode = nextEp,
                                 hasPrevEpisode = prevEp != null,
@@ -1857,30 +1898,49 @@ class PlayerViewModel(
                     }
                 }
             } else {
-                launch {
-                    try {
-                        val detail = repository.getDetails(mediaId, type, provider)
-                        currentPosterUrl = detail.posterUrl?.takeIf { it.isNotBlank() } ?: currentPosterUrl
-                        currentBackdropUrl = (detail.backdropUrl ?: detail.posterUrl)?.takeIf { it.isNotBlank() } ?: currentBackdropUrl
-                        _uiState.update {
-                            it.copy(
-                                mediaTitle = detail.title.ifBlank { it.mediaTitle },
-                                episodeTitle = null,
-                                logoUrl = detail.logoUrl ?: cachedEnriched?.logoUrl ?: it.logoUrl,
-                                genres = if (detail.genres.isNotEmpty()) detail.genres else (cachedEnriched?.genres ?: it.genres),
-                                rating = detail.rating ?: cachedEnriched?.rating ?: it.rating,
-                                contentRating = detail.contentRating ?: cachedEnriched?.contentRating ?: it.contentRating,
-                                seasonNumber = null,
-                                episodeNumber = null,
-                                hasNextEpisode = false,
-                                hasPrevEpisode = false,
-                                availableEpisodes = emptyList(),
-                                availableSeasons = emptyList(),
-                                isEpisodesLoading = false,
-                                backdropUrl = currentBackdropUrl
-                            )
-                        }
-                    } catch (_: Exception) {}
+                val hasCachedMovieMeta = effectiveEnriched != null ||
+                    (cachedCatalogItem != null && !cachedLogo.isNullOrBlank() &&
+                        !cachedCatalogItem.rating.isNullOrBlank() && cachedCatalogItem.genres.isNotEmpty())
+                if (hasCachedMovieMeta) {
+                    _uiState.update {
+                        it.copy(
+                            episodeTitle = null,
+                            seasonNumber = null,
+                            episodeNumber = null,
+                            hasNextEpisode = false,
+                            hasPrevEpisode = false,
+                            availableEpisodes = emptyList(),
+                            availableSeasons = emptyList(),
+                            isEpisodesLoading = false,
+                            backdropUrl = currentBackdropUrl
+                        )
+                    }
+                } else {
+                    launch {
+                        try {
+                            val detail = repository.getDetails(mediaId, type, provider)
+                            currentPosterUrl = detail.posterUrl?.takeIf { it.isNotBlank() } ?: currentPosterUrl
+                            currentBackdropUrl = (detail.backdropUrl ?: detail.posterUrl)?.takeIf { it.isNotBlank() } ?: currentBackdropUrl
+                            _uiState.update {
+                                it.copy(
+                                    mediaTitle = detail.title.ifBlank { it.mediaTitle },
+                                    episodeTitle = null,
+                                    logoUrl = detail.logoUrl ?: effectiveEnriched?.logoUrl ?: it.logoUrl,
+                                    genres = if (detail.genres.isNotEmpty()) detail.genres else (effectiveEnriched?.genres ?: it.genres),
+                                    rating = detail.rating ?: effectiveEnriched?.rating ?: it.rating,
+                                    contentRating = detail.contentRating ?: effectiveEnriched?.contentRating ?: it.contentRating,
+                                    seasonNumber = null,
+                                    episodeNumber = null,
+                                    hasNextEpisode = false,
+                                    hasPrevEpisode = false,
+                                    availableEpisodes = emptyList(),
+                                    availableSeasons = emptyList(),
+                                    isEpisodesLoading = false,
+                                    backdropUrl = currentBackdropUrl
+                                )
+                            }
+                        } catch (_: Exception) {}
+                    }
                 }
             }
 

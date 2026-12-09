@@ -881,4 +881,219 @@ class TmdbQuotaOptimizationTest {
         val resolved = TmdbBridge.resolveLogo(mockClient, tmdbId = "157336", isTv = false, apiKey = "")
         assertEquals("https://image.tmdb.org/t/p/w500/raster_logo.png", resolved)
     }
+
+    @Test
+    fun metadataSeasonsLogosAndSearchPersistToDiskAcrossRestartAndPreserveOnClearHome() = runBlocking {
+        val tempDir = Files.createTempDirectory("tmdb_full_disk_cache_test").toFile()
+        try {
+            TmdbBridge.initDiskCache(tempDir)
+            val httpCalls = AtomicInteger(0)
+            val mockClient = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val url = chain.request().url
+                    if (!url.host.contains("euthopiar-vault")) {
+                        return@addInterceptor jsonResponse(chain, 404, "{}")
+                    }
+                    httpCalls.incrementAndGet()
+                    when {
+                        url.encodedPath == "/3/movie/999/images" -> jsonResponse(
+                            chain,
+                            200,
+                            """{"id":999,"logos":[{"file_path":"/logo999.png","iso_639_1":"en","vote_average":9.5}]}"""
+                        )
+                        url.encodedPath == "/3/movie/550" -> jsonResponse(
+                            chain,
+                            200,
+                            """
+                            {
+                              "id": 550,
+                              "title": "Fight Club",
+                              "poster_path": "/fc_p.jpg",
+                              "backdrop_path": "/fc_b.jpg",
+                              "overview": "First rule.",
+                              "vote_average": 8.4,
+                              "runtime": 139,
+                              "release_date": "1999-10-15",
+                              "genres": [{"id": 18, "name": "Drama"}],
+                              "external_ids": {"imdb_id": "tt0137523"},
+                              "credits": {"cast": [], "crew": []},
+                              "videos": {"results": []},
+                              "recommendations": {"results": []},
+                              "images": {"logos": [{"file_path": "/fc_logo.png", "iso_639_1": "en", "vote_average": 9.0}]}
+                            }
+                            """.trimIndent()
+                        )
+                        url.encodedPath == "/3/tv/1399/season/1" -> jsonResponse(
+                            chain,
+                            200,
+                            """
+                            {
+                              "season_number": 1,
+                              "episodes": [
+                                {"episode_number": 1, "name": "Winter Is Coming", "overview": "Ep 1", "still_path": "/s1e1.jpg", "runtime": 62}
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                        url.encodedPath == "/3/search/multi" -> jsonResponse(
+                            chain,
+                            200,
+                            """
+                            {
+                              "page": 1,
+                              "results": [
+                                {
+                                  "id": 603,
+                                  "media_type": "movie",
+                                  "title": "The Matrix",
+                                  "poster_path": "/m_p.jpg",
+                                  "backdrop_path": "/m_b.jpg",
+                                  "vote_average": 8.7,
+                                  "release_date": "1999-03-31"
+                                }
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                        else -> jsonResponse(chain, 404, "{}")
+                    }
+                }
+                .build()
+
+            val logo = TmdbBridge.resolveLogo(mockClient, tmdbId = "999", isTv = false, apiKey = "")
+            assertEquals("https://image.tmdb.org/t/p/w500/logo999.png", logo)
+
+            val details = TmdbBridge.fetchEnrichedDetails(mockClient, tmdbId = "550", isTv = false, providerName = "tmdb", apiKey = "")
+            assertNotNull(details)
+            assertEquals("Fight Club", details?.title)
+
+            val seasons = TmdbBridge.fetchTmdbSeasons(mockClient, tmdbId = "1399", seasons = listOf(1), apiKey = "")
+            assertEquals("Winter Is Coming", seasons[1]?.get(1)?.name)
+
+            val search = TmdbBridge.searchMulti(mockClient, query = "Matrix", apiKey = "")
+            assertEquals(1, search.size)
+            assertEquals("The Matrix", search.first().title)
+            assertEquals(4, httpCalls.get())
+
+            val cacheDir = File(tempDir, TmdbBridge.DISK_CACHE_DIR_NAME)
+            val logoMapFile = File(cacheDir, "logo_map.json")
+            val detailFile = File(cacheDir, "details/movie_550.json")
+            val seasonFile = File(cacheDir, "seasons/1399_s1.json")
+            val searchDir = File(cacheDir, "search")
+            assertTrue(logoMapFile.exists())
+            assertTrue(detailFile.exists())
+            assertTrue(seasonFile.exists())
+            assertTrue(searchDir.listFiles()?.any { it.isFile && it.name.endsWith(".json") } == true)
+
+            // Home catalog clear must preserve metadata, seasons, logos, and search disk caches
+            TmdbBridge.clearHomeCatalogCache()
+            assertTrue(logoMapFile.exists())
+            assertTrue(detailFile.exists())
+            assertTrue(seasonFile.exists())
+            assertTrue(searchDir.listFiles()?.any { it.isFile && it.name.endsWith(".json") } == true)
+
+            // Simulate full process restart: clear RAM and reload from disk
+            TmdbBridge.clearCachesForTesting()
+            TmdbBridge.initDiskCache(tempDir)
+
+            val failClient = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    throw AssertionError("Expected 0 HTTP requests on warm disk cache hit: ${chain.request().url}")
+                }
+                .build()
+
+            val warmLogo = TmdbBridge.resolveLogo(failClient, tmdbId = "999", isTv = false, apiKey = "")
+            assertEquals("https://image.tmdb.org/t/p/w500/logo999.png", warmLogo)
+
+            val warmDetails = TmdbBridge.fetchEnrichedDetails(failClient, tmdbId = "550", isTv = false, providerName = "tmdb", apiKey = "")
+            assertNotNull(warmDetails)
+            assertEquals("Fight Club", warmDetails?.title)
+
+            val warmSeasons = TmdbBridge.fetchTmdbSeasons(failClient, tmdbId = "1399", seasons = listOf(1), apiKey = "")
+            assertEquals("Winter Is Coming", warmSeasons[1]?.get(1)?.name)
+
+            val warmSearch = TmdbBridge.searchMulti(failClient, query = "  matrix  ", apiKey = "")
+            assertEquals(1, warmSearch.size)
+            assertEquals("The Matrix", warmSearch.first().title)
+
+            TmdbBridge.clearAllDiskCache()
+            assertFalse(logoMapFile.exists())
+            assertFalse(detailFile.exists())
+            assertFalse(seasonFile.exists())
+            assertFalse(searchDir.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun searchLocalCachedCatalogs_returnsMatchingTitlesWithZeroHttpCalls() = runBlocking {
+        val staticPayload = """
+            {
+              "generatedAtMs": ${System.currentTimeMillis()},
+              "soapIds": [],
+              "rows": [
+                {
+                  "title": "Trending Today",
+                  "items": [
+                    {
+                      "id": "66732",
+                      "title": "Stranger Things",
+                      "url": "tmdb://66732",
+                      "posterUrl": "https://image.tmdb.org/t/p/w780/st.jpg",
+                      "type": "TV_SERIES",
+                      "year": 2016,
+                      "rating": "8.6",
+                      "logoUrl": "https://image.tmdb.org/t/p/w500/st_logo.png",
+                      "genres": ["Sci-Fi & Fantasy", "Mystery"]
+                    },
+                    {
+                      "id": "693134",
+                      "title": "Dune: Part Two",
+                      "url": "tmdb://693134",
+                      "posterUrl": "https://image.tmdb.org/t/p/w780/dune2.jpg",
+                      "type": "MOVIE",
+                      "year": 2024,
+                      "rating": "8.3"
+                    },
+                    {
+                      "id": "603",
+                      "title": "The Matrix",
+                      "url": "tmdb://603",
+                      "posterUrl": "https://image.tmdb.org/t/p/w780/matrix.jpg",
+                      "type": "MOVIE",
+                      "year": 1999,
+                      "rating": "8.7"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val cdnCalls = AtomicInteger(0)
+        val cdnClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                cdnCalls.incrementAndGet()
+                jsonResponse(chain, 200, staticPayload)
+            }
+            .build()
+
+        TmdbBridge.configureStaticCatalog("https://thearcreactorguy.github.io/Euthopiar-Catalogs")
+        val rows = TmdbBridge.fetchHomeCatalog(cdnClient, ContentRegionPreset.GLOBAL, apiKey = "")
+        assertTrue(rows.isNotEmpty())
+        assertEquals(1, cdnCalls.get())
+
+        val strangerMatches = TmdbBridge.searchLocalCachedCatalogs("stranger")
+        assertEquals(1, strangerMatches.size)
+        assertEquals("Stranger Things", strangerMatches.first().title)
+
+        val duneMatches = TmdbBridge.searchLocalCachedCatalogs("dune part")
+        assertEquals(1, duneMatches.size)
+        assertEquals("Dune: Part Two", duneMatches.first().title)
+
+        assertTrue(TmdbBridge.searchLocalCachedCatalogs("a").isEmpty())
+        assertNotNull(TmdbBridge.getCachedCatalogItem("66732", isTv = true))
+        assertEquals(1, cdnCalls.get())
+    }
 }

@@ -19,9 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,8 +70,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -316,15 +316,47 @@ fun EpisodeSelectorPanel(
     val dismissFadeRangePx = with(density) { 240.dp.toPx() }
     var scrollToActivePulse by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(isOpen) {
+    var isMounted by remember { mutableStateOf(isOpen) }
+    val openProgress = remember { Animatable(if (isOpen) 1f else 0f) }
+    val currentIsOpen by rememberUpdatedState(isOpen)
+
+    LaunchedEffect(isOpen, reduceMotion) {
         if (isOpen) {
-            dragOffsetY.snapTo(0f)
+            isMounted = true
+            if (openProgress.value <= 0.001f) {
+                dragOffsetY.snapTo(0f)
+                // Let cold composition, Haze attachment, and LazyRow layout complete while invisible
+                withFrameNanos {}
+            }
+            openProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = if (reduceMotion) {
+                    tween(PlayerTokens.ReduceMotionFadeInMs)
+                } else {
+                    tween(durationMillis = 300, easing = Motion.DrawerCurve)
+                }
+            )
+        } else {
+            openProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = if (reduceMotion) {
+                    tween(PlayerTokens.ReduceMotionFadeOutMs)
+                } else {
+                    tween(durationMillis = 195, easing = Motion.DrawerCurve)
+                }
+            )
+            if (!currentIsOpen) {
+                dragOffsetY.snapTo(0f)
+                isMounted = false
+            }
         }
     }
 
     BackHandler(enabled = isOpen) {
         onDismiss()
     }
+
+    if (!isOpen && !isMounted) return
 
     val seasonsList = remember(availableSeasons, currentSeason) {
         val unique = availableSeasons.distinct().sorted()
@@ -346,158 +378,130 @@ fun EpisodeSelectorPanel(
             .zIndex(22f)
     ) {
         // Layer A: Full-screen atmospheric live Haze veil + directional cinema scrim
-        AnimatedVisibility(
-            visible = isOpen,
-            enter = fadeIn(
-                tween(
-                    durationMillis = if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else 220,
-                    easing = Motion.EaseOutQuint
-                )
-            ),
-            exit = fadeOut(
-                tween(
-                    durationMillis = if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else 175,
-                    easing = Motion.EaseOutQuint
-                )
-            ),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            val dragFadeFactor = (1f - (dragOffsetY.value / dismissFadeRangePx)).coerceIn(0.18f, 1f)
-            val topScrimAlpha = if (canBlur) 0.42f else if (isAmoled) 0.78f else 0.70f
-            val midScrimAlpha = if (canBlur) 0.66f else if (isAmoled) 0.90f else 0.85f
-            val bottomScrimAlpha = if (canBlur) 0.90f else if (isAmoled) 0.98f else 0.95f
+        val topScrimAlpha = if (canBlur) 0.42f else if (isAmoled) 0.78f else 0.70f
+        val midScrimAlpha = if (canBlur) 0.66f else if (isAmoled) 0.90f else 0.85f
+        val bottomScrimAlpha = if (canBlur) 0.90f else if (isAmoled) 0.98f else 0.95f
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = dragFadeFactor }
-                    .then(
-                        if (canBlur && playerHaze != null) {
-                            Modifier.hazeEffect(state = playerHaze) {
-                                backgroundColor = EuthopiarGlassTokens.backdropBaseColor(isAmoled)
-                                blurRadius = if (isLiquidGlass) {
-                                    EuthopiarLiquidGlassTokens.OverlayCrystalBlurRadius
-                                } else {
-                                    EuthopiarGlassTokens.AppleFrostBlurRadius
-                                }
-                                tints = listOf(HazeTint(Color.Black.copy(alpha = 0.28f)))
-                                noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.AppleFrostNoiseFactor
-                                fallbackTint = HazeTint(Color.Black.copy(alpha = 0.82f))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val dragFadeFactor = (1f - (dragOffsetY.value / dismissFadeRangePx)).coerceIn(0.18f, 1f)
+                    alpha = (openProgress.value * dragFadeFactor).coerceIn(0f, 1f)
+                }
+                .then(
+                    if (canBlur && playerHaze != null) {
+                        Modifier.hazeEffect(state = playerHaze) {
+                            backgroundColor = EuthopiarGlassTokens.backdropBaseColor(isAmoled)
+                            blurRadius = if (isLiquidGlass) {
+                                EuthopiarLiquidGlassTokens.OverlayCrystalBlurRadius
+                            } else {
+                                EuthopiarGlassTokens.AppleFrostBlurRadius
                             }
-                        } else {
-                            Modifier
+                            tints = listOf(HazeTint(Color.Black.copy(alpha = 0.28f)))
+                            noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.AppleFrostNoiseFactor
+                            fallbackTint = HazeTint(Color.Black.copy(alpha = 0.82f))
                         }
-                    )
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = topScrimAlpha),
-                            0.42f to Color.Black.copy(alpha = midScrimAlpha),
-                            1.0f to Color.Black.copy(alpha = bottomScrimAlpha)
-                        )
-                    )
-                    .pointerInput(Unit) {
-                        detectTapGestures { onDismiss() }
+                    } else {
+                        Modifier
                     }
-                    .pointerInput(reduceMotion) {
-                        var lastDragDelta = 0f
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragOffsetY.value > dismissThresholdPx || lastDragDelta > 28f) {
-                                    onDismiss()
-                                } else {
-                                    scope.launch {
-                                        if (reduceMotion) dragOffsetY.snapTo(0f)
-                                        else dragOffsetY.animateTo(0f, EuthopiarMotionTokens.SpringSheet)
-                                    }
-                                }
-                            },
-                            onDragCancel = {
+                )
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = topScrimAlpha),
+                        0.42f to Color.Black.copy(alpha = midScrimAlpha),
+                        1.0f to Color.Black.copy(alpha = bottomScrimAlpha)
+                    )
+                )
+                .pointerInput(Unit) {
+                    detectTapGestures { onDismiss() }
+                }
+                .pointerInput(reduceMotion) {
+                    var lastDragDelta = 0f
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dragOffsetY.value > dismissThresholdPx || lastDragDelta > 28f) {
+                                onDismiss()
+                            } else {
                                 scope.launch {
                                     if (reduceMotion) dragOffsetY.snapTo(0f)
                                     else dragOffsetY.animateTo(0f, EuthopiarMotionTokens.SpringSheet)
                                 }
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                lastDragDelta = dragAmount
-                                val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                scope.launch { dragOffsetY.snapTo(next) }
                             }
-                        )
-                    }
-            )
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                if (reduceMotion) dragOffsetY.snapTo(0f)
+                                else dragOffsetY.animateTo(0f, EuthopiarMotionTokens.SpringSheet)
+                            }
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            lastDragDelta = dragAmount
+                            val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                            scope.launch { dragOffsetY.snapTo(next) }
+                        }
+                    )
+                }
+        )
+
+        // Layer B: Frameless Full-Width Cinema Stage (bottom-anchored with GPU-driven glide)
+        val initialSeasonIdx = remember(seasonsList, selectedSeasonInPanel) {
+            seasonsList.indexOf(selectedSeasonInPanel).coerceAtLeast(0)
+        }
+        val seasonStripState = rememberLazyListState(initialFirstVisibleItemIndex = initialSeasonIdx)
+        var isActiveEpisodeVisibleInCurrentList by remember { mutableStateOf(true) }
+
+        val showJumpToCurrentPill by remember(
+            selectedSeasonInPanel,
+            activeSeason,
+            isActiveEpisodeVisibleInCurrentList
+        ) {
+            derivedStateOf {
+                selectedSeasonInPanel != activeSeason || !isActiveEpisodeVisibleInCurrentList
+            }
         }
 
-        // Layer B: Frameless Full-Width Cinema Stage (bottom-anchored with smooth ease-out glide)
-        AnimatedVisibility(
-            visible = isOpen,
-            enter = if (reduceMotion) {
-                fadeIn(tween(PlayerTokens.ReduceMotionFadeInMs))
-            } else {
-                fadeIn(tween(durationMillis = 230, easing = Motion.EaseOutQuint)) +
-                    slideInVertically(
-                        animationSpec = tween(durationMillis = 250, easing = Motion.EaseOutQuint),
-                        initialOffsetY = { (it * 0.14f).roundToInt() }
-                    )
-            },
-            exit = if (reduceMotion) {
-                fadeOut(tween(PlayerTokens.ReduceMotionFadeOutMs))
-            } else {
-                fadeOut(tween(durationMillis = 165, easing = Motion.EaseOutQuint)) +
-                    slideOutVertically(
-                        animationSpec = tween(durationMillis = 185, easing = Motion.EaseOutQuint),
-                        targetOffsetY = { (it * 0.12f).roundToInt() }
-                    )
-            },
+        // Keep active season pill smoothly visible
+        LaunchedEffect(selectedSeasonInPanel, seasonsList) {
+            val seasonIdx = seasonsList.indexOf(selectedSeasonInPanel)
+            if (seasonIdx >= 0) {
+                val visible = seasonStripState.layoutInfo.visibleItemsInfo
+                if (visible.none { it.index == seasonIdx }) {
+                    seasonStripState.animateScrollToItem(seasonIdx.coerceAtLeast(0))
+                }
+            }
+        }
+
+        val topBottomPad = if (isLandscape) Dimens.spacing12 else Dimens.spacing16
+        val horizontalEdgePad = Dimens.spacing24
+        val enterTravelPx = with(density) { (if (isLandscape) 88.dp else 112.dp).toPx() }
+
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .then(
+                    if (!isLandscape) {
+                        Modifier.heightIn(max = (screenHeightDp * 0.70f).dp)
+                    } else {
+                        Modifier
+                    }
+                )
+                .graphicsLayer {
+                    val progress = openProgress.value.coerceIn(0f, 1f)
+                    alpha = progress
+                    translationY = if (reduceMotion) {
+                        dragOffsetY.value
+                    } else {
+                        ((1f - progress) * enterTravelPx) + dragOffsetY.value
+                    }
+                }
+                .navigationBarsPadding()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(bottom = topBottomPad)
         ) {
-            val seasonStripState = rememberLazyListState()
-            var isActiveEpisodeVisibleInCurrentList by remember { mutableStateOf(true) }
-
-            val showJumpToCurrentPill by remember(
-                selectedSeasonInPanel,
-                activeSeason,
-                isActiveEpisodeVisibleInCurrentList
-            ) {
-                derivedStateOf {
-                    selectedSeasonInPanel != activeSeason || !isActiveEpisodeVisibleInCurrentList
-                }
-            }
-
-            // Keep active season pill smoothly visible
-            LaunchedEffect(selectedSeasonInPanel, seasonsList) {
-                val seasonIdx = seasonsList.indexOf(selectedSeasonInPanel)
-                if (seasonIdx >= 0) {
-                    val visible = seasonStripState.layoutInfo.visibleItemsInfo
-                    if (visible.none { it.index == seasonIdx }) {
-                        seasonStripState.animateScrollToItem(seasonIdx.coerceAtLeast(0))
-                    }
-                }
-            }
-
-            val topBottomPad = if (isLandscape) Dimens.spacing12 else Dimens.spacing16
-            val horizontalEdgePad = Dimens.spacing24
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (!isLandscape) {
-                            Modifier.heightIn(max = (screenHeightDp * 0.70f).dp)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .graphicsLayer {
-                        translationY = dragOffsetY.value
-                    }
-                    .navigationBarsPadding()
-                    .statusBarsPadding()
-                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                    .padding(bottom = topBottomPad)
-            ) {
                 // Drag-to-dismiss zone: centered grabber pill + editorial header row
                 Column(
                     modifier = Modifier
@@ -826,22 +830,28 @@ fun EpisodeSelectorPanel(
                             )
                         }
                     } else {
-                        val seasonListState = rememberLazyListState()
                         val leadingPeekPx = with(density) { 20.dp.roundToPx() }
                         val targetActiveIdx = remember(seasonEpisodes, activeSeason, activeEpisode) {
                             seasonEpisodes.indexOfFirst {
                                 it.seasonNumber == activeSeason && it.episodeNumber == activeEpisode
                             }
                         }
+                        val seasonListState = rememberLazyListState(
+                            initialFirstVisibleItemIndex = if (targetActiveIdx >= 0) targetActiveIdx else 0,
+                            initialFirstVisibleItemScrollOffset = if (targetActiveIdx > 0) -leadingPeekPx else 0
+                        )
 
-                        // Position active episode immediately on open or season switch
+                        // Position active episode if selection/data changes after initial composition
                         LaunchedEffect(isOpen, targetSeason, targetActiveIdx) {
-                            if (isOpen && targetActiveIdx >= 0) {
-                                seasonListState.scrollToItem(
-                                    index = targetActiveIdx,
-                                    scrollOffset = if (targetActiveIdx > 0) -leadingPeekPx else 0
-                                )
-                            } else if (isOpen) {
+                            if (!isOpen) return@LaunchedEffect
+                            if (targetActiveIdx >= 0) {
+                                if (seasonListState.firstVisibleItemIndex != targetActiveIdx) {
+                                    seasonListState.scrollToItem(
+                                        index = targetActiveIdx,
+                                        scrollOffset = if (targetActiveIdx > 0) -leadingPeekPx else 0
+                                    )
+                                }
+                            } else if (seasonListState.firstVisibleItemIndex != 0) {
                                 seasonListState.scrollToItem(0)
                             }
                         }
@@ -968,7 +978,6 @@ fun EpisodeSelectorPanel(
                         }
                     }
                 }
-            }
         }
     }
 }

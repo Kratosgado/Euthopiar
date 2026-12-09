@@ -1,3 +1,15 @@
+### What's New in Euthopiar v1.8.1
+
+**Playback & Player Polish**
+- Fixed an audio issue where quiet or non-dialogue scenes could fade out to near-silence on earphones when audio enhancements were turned off, and balanced surround-to-stereo downmixing.
+- Refined Hold-for-2x playback so slight thumb movement no longer cancels 2x speed or accidentally opens brightness/volume sliders, with a sleeker, dead-center `2x` indicator pill.
+- Smoothed out the Episode Selector panel opening animation and drag responsiveness.
+
+**Faster Loading & Smarter Search**
+- Upgraded Search with instant on-device catalog matches while typing, Enter-to-search for full catalog lookup, and smarter ranking that brings the closest match and newest releases to the top.
+- Added persistent on-device caching for show/movie details, logos, ratings, TV seasons, and searches while eliminating duplicate metadata fetches in the Player, Details, and Home screens for faster reopening and lighter network usage.
+---
+
 ### What's New in v1.8.0
 
 - **Viscoelastic Liquid Glass Physics & Luminous Porcelain Play CTA:** Added directional press-and-drag squash-and-stretch with 3D lens tilt, coupled elastic recoil springs, and caustic edge highlights across buttons, cards, and every player control. Upgraded the primary Play CTA to opaque Luminous Porcelain with poster-tinted ambient glow and fixed hero expansion clipping.

@@ -124,7 +124,6 @@ class MediaDetailsViewModel(
     private var currentFallbackLogoUrl: String? = null
     private var hasUserManuallySelectedSeason = false
     private val loadingSeasons = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-    private var loadingLogoJob: kotlinx.coroutines.Job? = null
 
     fun loadDetails(
         mediaId: String,
@@ -200,32 +199,18 @@ class MediaDetailsViewModel(
             logoUrl = preloadedLogo
         )
 
-        loadingLogoJob?.cancel()
-        if (preloadedLogo.isNullOrBlank()) {
-            val requestedMediaId = mediaId
-            loadingLogoJob = viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val mediaItem = com.euthopiar.core.model.MediaItem(
-                        id = requestedMediaId,
-                        title = fallbackTitle ?: "",
-                        url = "",
-                        posterUrl = fallbackPosterUrl,
-                        type = type ?: MediaType.MOVIE,
-                        provider = provider
-                    )
-                    val resolvedLogo = repository.resolveLogo(mediaItem, provider)
-                    if (!resolvedLogo.isNullOrBlank() && currentMediaId == requestedMediaId) {
-                        val current = _uiState.value
-                        if (current is MediaDetailsUiState.Loading && current.logoUrl.isNullOrBlank()) {
-                            _uiState.value = current.copy(logoUrl = resolvedLogo)
-                        }
-                    }
-                } catch (_: Throwable) {}
-            }
-        }
-
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                if (preloadedLogo.isNullOrBlank()) {
+                    val diskCached = com.euthopiar.core.util.TmdbBridge.loadCachedEnrichedDetails(mediaId, isTv)
+                    val diskLogo = diskCached?.logoUrl
+                    if (!diskLogo.isNullOrBlank() && currentMediaId == mediaId) {
+                        val current = _uiState.value
+                        if (current is MediaDetailsUiState.Loading && current.logoUrl.isNullOrBlank()) {
+                            _uiState.value = current.copy(logoUrl = diskLogo)
+                        }
+                    }
+                }
                 val hintSeason = if (mediaId.contains(':')) {
                     mediaId.split(':').getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
                 } else null

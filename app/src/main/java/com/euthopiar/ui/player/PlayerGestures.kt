@@ -19,6 +19,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -409,17 +411,19 @@ fun PlayerGestureOverlay(
 
                     val touchSlop = viewConfiguration.touchSlop
                     val minVerticalDragSlop = touchSlop * 2.5f
+                    val preHoldMoveSlop = touchSlop * 2.5f
                     var isDragging = false
+                    var isHold2xActive = false
                     var seekDragStartX = 0f
                     var seekBasePositionMs = 0L
-                    var isHold2xActive = false
+                    var hasMovedBeyondHoldSlop = false
                     var lastY = startPos.y
 
                     var holdJob: Job? = null
                     if (!currentControlsVisible) {
                         holdJob = scope.launch {
                             delay(300)
-                            if (!isDragging && !isPinchActive) {
+                            if (!isDragging && !isPinchActive && !hasMovedBeyondHoldSlop) {
                                 isHold2xActive = true
                                 try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
                                 currentOnHold2xStart()
@@ -427,225 +431,225 @@ fun PlayerGestureOverlay(
                         }
                     }
 
-                    while (true) {
-                        val event = awaitPointerEvent()
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
 
-                        // 1. Two-Finger Pinch Gesture (Section 4.2)
-                        val pressedPointers = event.changes.filter { it.pressed }
-                        if (pressedPointers.size >= 2) {
-                            holdJob?.cancel()
+                            // 1. Two-Finger Pinch Gesture (Section 4.2)
+                            val pressedPointers = event.changes.filter { it.pressed }
+                            if (pressedPointers.size >= 2) {
+                                holdJob?.cancel()
                             if (currentDragMode == DragMode.SEEK) {
                                 swipeSeekVisible = false
                                 currentDragMode = DragMode.NONE
                                 isDragging = false
                             }
-                            if (isHold2xActive) {
-                                isHold2xActive = false
-                                currentOnHold2xEnd()
-                            }
-                            val p0 = pressedPointers[0].position
-                            val p1 = pressedPointers[1].position
-                            val dist = (p0 - p1).getDistance()
-
-                            pressedPointers[0].consume()
-                            pressedPointers[1].consume()
-
-                            if (!isPinchActive) {
-                                if (abs(dist - initialPinchDist) > touchSlop || initialPinchDist <= 0f) {
-                                    initialPinchDist = dist
-                                    activePinchStartMode = currentAspectRatioMode
-                                    pendingPinchMode = activePinchStartMode
-                                    isPinchActive = true
-                                    currentOnPinchGestureActiveChanged(true)
-                                    val startScale = if (activePinchStartMode == AspectRatioMode.ZOOM) currentFillScale else 1.0f
-                                    interactiveSurfaceScale = startScale
-                                    currentOnPinchScaleChanged(startScale)
-                                    currentOnPinchBadgeLabel(if (activePinchStartMode == AspectRatioMode.ZOOM) "Fill Screen" else "Fit to Screen")
+                                if (isHold2xActive) {
+                                    isHold2xActive = false
+                                    currentOnHold2xEnd()
                                 }
-                            } else {
-                                val r = if (initialPinchDist > 0f) dist / initialPinchDist else 1.0f
-                                val startScale = if (activePinchStartMode == AspectRatioMode.ZOOM) currentFillScale else 1.0f
-                                val rawScale = startScale * r
-                                val surfaceScale = if (activePinchStartMode == AspectRatioMode.ZOOM) {
-                                    // Squeezing IN from ZOOM: smoothly scale from currentFillScale down to 1.0f.
-                                    // Dock solidly at 1.0f so the video never collapses into an ugly floating rectangle!
-                                    if (rawScale < 1.0f) {
-                                        1.0f - 0.015f * kotlin.math.tanh((1.0f - rawScale) / 0.15f)
-                                    } else if (rawScale > currentFillScale) {
-                                        currentFillScale + PlayerMotionMath.DELTA_S_MAX * kotlin.math.tanh((rawScale - currentFillScale) / 0.35f)
-                                    } else {
-                                        rawScale
+                                val p0 = pressedPointers[0].position
+                                val p1 = pressedPointers[1].position
+                                val dist = (p0 - p1).getDistance()
+
+                                pressedPointers[0].consume()
+                                pressedPointers[1].consume()
+
+                                if (!isPinchActive) {
+                                    if (abs(dist - initialPinchDist) > touchSlop || initialPinchDist <= 0f) {
+                                        initialPinchDist = dist
+                                        activePinchStartMode = currentAspectRatioMode
+                                        pendingPinchMode = activePinchStartMode
+                                        isPinchActive = true
+                                        currentOnPinchGestureActiveChanged(true)
+                                        val startScale = if (activePinchStartMode == AspectRatioMode.ZOOM) currentFillScale else 1.0f
+                                        interactiveSurfaceScale = startScale
+                                        currentOnPinchScaleChanged(startScale)
+                                        currentOnPinchBadgeLabel(if (activePinchStartMode == AspectRatioMode.ZOOM) "Fill Screen" else "Fit to Screen")
                                     }
                                 } else {
-                                    PlayerMotionMath.rubberBandedVideoScale(
+                                    val r = if (initialPinchDist > 0f) dist / initialPinchDist else 1.0f
+                                    val startScale = if (activePinchStartMode == AspectRatioMode.ZOOM) currentFillScale else 1.0f
+                                    val rawScale = startScale * r
+                                    val surfaceScale = if (activePinchStartMode == AspectRatioMode.ZOOM) {
+                                        // Squeezing IN from ZOOM: smoothly scale from currentFillScale down to 1.0f.
+                                        // Dock solidly at 1.0f so the video never collapses into an ugly floating rectangle!
+                                        if (rawScale < 1.0f) {
+                                            1.0f - 0.015f * kotlin.math.tanh((1.0f - rawScale) / 0.15f)
+                                        } else if (rawScale > currentFillScale) {
+                                            currentFillScale + PlayerMotionMath.DELTA_S_MAX * kotlin.math.tanh((rawScale - currentFillScale) / 0.35f)
+                                        } else {
+                                            rawScale
+                                        }
+                                    } else {
+                                        PlayerMotionMath.rubberBandedVideoScale(
+                                            pinchRatio = r,
+                                            committedScale = startScale,
+                                            sFit = 1.0f,
+                                            sFill = currentFillScale
+                                        )
+                                    }
+                                    interactiveSurfaceScale = surfaceScale
+                                    currentOnPinchScaleChanged(surfaceScale)
+
+                                    val targetMode = PlayerMotionMath.evaluatePinchHysteresis(
+                                        startMode = activePinchStartMode,
+                                        surfaceScale = surfaceScale,
                                         pinchRatio = r,
-                                        committedScale = startScale,
                                         sFit = 1.0f,
                                         sFill = currentFillScale
                                     )
+
+                                    if (targetMode != pendingPinchMode) {
+                                        pendingPinchMode = targetMode
+                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        currentOnPinchBadgeLabel(if (targetMode == AspectRatioMode.ZOOM) "Fill Screen" else "Fit to Screen")
+                                    }
                                 }
-                                interactiveSurfaceScale = surfaceScale
-                                currentOnPinchScaleChanged(surfaceScale)
-
-                                val targetMode = PlayerMotionMath.evaluatePinchHysteresis(
-                                    startMode = activePinchStartMode,
-                                    surfaceScale = surfaceScale,
-                                    pinchRatio = r,
-                                    sFit = 1.0f,
-                                    sFill = currentFillScale
-                                )
-
-                                if (targetMode != pendingPinchMode) {
-                                    pendingPinchMode = targetMode
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                    currentOnPinchBadgeLabel(if (targetMode == AspectRatioMode.ZOOM) "Fill Screen" else "Fit to Screen")
-                                }
-                            }
-                        } else if (isPinchActive) {
-                            handlePinchRelease()
-                            break
-                        }
-
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-
-                        // Pointer Release
-                        if (!change.pressed) {
-                            holdJob?.cancel()
-
-                            if (isHold2xActive) {
-                                isHold2xActive = false
-                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                currentOnHold2xEnd()
-                                change.consume()
-                                break
-                            }
-
-                            // Pinch Release Handoff (Section 4.2 Settling Spring)
-                            if (isPinchActive) {
+                            } else if (isPinchActive) {
                                 handlePinchRelease()
                                 break
                             }
 
-                            if (!isDragging && !justFinishedPinch) {
-                                val now = System.currentTimeMillis()
-                                val tapX = change.position.x
-                                val isLeftHalf = tapX < (screenWidthPx * 0.5f)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
 
-                                val isOngoingSeek = overlayAlpha.value > 0.05f || internalAccumSeconds != 0
-                                if (isOngoingSeek) {
-                                    pendingSingleTapJob?.cancel()
-                                    pendingSingleTapJob = null
-                                    val sigma = if (isLeftHalf) -1 else 1
-                                    handleDoubleTapSeek(sigma, change.position)
-                                } else if (!currentControlsVisible) {
-                                    val isDoubleTap = (now - lastTapTime < 300L) &&
-                                            ((change.position - lastTapOffset).getDistance() < touchSlop * 2)
+                            // Pointer Release
+                            if (!change.pressed) {
+                                holdJob?.cancel()
 
-                                    if (isDoubleTap) {
+                                if (isHold2xActive) {
+                                    isHold2xActive = false
+                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    currentOnHold2xEnd()
+                                    change.consume()
+                                    break
+                                }
+
+                                // Pinch Release Handoff (Section 4.2 Settling Spring)
+                                if (isPinchActive) {
+                                    handlePinchRelease()
+                                    break
+                                }
+
+                                if (!isDragging && !justFinishedPinch) {
+                                    val now = System.currentTimeMillis()
+                                    val tapX = change.position.x
+                                    val isLeftHalf = tapX < (screenWidthPx * 0.5f)
+
+                                    val isOngoingSeek = overlayAlpha.value > 0.05f || internalAccumSeconds != 0
+                                    if (isOngoingSeek) {
+                                        pendingSingleTapJob?.cancel()
+                                        pendingSingleTapJob = null
+                                        val sigma = if (isLeftHalf) -1 else 1
+                                        handleDoubleTapSeek(sigma, change.position)
+                                    } else if (!currentControlsVisible) {
+                                        val isDoubleTap = (now - lastTapTime < 300L) &&
+                                                ((change.position - lastTapOffset).getDistance() < touchSlop * 2)
+
+                                        if (isDoubleTap) {
+                                            pendingSingleTapJob?.cancel()
+                                            pendingSingleTapJob = null
+                                            lastTapTime = 0L
+                                            val sigma = if (isLeftHalf) -1 else 1
+                                            handleDoubleTapSeek(sigma, change.position)
+                                        } else {
+                                            lastTapTime = now
+                                            lastTapOffset = change.position
+                                            pendingSingleTapJob?.cancel()
+                                            pendingSingleTapJob = scope.launch {
+                                                delay(300L)
+                                                currentOnSingleTap()
+                                            }
+                                        }
+                                    } else {
                                         pendingSingleTapJob?.cancel()
                                         pendingSingleTapJob = null
                                         lastTapTime = 0L
-                                        val sigma = if (isLeftHalf) -1 else 1
-                                        handleDoubleTapSeek(sigma, change.position)
-                                    } else {
-                                        lastTapTime = now
-                                        lastTapOffset = change.position
-                                        pendingSingleTapJob?.cancel()
-                                        pendingSingleTapJob = scope.launch {
-                                            delay(300L)
-                                            currentOnSingleTap()
-                                        }
+                                        currentOnSingleTap()
                                     }
                                 } else {
-                                    pendingSingleTapJob?.cancel()
-                                    pendingSingleTapJob = null
-                                    lastTapTime = 0L
-                                    currentOnSingleTap()
-                                }
-                            } else {
                                 if (currentDragMode == DragMode.SEEK) {
                                     val delta = swipeSeekDeltaMs
                                     swipeSeekVisible = false
                                     swipeSeekDeltaMs = 0L
                                     if (delta != 0L) currentOnSwipeSeek(delta)
                                 }
-                                // Terminal volume flush on drag gesture release (Section 3.4)
-                                if (currentDragMode == DragMode.VOLUME) {
-                                    val finalVol = dragVolumeAcc.roundToInt().coerceIn(0, maxVolume)
-                                    val now = System.currentTimeMillis()
-                                    if (PlayerMotionMath.shouldDispatchVolumeIpc(finalVol, lastSentVolume, now, lastIpcTimeMs, maxVolume, isGestureRelease = true)) {
-                                        lastSentVolume = finalVol
-                                        lastIpcTimeMs = now
-                                        scope.launch(Dispatchers.Default) {
-                                            try { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, finalVol, 0) } catch (_: Exception) {}
+                                    // Terminal volume flush on drag gesture release (Section 3.4)
+                                    if (currentDragMode == DragMode.VOLUME) {
+                                        val finalVol = dragVolumeAcc.roundToInt().coerceIn(0, maxVolume)
+                                        val now = System.currentTimeMillis()
+                                        if (PlayerMotionMath.shouldDispatchVolumeIpc(finalVol, lastSentVolume, now, lastIpcTimeMs, maxVolume, isGestureRelease = true)) {
+                                            lastSentVolume = finalVol
+                                            lastIpcTimeMs = now
+                                            scope.launch(Dispatchers.Default) {
+                                                try { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, finalVol, 0) } catch (_: Exception) {}
+                                            }
                                         }
                                     }
+                                    currentDragMode = DragMode.NONE
+                                    isDragging = false
                                 }
-                                currentDragMode = DragMode.NONE
-                                isDragging = false
+                                break
                             }
-                            break
-                        }
 
-                        if (!isDragging && (change.position - startPos).getDistance() > touchSlop * 2) {
-                            holdJob?.cancel()
+                            // Lock hold-to-2x once active so finger drift never cancels it or triggers sliders
                             if (isHold2xActive) {
-                                isHold2xActive = false
-                                currentOnHold2xEnd()
+                                change.consume()
+                                continue
                             }
-                        }
 
-                        val totalDeltaX = abs(change.position.x - startPos.x)
-                        val totalDeltaY = abs(change.position.y - startPos.y)
-                        val canInitiateDrag = !currentControlsVisible && !isPinchActive && (isBrightnessDragZone || isVolumeDragZone)
-
-                        val canInitiateSeek = currentSwipeSeekEnabled && !isPinchActive &&
-                            currentDurationMsState > 0L && !isHold2xActive
-                        if (!isDragging && canInitiateSeek && totalDeltaX > touchSlop * 2f && totalDeltaX > (totalDeltaY * 1.5f)) {
-                            holdJob?.cancel()
-                            pendingSingleTapJob?.cancel()
-                            pendingSingleTapJob = null
-                            isDragging = true
-                            currentDragMode = DragMode.SEEK
-                            seekDragStartX = change.position.x
-                            seekBasePositionMs = currentPositionMsState
-                            swipeSeekDeltaMs = 0L
-                            swipeSeekTargetMs = seekBasePositionMs
-                            swipeSeekVisible = true
-                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                        }
-
-                        if (!isDragging && canInitiateDrag && totalDeltaY > minVerticalDragSlop && totalDeltaY > (totalDeltaX * 1.8f)) {
-                            holdJob?.cancel()
-                            if (isHold2xActive) {
-                                isHold2xActive = false
-                                currentOnHold2xEnd()
+                            if (!isDragging && (change.position - startPos).getDistance() > preHoldMoveSlop) {
+                                hasMovedBeyondHoldSlop = true
+                                holdJob?.cancel()
                             }
-                            isDragging = true
-                            currentDragMode = if (isBrightnessDragZone) DragMode.BRIGHTNESS else DragMode.VOLUME
 
-                            if (currentDragMode == DragMode.BRIGHTNESS) {
-                                val win = activity?.window
-                                val current = win?.attributes?.screenBrightness ?: -1f
-                                dragBrightnessAcc = if (current < 0f) {
-                                    try {
-                                        Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
-                                    } catch (_: Exception) {
-                                        0.5f
-                                    }
-                                } else current
-                                dragBrightnessAcc = dragBrightnessAcc.coerceIn(0.0f, 1.0f)
-                                triggerHud(false, (dragBrightnessAcc * 100).roundToInt())
-                            } else {
-                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                dragVolumeAcc = curVol.toFloat()
-                                lastSentVolume = curVol
-                                lastIpcTimeMs = System.currentTimeMillis()
-                                val pct = ((dragVolumeAcc / maxVolume) * 100).toInt()
-                                triggerHud(true, pct)
+                            val totalDeltaX = abs(change.position.x - startPos.x)
+                            val totalDeltaY = abs(change.position.y - startPos.y)
+                            val canInitiateDrag = !currentControlsVisible && !isPinchActive && !isHold2xActive && (isBrightnessDragZone || isVolumeDragZone)
+
+                            val canInitiateSeek = currentSwipeSeekEnabled && !isPinchActive &&
+                                currentDurationMsState > 0L && !isHold2xActive
+                            if (!isDragging && canInitiateSeek && totalDeltaX > touchSlop * 2f && totalDeltaX > (totalDeltaY * 1.5f)) {
+                                holdJob?.cancel()
+                                pendingSingleTapJob?.cancel()
+                                pendingSingleTapJob = null
+                                isDragging = true
+                                currentDragMode = DragMode.SEEK
+                                seekDragStartX = change.position.x
+                                seekBasePositionMs = currentPositionMsState
+                                swipeSeekDeltaMs = 0L
+                                swipeSeekTargetMs = seekBasePositionMs
+                                swipeSeekVisible = true
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
                             }
-                            lastY = change.position.y
-                        }
+
+                            if (!isDragging && canInitiateDrag && totalDeltaY > minVerticalDragSlop && totalDeltaY > (totalDeltaX * 1.8f)) {
+                                holdJob?.cancel()
+                                isDragging = true
+                                currentDragMode = if (isBrightnessDragZone) DragMode.BRIGHTNESS else DragMode.VOLUME
+
+                                if (currentDragMode == DragMode.BRIGHTNESS) {
+                                    val win = activity?.window
+                                    val current = win?.attributes?.screenBrightness ?: -1f
+                                    dragBrightnessAcc = if (current < 0f) {
+                                        try {
+                                            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+                                        } catch (_: Exception) {
+                                            0.5f
+                                        }
+                                    } else current
+                                    dragBrightnessAcc = dragBrightnessAcc.coerceIn(0.0f, 1.0f)
+                                    triggerHud(false, (dragBrightnessAcc * 100).roundToInt())
+                                } else {
+                                    val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                    dragVolumeAcc = curVol.toFloat()
+                                    lastSentVolume = curVol
+                                    lastIpcTimeMs = System.currentTimeMillis()
+                                    val pct = ((dragVolumeAcc / maxVolume) * 100).toInt()
+                                    triggerHud(true, pct)
+                                }
+                                lastY = change.position.y
+                            }
 
                         if (isDragging && currentDragMode == DragMode.SEEK) {
                             change.consume()
@@ -657,37 +661,44 @@ fun PlayerGestureOverlay(
                             swipeSeekTargetMs = target
                             swipeSeekDeltaMs = target - seekBasePositionMs
                         } else if (isDragging) {
-                            change.consume()
-                            val dragAmount = change.position.y - lastY
-                            lastY = change.position.y
-                            val deltaFraction = -dragAmount / (screenHeightPx * 0.9f)
+                                change.consume()
+                                val dragAmount = change.position.y - lastY
+                                lastY = change.position.y
+                                val deltaFraction = -dragAmount / (screenHeightPx * 0.9f)
 
-                            if (currentDragMode == DragMode.BRIGHTNESS) {
-                                dragBrightnessAcc = (dragBrightnessAcc + deltaFraction).coerceIn(0.0f, 1.0f)
-                                activity?.let { act ->
-                                    val lp = act.window.attributes
-                                    lp.screenBrightness = if (dragBrightnessAcc <= 0.001f) 0.001f else dragBrightnessAcc
-                                    act.window.attributes = lp
-                                }
-                                triggerHud(false, (dragBrightnessAcc * 100).roundToInt())
-                            } else if (currentDragMode == DragMode.VOLUME) {
-                                val deltaVol = deltaFraction * maxVolume
-                                dragVolumeAcc = (dragVolumeAcc + deltaVol).coerceIn(0f, maxVolume.toFloat())
-                                val targetVolInt = dragVolumeAcc.roundToInt().coerceIn(0, maxVolume)
-                                val now = System.currentTimeMillis()
-
-                                // Binder IPC Rate Limiting (Section 3.4)
-                                if (PlayerMotionMath.shouldDispatchVolumeIpc(targetVolInt, lastSentVolume, now, lastIpcTimeMs, maxVolume, isGestureRelease = false)) {
-                                    lastSentVolume = targetVolInt
-                                    lastIpcTimeMs = now
-                                    scope.launch(Dispatchers.Default) {
-                                        try { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolInt, 0) } catch (_: Exception) {}
+                                if (currentDragMode == DragMode.BRIGHTNESS) {
+                                    dragBrightnessAcc = (dragBrightnessAcc + deltaFraction).coerceIn(0.0f, 1.0f)
+                                    activity?.let { act ->
+                                        val lp = act.window.attributes
+                                        lp.screenBrightness = if (dragBrightnessAcc <= 0.001f) 0.001f else dragBrightnessAcc
+                                        act.window.attributes = lp
                                     }
-                                }
+                                    triggerHud(false, (dragBrightnessAcc * 100).roundToInt())
+                                } else if (currentDragMode == DragMode.VOLUME) {
+                                    val deltaVol = deltaFraction * maxVolume
+                                    dragVolumeAcc = (dragVolumeAcc + deltaVol).coerceIn(0f, maxVolume.toFloat())
+                                    val targetVolInt = dragVolumeAcc.roundToInt().coerceIn(0, maxVolume)
+                                    val now = System.currentTimeMillis()
 
-                                val pct = ((dragVolumeAcc / maxVolume) * 100).toInt()
-                                triggerHud(true, pct)
+                                    // Binder IPC Rate Limiting (Section 3.4)
+                                    if (PlayerMotionMath.shouldDispatchVolumeIpc(targetVolInt, lastSentVolume, now, lastIpcTimeMs, maxVolume, isGestureRelease = false)) {
+                                        lastSentVolume = targetVolInt
+                                        lastIpcTimeMs = now
+                                        scope.launch(Dispatchers.Default) {
+                                            try { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolInt, 0) } catch (_: Exception) {}
+                                        }
+                                    }
+
+                                    val pct = ((dragVolumeAcc / maxVolume) * 100).toInt()
+                                    triggerHud(true, pct)
+                                }
                             }
+                        }
+                    } finally {
+                        holdJob?.cancel()
+                        if (isHold2xActive) {
+                            isHold2xActive = false
+                            currentOnHold2xEnd()
                         }
                     }
                 }
@@ -799,45 +810,55 @@ fun PlayerGestureOverlay(
             enter = if (reduceMotion) {
                 fadeIn(tween(PlayerTokens.ReduceMotionFadeInMs))
             } else {
-                fadeIn(tween(PlayerTokens.Pill2XEnterMs)) + slideInVertically(
-                    initialOffsetY = { -with(density) { Dimens.spacing4.roundToPx() } },
-                    animationSpec = tween(PlayerTokens.Pill2XEnterMs, easing = PlayerTokens.EaseOut)
-                )
+                fadeIn(tween(PlayerTokens.Pill2XEnterMs, easing = PlayerTokens.EaseOut)) +
+                    scaleIn(
+                        initialScale = 0.94f,
+                        animationSpec = tween(PlayerTokens.Pill2XEnterMs, easing = PlayerTokens.EaseOut)
+                    ) +
+                    slideInVertically(
+                        initialOffsetY = { -with(density) { 6.dp.roundToPx() } },
+                        animationSpec = tween(PlayerTokens.Pill2XEnterMs, easing = PlayerTokens.EaseOut)
+                    )
             },
             exit = if (reduceMotion) {
                 fadeOut(tween(PlayerTokens.ReduceMotionFadeOutMs))
             } else {
-                slideOutVertically(
-                    targetOffsetY = { -with(density) { Dimens.spacing8.roundToPx() } },
-                    animationSpec = tween(PlayerTokens.Pill2XExitMs, easing = PlayerTokens.EaseIn)
-                ) + fadeOut(tween(PlayerTokens.Pill2XExitMs))
+                fadeOut(tween(PlayerTokens.Pill2XExitMs, easing = PlayerTokens.EaseIn)) +
+                    scaleOut(
+                        targetScale = 0.94f,
+                        animationSpec = tween(PlayerTokens.Pill2XExitMs, easing = PlayerTokens.EaseIn)
+                    ) +
+                    slideOutVertically(
+                        targetOffsetY = { -with(density) { 6.dp.roundToPx() } },
+                        animationSpec = tween(PlayerTokens.Pill2XExitMs, easing = PlayerTokens.EaseIn)
+                    )
             },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .padding(top = if (controlsVisible) 68.dp else PlayerTokens.PillMarginTop)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                .padding(top = if (controlsVisible) 64.dp else 14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .height(Dimens.spacing32)
+                    .height(26.dp)
                     .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
-                    .padding(horizontal = Dimens.spacing16),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = LucideIcons.FastForward,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(PlayerTokens.IconPill)
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "2x speed",
-                        style = PlayerTokens.PillText,
+                        text = "2x",
+                        style = PlayerTokens.PillText.copy(fontSize = 11.5.sp, lineHeight = 14.sp),
                         color = Color.White,
                         maxLines = 1,
                         softWrap = false
