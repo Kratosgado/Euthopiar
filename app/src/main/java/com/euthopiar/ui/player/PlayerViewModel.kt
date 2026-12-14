@@ -1667,7 +1667,7 @@ class PlayerViewModel(
         val nextSessionSpeed = if (isSameShowTransition) pre2xSpeed.coerceIn(0.25f, 3.0f) else 1.0f
         val targetEpisodeData = when {
             isTv && season != null && episode != null -> {
-                if (!episodeData.isNullOrBlank() && episodeData.contains(":")) episodeData else "$mediaId:$season:$episode"
+                if (!episodeData.isNullOrBlank() && (episodeData.contains(":") || episodeData != mediaId)) episodeData else "$mediaId:$season:$episode"
             }
             !episodeData.isNullOrBlank() -> episodeData
             else -> mediaId

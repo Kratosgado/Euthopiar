@@ -633,20 +633,15 @@ object StreamsRepository {
                             }
                         } else emptyList()
 
-                        val shouldBypassMatchScorer = isLiveTv ||
-                            !perAddonStreamId.startsWith("tt", ignoreCase = true) ||
-                            streamItems.any { it.isLive }
-
-                        val verifiedStreams = if (shouldBypassMatchScorer) {
-                            streamItems.map { item ->
-                                if (item.matchScore <= 0.0) {
-                                    item.copy(matchScore = 1.0, isLive = item.isLive || isLiveTv)
-                                } else {
-                                    item.copy(isLive = item.isLive || isLiveTv)
-                                }
+                        // An addon is asked for one exact id (its own, or the title's IMDb id), so its
+                        // answer is trusted as is, the way Stremio and Nuvio do. Title-guessing only
+                        // applies to plugins that search by name.
+                        val verifiedStreams = streamItems.map { item ->
+                            if (item.matchScore <= 0.0) {
+                                item.copy(matchScore = 1.0, isLive = item.isLive || isLiveTv)
+                            } else {
+                                item.copy(isLive = item.isLive || isLiveTv)
                             }
-                        } else {
-                            com.euthopiar.core.matcher.MatchScorer.filterAndRankStreams(streamHints, streamItems)
                         }.filter { item ->
                             com.euthopiar.core.p2p.P2pStreamPolicy.shouldIncludeStream(
                                 isTorrentStream = item.isTorrentStream,

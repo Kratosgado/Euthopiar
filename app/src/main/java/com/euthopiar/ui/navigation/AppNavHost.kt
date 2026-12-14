@@ -972,7 +972,8 @@ fun AppNavHost(
                         val epNum = if (isTv) (episode?.episodeNumber ?: 1) else -1
                         val rawEpData = if (isTv) episode?.data else (firstEp?.data ?: episode?.data)
                         val epData = if (isTv) {
-                            if (!rawEpData.isNullOrBlank() && rawEpData.contains(":")) rawEpData else "${detail.id}:$season:$epNum"
+                            // Keep the episode's own video id; addons only know their ids, not "id:season:episode".
+                            if (!rawEpData.isNullOrBlank() && (rawEpData.contains(":") || rawEpData != detail.id)) rawEpData else "${detail.id}:$season:$epNum"
                         } else {
                             rawEpData ?: detail.id
                         }
