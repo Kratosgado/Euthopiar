@@ -203,6 +203,7 @@ object StreamsRepository {
     }
 
     private data class PreparedStreamQuery(
+        val rawVideoId: String,
         val normType: String,
         val isCustomId: Boolean,
         val isLiveTv: Boolean,
@@ -248,6 +249,7 @@ object StreamsRepository {
         } else ownAddons
 
         return PreparedStreamQuery(
+            rawVideoId = videoId.trim(),
             normType = normType,
             isCustomId = isCustomId,
             isLiveTv = isLiveTv,
@@ -307,8 +309,120 @@ object StreamsRepository {
 
             val baseId = if (isLiveTv || isCustomId) cleanTmdbId else cleanTmdbId.substringBefore(':')
             val isTv = !isLiveTv && (normType == "series" || normType == "tv")
-            val p2pEnabled = com.euthopiar.core.p2p.P2pSettingsRepository.isP2pEnabled()
-            val hasActiveDebrid = com.euthopiar.core.debrid.DebridManager.hasActiveDebrid()
+
+            // Asks one Stremio addon for streams of [streamId], trusting its answer as is.
+            fun launchAddonRequest(
+                addon: com.euthopiar.core.addons.ManagedAddon,
+                addonId: String,
+                targetType: String,
+                perAddonStreamId: String
+            ) {
+                launch(Dispatchers.IO) {
+                    try {
+                        val url = com.euthopiar.core.addons.buildAddonResourceUrl(
+                            manifestUrl = addon.manifestUrl,
+                            resource = "stream",
+                            type = targetType,
+                            id = perAddonStreamId,
+                            extraPathSegment = null
+                        )
+                        val response = withTimeoutOrNull(20_000L) {
+                            com.euthopiar.core.js.network.httpRequestRaw("GET", url, emptyMap(), "", followRedirects = true)
+                        }
+                        val streamItems = if (response != null && response.status in 200..299 && response.body.isNotBlank()) {
+                            StreamParser.parse(
+                                payload = response.body,
+                                addonName = addon.displayTitle,
+                                addonId = addonId,
+                                addonLogo = addon.manifest?.logoUrl,
+                                originalLanguage = effectiveOriginalLanguage
+                            ).filter { item ->
+                                !item.directPlaybackUrl.isNullOrBlank() || item.isTorrentStream || item.externalOpenUrl != null
+                            }
+                        } else emptyList()
+
+                        // An addon is asked for one exact id (its own, or the title's IMDb id), so its
+                        // answer is trusted as is, the way Stremio and Nuvio do. Title-guessing only
+                        // applies to plugins that search by name.
+                        val verifiedStreams = streamItems.map { item ->
+                            if (item.matchScore <= 0.0) {
+                                item.copy(matchScore = 1.0, isLive = item.isLive || isLiveTv)
+                            } else {
+                                item.copy(isLive = item.isLive || isLiveTv)
+                            }
+                        }
+
+                        completions.trySend(
+                            StreamLoadCompletion.PluginScraper(
+                                addonId = addonId,
+                                addonName = addon.displayTitle,
+                                streams = verifiedStreams,
+                                error = null
+                            )
+                        )
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                        completions.trySend(
+                            StreamLoadCompletion.PluginScraper(
+                                addonId = addonId,
+                                addonName = addon.displayTitle,
+                                streams = emptyList(),
+                                error = t.localizedMessage ?: "Failed to resolve addon streams"
+                            )
+                        )
+                    }
+                }
+            }
+
+            fun addonResourceFor(addon: com.euthopiar.core.addons.ManagedAddon) =
+                addon.manifest?.resources?.firstOrNull { it.name.equals("stream", ignoreCase = true) }
+
+            fun addonTargetType(addon: com.euthopiar.core.addons.ManagedAddon, isSeries: Boolean): String {
+                val declaredTypes = (addonResourceFor(addon)?.types?.takeIf { it.isNotEmpty() } ?: addon.manifest?.types.orEmpty())
+                    .map { it.lowercase() }
+                return when {
+                    isLiveTv -> listOf("tv", "channel", "live", "live_tv").firstOrNull { it in declaredTypes } ?: "tv"
+                    normType == "anime" && ("anime" in declaredTypes) -> "anime"
+                    isSeries -> when {
+                        normType == "other" && "other" in declaredTypes && isCustomId -> "other"
+                        "series" in declaredTypes -> "series"
+                        "tv" in declaredTypes -> "tv"
+                        normType in declaredTypes -> normType
+                        "other" in declaredTypes -> "other"
+                        else -> "series"
+                    }
+                    normType == "movie" -> when {
+                        "movie" in declaredTypes -> "movie"
+                        "movies" in declaredTypes -> "movies"
+                        "other" in declaredTypes -> "other"
+                        else -> "movie"
+                    }
+                    else -> listOf(normType, "movie", "other").firstOrNull { it in declaredTypes } ?: normType
+                }
+            }
+
+            // Like Nuvio: an addon whose id prefixes cover the title's own id is asked for that exact id
+            // straight away, without waiting on TMDB/IMDb lookups.
+            val rawId = prepared.rawVideoId
+            val rawIsSeries = !isLiveTv && (normType == "tv" || normType == "series" || (season != null && episode != null && season > 0))
+            val eagerAddonUrls = mutableSetOf<String>()
+            if (!isLiveTv) {
+                addons.forEach { addon ->
+                    val prefixes = addonResourceFor(addon)?.idPrefixes?.takeIf { it.isNotEmpty() }
+                        ?: addon.manifest?.idPrefixes.orEmpty()
+                    if (prefixes.isEmpty() || prefixes.none { rawId.startsWith(it, ignoreCase = true) }) return@forEach
+                    val id = if (rawIsSeries && season != null && episode != null && season > 0 &&
+                        rawId.count { it == ':' } < 2 && !rawId.endsWith(":$season:$episode")
+                    ) "$rawId:$season:$episode" else rawId
+                    eagerAddonUrls += addon.manifestUrl
+                    launchAddonRequest(
+                        addon,
+                        addon.streamAddonInstanceId(addon.manifest?.id ?: addon.displayTitle),
+                        addonTargetType(addon, rawIsSeries),
+                        id
+                    )
+                }
+            }
 
             val canonicalTmdbId: String
             val effectiveImdbId: String?
@@ -497,13 +611,7 @@ object StreamsRepository {
                             )
                         }
                         val verifiedStreams = com.euthopiar.core.matcher.MatchScorer.filterAndRankStreams(streamHints, streamItems)
-                            .filter { item ->
-                                com.euthopiar.core.p2p.P2pStreamPolicy.shouldIncludeStream(
-                                    isTorrentStream = item.isTorrentStream,
-                                    p2pEnabled = p2pEnabled,
-                                    hasActiveDebrid = hasActiveDebrid
-                                )
-                            }
+                            
 
                         completions.trySend(
                             StreamLoadCompletion.PluginScraper(
@@ -529,6 +637,7 @@ object StreamsRepository {
 
             // Concurrently query each enabled Stremio addon
             addons.forEach { addon ->
+                if (addon.manifestUrl in eagerAddonUrls) return@forEach
                 val addonId = addon.streamAddonInstanceId(addon.manifest?.id ?: addon.displayTitle)
                 val streamResource = addon.manifest?.resources?.firstOrNull { it.name.equals("stream", ignoreCase = true) }
                 val streamTypes = streamResource?.types?.takeIf { it.isNotEmpty() } ?: addon.manifest?.types.orEmpty()
@@ -567,35 +676,7 @@ object StreamsRepository {
                     else -> addonStreamId
                 }
 
-                val targetType = when {
-                    isLiveTv -> {
-                        listOf("tv", "channel", "live", "live_tv").firstOrNull { it in declaredTypes } ?: "tv"
-                    }
-                    normType == "anime" && ("anime" in declaredTypes) -> {
-                        "anime"
-                    }
-                    isSeries -> {
-                        when {
-                            normType == "other" && "other" in declaredTypes && isCustomId -> "other"
-                            "series" in declaredTypes -> "series"
-                            "tv" in declaredTypes -> "tv"
-                            normType in declaredTypes -> normType
-                            "other" in declaredTypes -> "other"
-                            else -> "series"
-                        }
-                    }
-                    normType == "movie" -> {
-                        when {
-                            "movie" in declaredTypes -> "movie"
-                            "movies" in declaredTypes -> "movies"
-                            "other" in declaredTypes -> "other"
-                            else -> "movie"
-                        }
-                    }
-                    else -> {
-                        listOf(normType, "movie", "other").firstOrNull { it in declaredTypes } ?: normType
-                    }
-                }
+                val targetType = addonTargetType(addon, isSeries)
 
                 if (perAddonStreamId == null) {
                     completions.trySend(
@@ -609,67 +690,7 @@ object StreamsRepository {
                     return@forEach
                 }
 
-                launch(Dispatchers.IO) {
-                    try {
-                        val url = com.euthopiar.core.addons.buildAddonResourceUrl(
-                            manifestUrl = addon.manifestUrl,
-                            resource = "stream",
-                            type = targetType,
-                            id = perAddonStreamId,
-                            extraPathSegment = null
-                        )
-                        val response = withTimeoutOrNull(20_000L) {
-                            com.euthopiar.core.js.network.httpRequestRaw("GET", url, emptyMap(), "", followRedirects = true)
-                        }
-                        val streamItems = if (response != null && response.status in 200..299 && response.body.isNotBlank()) {
-                            StreamParser.parse(
-                                payload = response.body,
-                                addonName = addon.displayTitle,
-                                addonId = addonId,
-                                addonLogo = addon.manifest?.logoUrl,
-                                originalLanguage = effectiveOriginalLanguage
-                            ).filter { item ->
-                                !item.directPlaybackUrl.isNullOrBlank() || item.isTorrentStream
-                            }
-                        } else emptyList()
-
-                        // An addon is asked for one exact id (its own, or the title's IMDb id), so its
-                        // answer is trusted as is, the way Stremio and Nuvio do. Title-guessing only
-                        // applies to plugins that search by name.
-                        val verifiedStreams = streamItems.map { item ->
-                            if (item.matchScore <= 0.0) {
-                                item.copy(matchScore = 1.0, isLive = item.isLive || isLiveTv)
-                            } else {
-                                item.copy(isLive = item.isLive || isLiveTv)
-                            }
-                        }.filter { item ->
-                            com.euthopiar.core.p2p.P2pStreamPolicy.shouldIncludeStream(
-                                isTorrentStream = item.isTorrentStream,
-                                p2pEnabled = p2pEnabled,
-                                hasActiveDebrid = hasActiveDebrid
-                            )
-                        }
-
-                        completions.trySend(
-                            StreamLoadCompletion.PluginScraper(
-                                addonId = addonId,
-                                addonName = addon.displayTitle,
-                                streams = verifiedStreams,
-                                error = null
-                            )
-                        )
-                    } catch (t: Throwable) {
-                        if (t is kotlinx.coroutines.CancellationException) throw t
-                        completions.trySend(
-                            StreamLoadCompletion.PluginScraper(
-                                addonId = addonId,
-                                addonName = addon.displayTitle,
-                                streams = emptyList(),
-                                error = t.localizedMessage ?: "Failed to resolve addon streams"
-                            )
-                        )
-                    }
-                }
+                launchAddonRequest(addon, addonId, targetType, perAddonStreamId)
             }
 
             repeat(totalTasks) {

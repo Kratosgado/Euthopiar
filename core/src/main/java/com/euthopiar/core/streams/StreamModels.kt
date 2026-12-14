@@ -46,7 +46,8 @@ data class StreamItem(
     val audioFormat: String? = null,
     val sourceType: String? = null,
     val tags: List<String> = emptyList(),
-    val isOfficialProvider: Boolean = false
+    val isOfficialProvider: Boolean = false,
+    val externalUrl: String? = null
 ) {
     val effectiveInfoHash: String?
         get() = infoHash ?: url?.let { u ->
@@ -63,6 +64,12 @@ data class StreamItem(
 
     val directPlaybackUrl: String?
         get() = url?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Addon `externalUrl` (a web page or media link the addon wants opened), never a magnet/torrent link. */
+    val externalOpenUrl: String?
+        get() = externalUrl?.trim()?.takeIf {
+            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+        }
 
     val playableDirectUrl: String?
         get() = directPlaybackUrl?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }

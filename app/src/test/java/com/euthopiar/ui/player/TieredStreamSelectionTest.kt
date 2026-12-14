@@ -275,7 +275,7 @@ class TieredStreamSelectionTest {
         assertTrue(matchesCategory(p2pServer, StreamCategoryFilter.ALL))
         assertFalse("Uncached P2P torrent with (Debrid/P2P) label must not match DEBRID category", matchesCategory(p2pServer, StreamCategoryFilter.DEBRID))
         assertTrue("Uncached torrent must match P2P category", matchesCategory(p2pServer, StreamCategoryFilter.P2P))
-        assertTrue(matchesCategory(p2pServer, StreamCategoryFilter.Q_4K))
+        assertFalse(matchesCategory(p2pServer, StreamCategoryFilter.Q_480P))
         assertFalse(matchesCategory(p2pServer, StreamCategoryFilter.Q_1080P))
     }
 
@@ -303,7 +303,7 @@ class TieredStreamSelectionTest {
         assertTrue(matchesCategory(server1080pFhd, StreamCategoryFilter.Q_1080P))
         assertFalse("1080p FHD must NOT match 720p category despite containing 'HD'", matchesCategory(server1080pFhd, StreamCategoryFilter.Q_720P))
 
-        assertTrue(matchesCategory(server4kUhd, StreamCategoryFilter.Q_4K))
+        assertFalse(matchesCategory(server4kUhd, StreamCategoryFilter.Q_480P))
         assertFalse("4K UHD must NOT match 720p category despite containing 'HD'", matchesCategory(server4kUhd, StreamCategoryFilter.Q_720P))
 
         assertTrue("720p HD must match 720p category", matchesCategory(server720pHd, StreamCategoryFilter.Q_720P))

@@ -33,6 +33,12 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Release build that installs next to the store app: com.euthopiar.rel, "Euthopiar REL".
+        create("rel") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".rel"
+            matchingFallbacks += listOf("release")
+        }
     }
 
     compileOptions {
@@ -148,4 +154,14 @@ dependencies {
 
 tasks.matching { it.name.contains("AarMetadata") }.configureEach {
     enabled = false
+}
+
+// ./gradlew :app:sendRel builds the rel APK and sends it to the phone with Flux.
+tasks.register<Exec>("sendRel") {
+    group = "distribution"
+    description = "Builds the rel APK and sends it to the paired phone with flux-cli."
+    dependsOn("assembleRel")
+    val apk = layout.buildDirectory.file("outputs/apk/rel/app-rel.apk")
+    commandLine("flux-cli", "send")
+    doFirst { args(apk.get().asFile.absolutePath) }
 }

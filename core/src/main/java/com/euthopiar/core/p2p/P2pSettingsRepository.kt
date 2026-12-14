@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 object P2pSettingsRepository {
     private const val PREFS_NAME = "p2p_settings"
-    private const val KEY_P2P_ENABLED = "p2p_enabled"
     private const val KEY_ENABLE_UPLOAD = "enable_upload"
     private const val KEY_HIDE_TORRENT_STATS = "hide_torrent_stats"
     private const val KEY_TORRENT_PROFILE = "torrent_profile"
@@ -20,7 +19,6 @@ object P2pSettingsRepository {
     private var preferences: SharedPreferences? = null
     private var hasLoaded = false
 
-    private var p2pEnabled = true
     private var enableUpload = true
     private var hideTorrentStats = false
     private var torrentProfile = P2pTorrentProfile.BALANCED
@@ -36,18 +34,8 @@ object P2pSettingsRepository {
         loadFromDisk()
     }
 
-    fun isP2pEnabled(): Boolean {
-        ensureLoaded()
-        return p2pEnabled
-    }
-
-    fun setP2pEnabled(enabled: Boolean) {
-        ensureLoaded()
-        if (p2pEnabled == enabled) return
-        p2pEnabled = enabled
-        preferences?.edit()?.putBoolean(KEY_P2P_ENABLED, enabled)?.apply()
-        publish()
-    }
+    /** P2P streaming is always on. */
+    fun isP2pEnabled(): Boolean = true
 
     fun setEnableUpload(enabled: Boolean) {
         ensureLoaded()
@@ -84,7 +72,6 @@ object P2pSettingsRepository {
     private fun loadFromDisk() {
         hasLoaded = true
         val prefs = preferences
-        p2pEnabled = prefs?.getBoolean(KEY_P2P_ENABLED, true) ?: true
         enableUpload = prefs?.getBoolean(KEY_ENABLE_UPLOAD, true) ?: true
         hideTorrentStats = prefs?.getBoolean(KEY_HIDE_TORRENT_STATS, false) ?: false
         torrentProfile = prefs?.getString(KEY_TORRENT_PROFILE, null)
@@ -98,7 +85,7 @@ object P2pSettingsRepository {
 
     private fun publish() {
         _uiState.value = P2pSettingsUiState(
-            p2pEnabled = p2pEnabled,
+            p2pEnabled = true,
             enableUpload = enableUpload,
             hideTorrentStats = hideTorrentStats,
             torrentProfile = torrentProfile,

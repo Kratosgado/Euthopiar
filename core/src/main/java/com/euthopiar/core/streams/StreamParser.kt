@@ -226,7 +226,8 @@ object StreamParser {
                 codec = cleanCodec,
                 audioFormat = cleanAudioFormat,
                 sourceType = cleanSourceType,
-                tags = cleanTags
+                tags = cleanTags,
+                externalUrl = externalUrl
             )
         }
     }

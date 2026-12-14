@@ -133,7 +133,6 @@ enum class SourceQualityFilter(
     val iconRes: Int
 ) {
     ALL("All Qualities", null, R.drawable.ic_quality_all),
-    Q_4K("4K (2160p)", "2160", R.drawable.ic_quality_4k),
     Q_2K("2K (1440p)", "1440", R.drawable.ic_quality_2k),
     Q_FHD("FHD (1080p)", "1080", R.drawable.ic_quality_fhd),
     Q_HD("HD (720p)", "720", R.drawable.ic_quality_hd),
@@ -302,9 +301,9 @@ enum class StreamCategoryFilter(val label: String) {
     ALL("All"),
     DEBRID("Debrid"),
     P2P("P2P"),
-    Q_4K("4K"),
     Q_1080P("1080p"),
-    Q_720P("720p")
+    Q_720P("720p"),
+    Q_480P("480p")
 }
 
 fun cleanReleaseTitle(title: String): String {
@@ -413,14 +412,6 @@ fun matchesCategory(
         StreamCategoryFilter.ALL -> true
         StreamCategoryFilter.DEBRID -> isDebrid
         StreamCategoryFilter.P2P -> (!isDebrid || !hasActiveDebrid) && isTorrentStream
-        StreamCategoryFilter.Q_4K -> {
-            val r = server.resolutionLabel.lowercase(Locale.US)
-            val s = server.serverName.lowercase(Locale.US)
-            val q = server.streamSource.quality.lowercase(Locale.US)
-            r.contains("4k") || s.contains("4k") || q.contains("4k") ||
-            r.contains("2160") || s.contains("2160") || q.contains("2160") ||
-            r.contains("uhd") || s.contains("uhd") || q.contains("uhd")
-        }
         StreamCategoryFilter.Q_1080P -> {
             val r = server.resolutionLabel.lowercase(Locale.US)
             val s = server.serverName.lowercase(Locale.US)
@@ -438,6 +429,13 @@ fun matchesCategory(
              !r.contains("uhd") && !s.contains("uhd") && !q.contains("uhd") &&
              !r.contains("1080") && !s.contains("1080") && !q.contains("1080") &&
              !r.contains("4k") && !s.contains("4k") && !q.contains("4k"))
+        }
+        StreamCategoryFilter.Q_480P -> {
+            val r = server.resolutionLabel.lowercase(Locale.US)
+            val s = server.serverName.lowercase(Locale.US)
+            val q = server.streamSource.quality.lowercase(Locale.US)
+            r.contains("480") || s.contains("480") || q.contains("480") ||
+            r.contains("576") || s.contains("576") || q.contains("576")
         }
     }
 }

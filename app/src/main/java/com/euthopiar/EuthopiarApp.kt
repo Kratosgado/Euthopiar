@@ -128,11 +128,6 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
             try {
                 val prefsRepo = PreferencesRepository.getInstance(this@EuthopiarApp)
                 launch {
-                    prefsRepo.p2pStreamsEnabled.collect { enabled ->
-                        com.euthopiar.core.p2p.P2pSettingsRepository.setP2pEnabled(enabled)
-                    }
-                }
-                launch {
                     kotlinx.coroutines.flow.combine(
                         prefsRepo.debridEnabled,
                         prefsRepo.activeDebridProvider,

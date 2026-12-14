@@ -1174,15 +1174,7 @@ open class ProviderRepository(
             .collect { state ->
                 for (group in state.groups) {
                     for (stream in group.streams) {
-                        if (!com.euthopiar.core.p2p.P2pStreamPolicy.shouldIncludeStream(
-                                isTorrentStream = stream.isTorrentStream,
-                                p2pEnabled = p2pEnabled,
-                                hasActiveDebrid = hasActiveDebrid
-                            )
-                        ) {
-                            continue
-                        }
-                        val rawUrl = stream.playableDirectUrl ?: if (stream.isTorrentStream) stream.effectiveMagnetOrHash else null
+                        val rawUrl = stream.playableDirectUrl ?: if (stream.isTorrentStream) stream.effectiveMagnetOrHash else stream.externalOpenUrl
                         val url = rawUrl ?: continue
                         if (seenUrls.add(url)) {
                             val rLabel = stream.quality ?: "Auto"

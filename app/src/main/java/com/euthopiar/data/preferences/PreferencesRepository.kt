@@ -208,20 +208,8 @@ class PreferencesRepository private constructor(private val context: Context) {
         }
     }
 
-    val p2pStreamsEnabled: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.P2P_STREAMS_ENABLED] ?: true
-        }
-        .distinctUntilChanged()
-
-    suspend fun setP2pStreamsEnabled(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.P2P_STREAMS_ENABLED] = enabled
-        }
-    }
+    /** P2P streaming is always on. */
+    val p2pStreamsEnabled: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)
 
     /** When false (default), global search queries TMDB only; plugins and addons are skipped. */
     val searchPluginsAndAddons: Flow<Boolean> = context.preferencesDataStore.data

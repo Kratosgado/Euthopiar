@@ -90,13 +90,6 @@ class PluginManagerViewModel(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    val p2pStreamsEnabled: StateFlow<Boolean> = preferencesRepository.p2pStreamsEnabled
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            com.euthopiar.core.p2p.P2pSettingsRepository.isP2pEnabled()
-        )
-
     val searchPluginsAndAddons: StateFlow<Boolean> = preferencesRepository.searchPluginsAndAddons
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
@@ -140,17 +133,6 @@ class PluginManagerViewModel(
     ) { enabled, provider, rdKey, adKey, tbKey ->
         enabled && provider != "NONE" && (rdKey.isNotBlank() || adKey.isNotBlank() || tbKey.isNotBlank())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    fun setP2pStreamsEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.setP2pStreamsEnabled(enabled)
-            com.euthopiar.core.p2p.P2pSettingsRepository.setP2pEnabled(enabled)
-            com.euthopiar.core.streams.StreamsRepository.clear()
-            if (!enabled) {
-                com.euthopiar.core.p2p.P2pStreamingEngine.shutdownForDisable()
-            }
-        }
-    }
 
     val activePluginName: StateFlow<String> = registry.activePlugin.map { it.name }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), registry.activePlugin.value.name)

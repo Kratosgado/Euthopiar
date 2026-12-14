@@ -114,7 +114,6 @@ fun PluginsSettingsPage(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val testingIds by viewModel.testingPluginIds.collectAsState()
     val healthMap by viewModel.pluginHealthMap.collectAsState()
-    val p2pStreamsEnabled by viewModel.p2pStreamsEnabled.collectAsState()
     val searchPluginsAndAddons by viewModel.searchPluginsAndAddons.collectAsState()
     val includeAdultResults by viewModel.includeAdultResults.collectAsState()
     val tmdbDirectEnabled by viewModel.tmdbDirectEnabled.collectAsState()
@@ -620,18 +619,6 @@ fun PluginsSettingsPage(
                                 }
                             }
 
-                            // Stream Source Policy: Allow / Disable P2P Torrent Streams
-                            item {
-                                P2pStreamPreferenceCard(
-                                    p2pEnabled = p2pStreamsEnabled,
-                                    hasActiveDebrid = hasActiveDebrid,
-                                    onToggle = { enabled ->
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                        viewModel.setP2pStreamsEnabled(enabled)
-                                    }
-                                )
-                            }
-
                             // Search Sources: include plugins & addons in global search (TMDB only by default)
                             item {
                                 SearchPreferenceToggleCard(
@@ -986,18 +973,6 @@ fun PluginsSettingsPage(
                                         }
                                     )
                                 }
-                            }
-
-                            // Stream Source Policy: Allow / Disable P2P Torrent Streams
-                            item {
-                                P2pStreamPreferenceCard(
-                                    p2pEnabled = p2pStreamsEnabled,
-                                    hasActiveDebrid = hasActiveDebrid,
-                                    onToggle = { enabled ->
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                        viewModel.setP2pStreamsEnabled(enabled)
-                                    }
-                                )
                             }
 
                             // Search Sources: include plugins & addons in global search (TMDB only by default)
@@ -1979,56 +1954,6 @@ private fun HubTabRow(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun P2pStreamPreferenceCard(
-    p2pEnabled: Boolean,
-    hasActiveDebrid: Boolean,
-    onToggle: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val subtitle = when {
-        p2pEnabled -> "Streams torrents directly from peers (needs active seeds/Wi-Fi, or Debrid for instant speeds). Turn off for Direct servers only."
-        hasActiveDebrid -> "Peer swarm off — Direct HTTPS & Debrid-cached torrents only"
-        else -> "P2P off — Showing fast Direct HTTPS / HLS servers only"
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(ShapeL)
-            .background(EuthopiarColors.SurfaceLow)
-            .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeL)
-            .pluginsPressable(role = Role.Switch) { onToggle(!p2pEnabled) }
-            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(Dimens.spacing2)
-        ) {
-            Text(
-                text = "Allow P2P torrent streams",
-                style = AppTypography.bodyMedium.copy(
-                    color = EuthopiarColors.TextWhite96,
-                    fontWeight = FontWeight.Medium
-                )
-            )
-            Text(
-                text = subtitle,
-                style = AppTypography.bodySmall.copy(
-                    color = EuthopiarColors.TextWhite54
-                )
-            )
-        }
-
-        PluginsGlassToggle(
-            checked = p2pEnabled,
-            onCheckedChange = onToggle
-        )
     }
 }
 

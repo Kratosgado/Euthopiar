@@ -2729,9 +2729,9 @@ fun QuickSourceSwitchPopover(
     var selectedFilter by remember { mutableStateOf("All") }
     val filteredServers = remember(servers, selectedFilter) {
         when (selectedFilter) {
-            "4K" -> servers.filter { it.resolutionLabel.contains("4k", ignoreCase = true) || it.resolutionLabel.contains("2160", ignoreCase = true) }
             "1080p" -> servers.filter { it.resolutionLabel.contains("1080", ignoreCase = true) }
             "720p" -> servers.filter { it.resolutionLabel.contains("720", ignoreCase = true) }
+            "480p" -> servers.filter { it.resolutionLabel.contains("480", ignoreCase = true) }
             else -> servers
         }
     }
@@ -2812,7 +2812,7 @@ fun QuickSourceSwitchPopover(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
                 ) {
-                    listOf("All", "4K", "1080p", "720p").forEach { chip ->
+                    listOf("All", "1080p", "720p", "480p").forEach { chip ->
                         val isSelected = selectedFilter == chip
                         Box(
                             modifier = Modifier
