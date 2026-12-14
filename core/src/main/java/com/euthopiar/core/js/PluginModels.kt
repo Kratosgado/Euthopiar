@@ -130,7 +130,10 @@ fun pluginContentId(
         withoutPrefix
     }
 
-    return withoutEpisodeSuffix.substringBefore('/').ifBlank { trimmed }
+    // "123/extra" style ids carry a numeric TMDB id before the slash; custom addon ids keep theirs whole.
+    val beforeSlash = withoutEpisodeSuffix.substringBefore('/')
+    val keepWhole = withoutEpisodeSuffix.contains('/') && !beforeSlash.all { it.isDigit() }
+    return (if (keepWhole) withoutEpisodeSuffix else beforeSlash).ifBlank { trimmed }
 }
 
 fun PluginScraper.toPluginManifest(): PluginManifest {

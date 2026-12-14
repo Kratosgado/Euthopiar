@@ -197,6 +197,14 @@ object AddonMetaParser {
                 )
             }
 
+            registerEmbeddedStreams(
+                metaId = id,
+                defaultVideoId = defaultVideoId,
+                meta = meta,
+                videos = videosArr,
+                addonName = addonName
+            )
+
             val finalEpisodes = if (parsedEpisodes.isEmpty() && (isLiveTv || !defaultVideoId.isNullOrBlank() || mediaType == MediaType.MOVIE || mediaType == MediaType.LIVE_TV)) {
                 val targetId = defaultVideoId ?: id
                 listOf(
@@ -241,6 +249,37 @@ object AddonMetaParser {
                 android.util.Log.w("AddonMetaParser", "Failed to parse meta: ${e.message}", e)
             } catch (_: Throwable) {}
             null
+        }
+    }
+
+    private fun registerEmbeddedStreams(
+        metaId: String,
+        defaultVideoId: String?,
+        meta: JsonObject,
+        videos: List<JsonObject>,
+        addonName: String
+    ) {
+        fun parseStreams(obj: JsonObject): List<com.euthopiar.core.streams.StreamItem> {
+            val arr = obj["streams"] as? JsonArray ?: return emptyList()
+            if (arr.isEmpty()) return emptyList()
+            val payload = JsonObject(mapOf("streams" to arr)).toString()
+            return runCatching {
+                com.euthopiar.core.streams.StreamParser.parse(
+                    payload = payload,
+                    addonName = addonName,
+                    addonId = "embedded:$addonName"
+                ).filter { !it.directPlaybackUrl.isNullOrBlank() || it.isTorrentStream }
+            }.getOrDefault(emptyList())
+        }
+
+        for (video in videos) {
+            val vid = video.string("id")?.trim() ?: continue
+            com.euthopiar.core.streams.EmbeddedStreamStore.put(vid, parseStreams(video))
+        }
+        val metaLevel = parseStreams(meta)
+        if (metaLevel.isNotEmpty()) {
+            com.euthopiar.core.streams.EmbeddedStreamStore.put(metaId, metaLevel)
+            defaultVideoId?.let { com.euthopiar.core.streams.EmbeddedStreamStore.put(it, metaLevel) }
         }
     }
 

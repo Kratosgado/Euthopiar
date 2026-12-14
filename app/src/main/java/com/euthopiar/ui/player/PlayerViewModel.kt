@@ -6595,8 +6595,13 @@ class PlayerViewModel(
             val cachedBonus = if (hasDebrid && (opt.isCached || opt.streamSource.isCached)) 150.0 else 0.0
             opt.id to (scoreServerForInitialAutoPlay(opt, hasDebrid, sortPrefHeight) + cachedBonus)
         }
+        val originName = currentProvider?.trim()?.takeIf { it.isNotEmpty() }
         return tier1Deduped.sortedWith(
             compareBy<ServerSourceOption> { opt ->
+                // Streams from the addon that provided the title come before everything else.
+                val from = opt.streamSource.addonName?.trim().orEmpty()
+                if (originName != null && from.equals(originName, ignoreCase = true)) 0 else 1
+            }.thenBy { opt ->
                 val m = opt.streamSource.matchScore
                 when {
                     m >= 0.80 -> 0

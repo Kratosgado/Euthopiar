@@ -73,6 +73,25 @@ object StreamsRepository {
         activeRequestKey = requestToken
         activeJob?.cancel()
 
+        val embedded = EmbeddedStreamStore.find(videoId, season, episode)
+        if (embedded.isNotEmpty()) {
+            val first = embedded.first()
+            _uiState.value = StreamsUiState(
+                requestToken = requestToken,
+                groups = listOf(
+                    AddonStreamGroup(
+                        addonName = first.addonName,
+                        addonId = first.addonId,
+                        streams = embedded,
+                        isLoading = false
+                    )
+                ),
+                isAnyLoading = false,
+                autoPlayStream = embedded.firstOrNull { it.playableDirectUrl != null }
+            )
+            return
+        }
+
         val prepared = prepareStreamQuery(
             type = type,
             videoId = videoId,
@@ -154,6 +173,7 @@ object StreamsRepository {
         imdbId: String? = null,
         timeoutMs: Long = 35_000L
     ): List<StreamItem> {
+        EmbeddedStreamStore.find(videoId, season, episode).takeIf { it.isNotEmpty() }?.let { return it }
         val prepared = prepareStreamQuery(
             type = type,
             videoId = videoId,
@@ -214,10 +234,18 @@ object StreamsRepository {
         val effectiveOriginalLanguage = originalLanguage ?: if (normType == "anime") "ja" else null
 
         val storage = JsPluginStorage.getInstanceOrNull()
-        val scrapers = if (isLiveTv) emptyList() else (storage?.getEnabledScrapersForType(normType) ?: emptyList())
+        // A custom (non-TMDB/IMDb) id can only be cross-matched by title, so plugins need one.
+        val canCrossMatch = isCustomId && !isLiveTv && !title.isNullOrBlank()
+        val scrapers = if (isLiveTv || (isCustomId && !canCrossMatch)) emptyList() else (storage?.getEnabledScrapersForType(normType) ?: emptyList())
         val addonRepo = com.euthopiar.core.addons.AddonRepository.getInstanceOrNull()
         val targetAddonType = if (isLiveTv) "live" else normType
-        val addons = addonRepo?.getEnabledAddonsForType(targetAddonType, cleanTmdbId) ?: emptyList()
+        val ownAddons = addonRepo?.getEnabledAddonsForType(targetAddonType, cleanTmdbId) ?: emptyList()
+        val addons = if (canCrossMatch) {
+            // The source's own addon first, then addons that may know the title under an IMDb id.
+            val others = addonRepo?.getEnabledAddonsForType(targetAddonType, "").orEmpty()
+                .filter { other -> ownAddons.none { it.manifestUrl == other.manifestUrl } }
+            ownAddons + others
+        } else ownAddons
 
         return PreparedStreamQuery(
             normType = normType,
@@ -252,7 +280,8 @@ object StreamsRepository {
                 isLoading = true
             )
         }
-        return scraperGroups + addonGroups
+        // Addons that serve the title's own id come before plugins that had to match it by title.
+        return if (prepared.isCustomId) addonGroups + scraperGroups else scraperGroups + addonGroups
     }
 
     private suspend fun executeStreamTasks(
@@ -287,7 +316,8 @@ object StreamsRepository {
             val effectiveYear: Int?
             var cachedEnriched: com.euthopiar.core.util.TmdbBridge.EnrichedMetadata? = null
 
-            if (isLiveTv || isCustomId) {
+            val crossMatchByTitle = isCustomId && !isLiveTv && !title.isNullOrBlank()
+            if (isLiveTv || (isCustomId && !crossMatchByTitle)) {
                 canonicalTmdbId = cleanTmdbId
                 effectiveImdbId = null
                 effectiveTitle = title
@@ -414,6 +444,18 @@ object StreamsRepository {
                 }
                 launch(Dispatchers.IO) {
                     try {
+                        if (isCustomId && !(canonicalTmdbId.all { it.isDigit() } || canonicalTmdbId.startsWith("tt"))) {
+                            // The title could not be matched to a TMDB/IMDb id, so a plugin has nothing to look up.
+                            completions.trySend(
+                                StreamLoadCompletion.PluginScraper(
+                                    addonId = addonId,
+                                    addonName = scraper.name,
+                                    streams = emptyList(),
+                                    error = null
+                                )
+                            )
+                            return@launch
+                        }
                         if (tier == 1 && hasOfficial) {
                             delay(150L)
                         } else if (tier == 2 && hasTier0Or1) {
@@ -519,13 +561,9 @@ object StreamsRepository {
                             effectiveImdbId
                         }
                     }
-                    isCustomId -> {
-                        if (isSeries && season != null && episode != null && season > 0 && !cleanTmdbId.endsWith(":$season:$episode")) {
-                            "$cleanTmdbId:$season:$episode"
-                        } else {
-                            cleanTmdbId
-                        }
-                    }
+                    // A custom id means nothing to an addon that doesn't serve it, and the title
+                    // could not be matched to an IMDb id for it either: nothing to ask.
+                    isCustomId -> null
                     else -> addonStreamId
                 }
 
@@ -559,6 +597,18 @@ object StreamsRepository {
                     }
                 }
 
+                if (perAddonStreamId == null) {
+                    completions.trySend(
+                        StreamLoadCompletion.PluginScraper(
+                            addonId = addonId,
+                            addonName = addon.displayTitle,
+                            streams = emptyList(),
+                            error = null
+                        )
+                    )
+                    return@forEach
+                }
+
                 launch(Dispatchers.IO) {
                     try {
                         val url = com.euthopiar.core.addons.buildAddonResourceUrl(
@@ -584,7 +634,6 @@ object StreamsRepository {
                         } else emptyList()
 
                         val shouldBypassMatchScorer = isLiveTv ||
-                            isCustomId ||
                             !perAddonStreamId.startsWith("tt", ignoreCase = true) ||
                             streamItems.any { it.isLive }
 
