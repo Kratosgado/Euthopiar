@@ -2475,8 +2475,9 @@ private fun OnboardingLivePreviewCard(
     cardScale: CardScaleMode,
     isAmoled: Boolean,
     hazeState: HazeState,
-    selectedRegionPresets: List<ContentRegionPreset> = listOf(ContentRegionPreset.GLOBAL),
-    previewItems: List<ShowcasePosterItem> = ShowcaseRowTop.take(5),
+    // No defaults on the lists: D8 miscompiles them into a VerifyError on some devices (API 30 emulator).
+    selectedRegionPresets: List<ContentRegionPreset>,
+    previewItems: List<ShowcasePosterItem>,
     isLoading: Boolean = false,
     modifier: Modifier = Modifier,
 ) {

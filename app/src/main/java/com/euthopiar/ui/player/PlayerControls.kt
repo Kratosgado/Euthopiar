@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DownloadDone
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Forward10
 import androidx.compose.material.icons.outlined.Forward30
 import androidx.compose.material.icons.outlined.Forward5
@@ -104,7 +105,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.euthopiar.ui.util.findActivity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -1292,8 +1295,6 @@ fun PlayerActionDock(
     onOpenQuality: (() -> Unit)? = null,
     selectedQuality: VideoQualityOption? = null,
     onOpenTuning: () -> Unit,
-    onOpenPip: (() -> Unit)? = null,
-    onOpenCast: (() -> Unit)? = null,
     onOpenExternalPlayer: (() -> Unit)? = null,
     onOpenInfo: (() -> Unit)? = null,
     sleepTimerRemainingSeconds: Int? = null,
@@ -1404,6 +1405,22 @@ fun PlayerActionDock(
                 }
             )
 
+            // 6. Portrait / landscape toggle
+            val orientationActivity = LocalContext.current.findActivity()
+            val isLandscapeNow = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            DockBareIcon(
+                icon = Icons.Outlined.ScreenRotation,
+                contentDescription = if (isLandscapeNow) "Switch to portrait" else "Switch to landscape",
+                hasDot = false,
+                onClick = {
+                    orientationActivity?.requestedOrientation = if (isLandscapeNow) {
+                        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    }
+                }
+            )
+
             // Expanded items with crisp asymmetric animation
             AnimatedVisibility(
                 visible = isExpanded,
@@ -1434,30 +1451,12 @@ fun PlayerActionDock(
                             .background(EuthopiarColors.HairlineBorder)
                     )
 
-                    if (onOpenPip != null) {
-                        DockBareIcon(
-                            iconRes = R.drawable.ic_player_pip,
-                            contentDescription = "Picture in Picture",
-                            hasDot = false,
-                            onClick = onOpenPip
-                        )
-                    }
-
                     if (onOpenExternalPlayer != null) {
                         DockBareIcon(
                             iconRes = R.drawable.ic_player_external,
                             contentDescription = "Open in external player",
                             hasDot = false,
                             onClick = onOpenExternalPlayer
-                        )
-                    }
-
-                    if (onOpenCast != null) {
-                        DockBareIcon(
-                            iconRes = R.drawable.ic_player_cast,
-                            contentDescription = "Cast to Device",
-                            hasDot = false,
-                            onClick = onOpenCast
                         )
                     }
 
@@ -2306,8 +2305,6 @@ fun PlayerBottomControls(
                 onOpenAudio = { onOpenAudio?.invoke() ?: onOpenAudioSubtitles() },
                 onOpenSubtitles = { onOpenSubtitles?.invoke() ?: onOpenAudioSubtitles() },
                 onOpenTuning = onOpenSettings,
-                onOpenPip = onEnterPip,
-                onOpenCast = onOpenCast,
                 onOpenExternalPlayer = onOpenExternalPlayer,
                 sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
                 currentPositionMs = currentPositionMs,

@@ -329,6 +329,7 @@ object StreamsRepository {
                         val response = withTimeoutOrNull(20_000L) {
                             com.euthopiar.core.js.network.httpRequestRaw("GET", url, emptyMap(), "", followRedirects = true)
                         }
+                        android.util.Log.d("StreamsRepo", "addon=${addon.displayTitle} GET $url -> ${response?.status} (${response?.body?.length ?: 0} bytes)")
                         val streamItems = if (response != null && response.status in 200..299 && response.body.isNotBlank()) {
                             StreamParser.parse(
                                 payload = response.body,
@@ -410,7 +411,9 @@ object StreamsRepository {
                 addons.forEach { addon ->
                     val prefixes = addonResourceFor(addon)?.idPrefixes?.takeIf { it.isNotEmpty() }
                         ?: addon.manifest?.idPrefixes.orEmpty()
-                    if (prefixes.isEmpty() || prefixes.none { rawId.startsWith(it, ignoreCase = true) }) return@forEach
+                    // No declared prefixes means the addon serves any id (a custom id included), as in Nuvio.
+                    val servesRawId = if (prefixes.isEmpty()) isCustomId else prefixes.any { rawId.startsWith(it, ignoreCase = true) }
+                    if (!servesRawId) return@forEach
                     val id = if (rawIsSeries && season != null && episode != null && season > 0 &&
                         rawId.count { it == ':' } < 2 && !rawId.endsWith(":$season:$episode")
                     ) "$rawId:$season:$episode" else rawId
