@@ -62,6 +62,19 @@ import com.euthopiar.core.util.CharsetNormalizer
 import com.euthopiar.ui.util.UserError
 import com.euthopiar.ui.util.toUserError
 import com.euthopiar.data.local.PlaybackHistoryEntity
+import com.euthopiar.ui.player.audiosync.AudioSamplingMode
+import com.euthopiar.ui.player.audiosync.AudioSubtitleSyncController
+import com.euthopiar.ui.player.audiosync.AudioSyncRuntime
+import com.euthopiar.ui.player.audiosync.AudioSyncStatus
+import com.euthopiar.ui.player.audiosync.AudioSyncTaps
+import com.euthopiar.ui.player.autosync.AutoSyncAnalysisOutcome
+import com.euthopiar.ui.player.autosync.AutoSyncPreferencesRepository
+import com.euthopiar.ui.player.autosync.AutoSyncState
+import com.euthopiar.ui.player.autosync.AutoSyncSubtitleTextRetimer
+import com.euthopiar.ui.player.autosync.AutoSyncSyncedSubtitle
+import com.euthopiar.ui.player.autosync.AutomaticSubtitleSync
+import com.euthopiar.ui.player.autosync.maxAlignmentShiftMs
+import com.euthopiar.ui.player.autosync.toFailureState
 import com.euthopiar.ui.player.subtitles.AssSubtitleParser
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.ui.player.subtitles.SubtitleCue
@@ -582,6 +595,27 @@ class PlayerViewModel(
             }
         }
         viewModelScope.launch { preferencesRepository.showOnlyPreferredSubtitles.collect { v -> _uiState.update { it.copy(showOnlyPreferredSubtitles = v) } } }
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(
+                preferencesRepository.autoSyncOnStart,
+                preferencesRepository.autoSyncAggressive,
+                preferencesRepository.autoSyncToleranceMs,
+            ) { a, b, c -> Triple(a, b, c) }.collect { (a, b, c) ->
+                AutoSyncPreferencesRepository.applyPersisted(a, b, c)
+            }
+        }
+        viewModelScope.launch {
+            preferencesRepository.audioSyncSampling.collect { name ->
+                audioSyncSampling = AudioSamplingMode.entries.firstOrNull { it.name == name } ?: AudioSamplingMode.LOW
+                audioSyncController?.samplingMode = audioSyncSampling
+            }
+        }
+        viewModelScope.launch {
+            preferencesRepository.audioSyncFallback.collect { on ->
+                audioSyncFallbackOn = on
+                if (on) ensureAudioSyncController() else audioSyncController?.enabled = false
+            }
+        }
         viewModelScope.launch { preferencesRepository.preferredAudioLanguage.collect { prefAudioPrimary = it } }
         viewModelScope.launch { preferencesRepository.secondaryAudioLanguage.collect { prefAudioSecondary = it } }
         viewModelScope.launch { preferencesRepository.preferredSubtitleLanguage.collect { prefSubPrimary = it } }
@@ -824,7 +858,7 @@ class PlayerViewModel(
                     )
                 }
 
-                return DefaultAudioSink.Builder(context)
+                return AudioSyncTaps.wrapAudioSink(DefaultAudioSink.Builder(context)
                     .setAudioCapabilities(
                         if (audioPassthrough) {
                             androidx.media3.exoplayer.audio.AudioCapabilities.getCapabilities(context)
@@ -835,7 +869,7 @@ class PlayerViewModel(
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(false)
                     .setAudioProcessors(arrayOf(channelMixingAudioProcessor))
-                    .build()
+                    .build())
             }
         }.apply {
             setMediaCodecSelector(VideoDecoderMediaCodecSelector(activeDecoderMode))
@@ -2786,7 +2820,16 @@ class PlayerViewModel(
                         )
                         .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
                 }
-                ProgressiveMediaSource.Factory(dataSourceFactory, progressiveExtractorsFactory)
+                val tapKey = cleanStreamUrl
+                audioSyncController?.let { sync ->
+                    sync.onSourceChanged(tapKey)
+                    if (!isLocalFile && !isLoopback) {
+                        sync.setSpotSource(tapKey, cleanStreamUrl, dataSourceFactory, progressiveExtractorsFactory, localEngine = false)
+                    }
+                }
+                val tappedFactory = if (isLocalFile) progressiveExtractorsFactory
+                else AudioSyncTaps.wrapExtractors(progressiveExtractorsFactory, tapKey)
+                ProgressiveMediaSource.Factory(dataSourceFactory, tappedFactory)
                     .createMediaSource(mediaItem)
             }
         }
@@ -4916,6 +4959,7 @@ class PlayerViewModel(
             val player = exoPlayer ?: return
 
             if (option.id == "off") {
+                stopAudioSync()
                 activeSubtitleCues = emptyList()
                 _currentSubtitleCue.value = null
                 _currentSubtitleText.value = null
@@ -4929,6 +4973,7 @@ class PlayerViewModel(
                 showToast("Subtitles turned off")
             } else if (option.url.isNullOrBlank()) {
                 // Embedded Track via ExoPlayer native text renderer
+                stopAudioSync()
                 activeSubtitleCues = emptyList()
                 _currentSubtitleCue.value = null
                 _currentSubtitleText.value = null
@@ -5035,6 +5080,7 @@ class PlayerViewModel(
                     } else {
                         SubtitleParser.parse(content)
                     }
+                    maybeAutoSyncSubtitle(url, headers, content, langHint, cues)
                     withContext(Dispatchers.Main) {
                         activeSubtitleCues = cues
                         val currentPos = (exoPlayer?.currentPosition ?: 0L) + _uiState.value.subtitleOffsetMs
@@ -5058,6 +5104,145 @@ class PlayerViewModel(
         }
     }
 
+    private var autoSyncJob: Job? = null
+
+    // ---- Audio subtitle sync (fallback when AutoSync cannot compare against the video) ----
+    private var audioSyncController: AudioSubtitleSyncController? = null
+    private var audioSyncUrl: String? = null
+    private var audioSyncFallbackOn = false
+    private var audioSyncSampling = AudioSamplingMode.LOW
+
+    private fun ensureAudioSyncController(): AudioSubtitleSyncController {
+        audioSyncController?.let { return it }
+        val app = getApplication<Application>()
+        AudioSyncRuntime.initialize(app)
+        return AudioSubtitleSyncController(
+            context = app,
+            manualDelayMs = { 0 },
+            onStatus = { status -> viewModelScope.launch(Dispatchers.Main) { onAudioSyncStatus(status) } },
+            requestSwitch = { url ->
+                viewModelScope.launch(Dispatchers.Main) {
+                    _uiState.value.availableSubtitles.firstOrNull { it.url == url }?.let { selectSubtitle(it) }
+                }
+            },
+        ).also {
+            it.samplingMode = audioSyncSampling
+            audioSyncController = it
+            AudioSyncTaps.attach(it)
+        }
+    }
+
+    private fun onAudioSyncStatus(status: AudioSyncStatus) {
+        val url = audioSyncUrl ?: return
+        if (_uiState.value.selectedSubtitle.url != url) return
+        when (status) {
+            is AudioSyncStatus.Synced, is AudioSyncStatus.Adjusted -> {
+                AutoSyncSyncedSubtitle.mark(url, AutoSyncState.SYNCED)
+                showToast("Subtitles synced to audio")
+            }
+            is AudioSyncStatus.Estimated -> AutoSyncSyncedSubtitle.mark(url, AutoSyncState.SYNCED)
+            AudioSyncStatus.Listening -> AutoSyncSyncedSubtitle.mark(url, AutoSyncState.IN_PROGRESS)
+            AudioSyncStatus.Failed, AudioSyncStatus.Withdrawn ->
+                AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
+            is AudioSyncStatus.LiveOnly -> Unit
+        }
+        updateSubtitleForPosition(exoPlayer?.currentPosition ?: 0L)
+    }
+
+    /** Hands the subtitle to the audio sync (fallback) once AutoSync has nothing to compare against. */
+    private fun startAudioSync(url: String, cues: List<SubtitleCue>) {
+        if (!audioSyncFallbackOn || cues.isEmpty()) return
+        val sync = ensureAudioSyncController()
+        audioSyncUrl = url
+        sync.enabled = true
+        sync.startSession(url, cues.map { cue ->
+            androidx.media3.extractor.text.CuesWithTiming(
+                listOf(androidx.media3.common.text.Cue.Builder().setText(cue.text).build()),
+                cue.startMs * 1_000L,
+                (cue.endMs - cue.startMs).coerceAtLeast(1L) * 1_000L,
+            )
+        })
+    }
+
+    private fun stopAudioSync() {
+        audioSyncUrl = null
+        audioSyncController?.stopSession()
+    }
+
+    /**
+     * Subtitle AutoSync: compares the downloaded subtitle against the timing of the subtitle
+     * tracks embedded in the video and swaps in retimed cues when it is out of sync.
+     */
+    private fun maybeAutoSyncSubtitle(url: String, headers: Map<String, String>, content: String, langHint: String?, initialCues: List<SubtitleCue>) {
+        AutoSyncPreferencesRepository.ensureLoaded()
+        autoSyncJob?.cancel()
+        stopAudioSync()
+        val streamOk = _uiState.value.selectedServer?.streamSource?.url?.startsWith("http", true) == true
+        if (!AutoSyncPreferencesRepository.preferredSubtitleAutoSyncOnStart.value || !streamOk) {
+            // AutoSync is off or cannot run: the audio sync, when enabled, takes the subtitle directly.
+            startAudioSync(url, initialCues)
+            return
+        }
+        val src = _uiState.value.selectedServer?.streamSource ?: return
+        val (streamUrl, inlineHeaders) = com.euthopiar.core.network.PlayerPlaybackNetworking
+            .extractUrlAndInlineHeaders(src.url, src.headers)
+        if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) return
+        val streamHeaders = src.headers + inlineHeaders
+        val lang = LanguagePreferences.normalize(langHint) ?: langHint
+        val run = AutoSyncSyncedSubtitle.start(url)
+        autoSyncJob = viewModelScope.launch(Dispatchers.Default) {
+            try {
+                var outcome: AutoSyncAnalysisOutcome? = null
+                val resolved = AutomaticSubtitleSync.findTimelineRetime(
+                    sourceKey = streamUrl,
+                    sourceHeaders = streamHeaders,
+                    selectedSubtitleUrl = url,
+                    selectedSubtitleHeaders = headers,
+                    selectedSubtitleBodyDeferred = kotlinx.coroutines.CompletableDeferred(content),
+                    preferredLanguage = lang,
+                    onAnalysisOutcome = { outcome = it },
+                )
+                if (resolved == null) {
+                    AutoSyncSyncedSubtitle.mark(url, outcome.toFailureState())
+                    if (outcome != AutoSyncAnalysisOutcome.SUBTITLE_UNAVAILABLE) {
+                        withContext(Dispatchers.Main) {
+                            if (_uiState.value.selectedSubtitle.url == url) startAudioSync(url, initialCues)
+                        }
+                    }
+                    return@launch
+                }
+                val tolerance = AutoSyncPreferencesRepository.syncToleranceMs.value
+                if (tolerance > 0 && resolved.timeline.maxAlignmentShiftMs() <= tolerance) {
+                    AutoSyncSyncedSubtitle.mark(url, AutoSyncState.NOT_NEEDED)
+                    return@launch
+                }
+                val retimed = AutoSyncSubtitleTextRetimer.retime(content, resolved.timeline)
+                if (retimed == null) {
+                    AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
+                    return@launch
+                }
+                val cues = if (AssSubtitleParser.isAss(retimed)) AssSubtitleParser.parse(retimed) else SubtitleParser.parse(retimed)
+                withContext(Dispatchers.Main) {
+                    if (_uiState.value.selectedSubtitle.url != url || cues.isEmpty()) {
+                        AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
+                        return@withContext
+                    }
+                    activeSubtitleCues = cues
+                    _uiState.update { it.copy(subtitleOffsetMs = 0L) }
+                    updateSubtitleForPosition(exoPlayer?.currentPosition ?: 0L)
+                    AutoSyncSyncedSubtitle.mark(url, AutoSyncState.SYNCED)
+                    showToast("Subtitles auto-synced")
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
+            } finally {
+                AutoSyncSyncedSubtitle.end(run)
+            }
+        }
+    }
+
     private fun updateSubtitleForPosition(positionMs: Long) {
         if (activeSubtitleCues.isEmpty()) {
             if (_currentSubtitleText.value != null && _uiState.value.selectedSubtitle.id == "off") {
@@ -5066,7 +5251,12 @@ class PlayerViewModel(
             }
             return
         }
-        val effectivePosition = positionMs + _uiState.value.subtitleOffsetMs
+        audioSyncController?.let { sync ->
+            sync.onPlaybackPosition(positionMs.coerceAtLeast(0L), _uiState.value.durationMs)
+        }
+        // Audio sync reports a subtitle delay (later is positive); offsets here run the other way.
+        val autoDelay = audioSyncController?.autoDelayMs() ?: 0
+        val effectivePosition = positionMs + _uiState.value.subtitleOffsetMs - autoDelay
         val matchingCue = activeSubtitleCues.firstOrNull { effectivePosition in it.startMs..it.endMs }
         if (_currentSubtitleCue.value != matchingCue) {
             _currentSubtitleCue.value = matchingCue
@@ -6960,6 +7150,8 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
+        audioSyncController?.let { AudioSyncTaps.detach(it); it.release() }
+        audioSyncController = null
         onExitPlayer()
         super.onCleared()
     }

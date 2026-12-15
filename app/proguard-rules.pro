@@ -38,3 +38,10 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn javax.annotation.**
+
+# Audio subtitle sync: sherpa-onnx is called from JNI by class and field name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keep interface com.k2fsa.sherpa.onnx.** { *; }
+# FFmpeg decoder shim lives in media3's package to reach package-private classes.
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-dontwarn kotlinx.atomicfu.**

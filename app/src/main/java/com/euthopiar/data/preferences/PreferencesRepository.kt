@@ -105,6 +105,11 @@ class PreferencesRepository private constructor(private val context: Context) {
         val SECONDARY_AUDIO_LANGUAGE = stringPreferencesKey("secondary_audio_language")
         val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
         val SECONDARY_SUBTITLE_LANGUAGE = stringPreferencesKey("secondary_subtitle_language")
+        val AUTOSYNC_ON_START = booleanPreferencesKey("subtitle_autosync_on_start")
+        val AUTOSYNC_AGGRESSIVE = booleanPreferencesKey("subtitle_autosync_aggressive")
+        val AUTOSYNC_TOLERANCE_MS = intPreferencesKey("subtitle_autosync_tolerance_ms")
+        val AUDIO_SYNC_FALLBACK = booleanPreferencesKey("audio_sync_fallback_enabled")
+        val AUDIO_SYNC_SAMPLING = stringPreferencesKey("audio_sync_sampling_mode")
         val SHOW_ONLY_PREFERRED_SUBTITLES = booleanPreferencesKey("show_only_preferred_subtitles")
         val SUBTITLE_BACKGROUND_ENABLED = booleanPreferencesKey("subtitle_background_enabled")
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
@@ -932,6 +937,18 @@ class PreferencesRepository private constructor(private val context: Context) {
     val preferredSubtitleLanguage: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.PREFERRED_SUBTITLE_LANGUAGE] ?: "en" }.distinctUntilChanged()
     val secondarySubtitleLanguage: Flow<String?> = context.preferencesDataStore.data.map { it[PreferencesKeys.SECONDARY_SUBTITLE_LANGUAGE]?.takeIf { v -> v.isNotBlank() } }.distinctUntilChanged()
     val showOnlyPreferredSubtitles: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.SHOW_ONLY_PREFERRED_SUBTITLES] ?: false }.distinctUntilChanged()
+
+    val autoSyncOnStart: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTOSYNC_ON_START] ?: false }.distinctUntilChanged()
+    val autoSyncAggressive: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTOSYNC_AGGRESSIVE] ?: true }.distinctUntilChanged()
+    val autoSyncToleranceMs: Flow<Int> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTOSYNC_TOLERANCE_MS] ?: 300 }.distinctUntilChanged()
+    suspend fun setAutoSyncOnStart(v: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.AUTOSYNC_ON_START] = v } }
+    suspend fun setAutoSyncAggressive(v: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.AUTOSYNC_AGGRESSIVE] = v } }
+    suspend fun setAutoSyncToleranceMs(v: Int) { context.preferencesDataStore.edit { it[PreferencesKeys.AUTOSYNC_TOLERANCE_MS] = v } }
+
+    val audioSyncFallback: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUDIO_SYNC_FALLBACK] ?: false }.distinctUntilChanged()
+    val audioSyncSampling: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUDIO_SYNC_SAMPLING] ?: "LOW" }.distinctUntilChanged()
+    suspend fun setAudioSyncFallback(v: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.AUDIO_SYNC_FALLBACK] = v } }
+    suspend fun setAudioSyncSampling(v: String) { context.preferencesDataStore.edit { it[PreferencesKeys.AUDIO_SYNC_SAMPLING] = v } }
 
     suspend fun setPreferredAudioLanguage(value: String) { context.preferencesDataStore.edit { it[PreferencesKeys.PREFERRED_AUDIO_LANGUAGE] = value } }
     suspend fun setSecondaryAudioLanguage(value: String?) { context.preferencesDataStore.edit { if (value == null) it.remove(PreferencesKeys.SECONDARY_AUDIO_LANGUAGE) else it[PreferencesKeys.SECONDARY_AUDIO_LANGUAGE] = value } }

@@ -77,6 +77,24 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     val secondarySubtitleLanguage: StateFlow<String?> = prefs.secondarySubtitleLanguage.eager(null)
     val showOnlyPreferredSubtitles: StateFlow<Boolean> = prefs.showOnlyPreferredSubtitles.eager(false)
 
+    val autoSyncOnStart: StateFlow<Boolean> = prefs.autoSyncOnStart.eager(false)
+    val autoSyncAggressive: StateFlow<Boolean> = prefs.autoSyncAggressive.eager(true)
+    val autoSyncToleranceMs: StateFlow<Int> = prefs.autoSyncToleranceMs.eager(300)
+    fun setAutoSyncOnStart(v: Boolean) { viewModelScope.launch { prefs.setAutoSyncOnStart(v) } }
+    fun setAutoSyncAggressive(v: Boolean) { viewModelScope.launch { prefs.setAutoSyncAggressive(v) } }
+    fun setAutoSyncToleranceMs(v: Int) { viewModelScope.launch { prefs.setAutoSyncToleranceMs(v) } }
+
+    val audioSyncFallback: StateFlow<Boolean> = prefs.audioSyncFallback.eager(false)
+    val audioSyncSampling: StateFlow<String> = prefs.audioSyncSampling.eager("LOW")
+    fun setAudioSyncFallback(v: Boolean) { viewModelScope.launch { prefs.setAudioSyncFallback(v) } }
+    fun setAudioSyncSampling(v: String) { viewModelScope.launch { prefs.setAudioSyncSampling(v) } }
+
+    val speechModel: StateFlow<com.euthopiar.ui.player.audiosync.SpeechModelState> =
+        com.euthopiar.ui.player.audiosync.SubtitleSyncStatus.speechModel
+    init { com.euthopiar.ui.player.audiosync.AudioSyncRuntime.initialize(application) }
+    fun downloadSpeechModel() { com.euthopiar.ui.player.audiosync.SubtitleSyncStatus.modelActions?.download() }
+    fun deleteSpeechModel() { com.euthopiar.ui.player.audiosync.SubtitleSyncStatus.modelActions?.delete() }
+
     fun setPreferredAudioLanguage(v: String) { viewModelScope.launch { prefs.setPreferredAudioLanguage(v) } }
     fun setSecondaryAudioLanguage(v: String?) { viewModelScope.launch { prefs.setSecondaryAudioLanguage(v) } }
     fun setPreferredSubtitleLanguage(v: String) { viewModelScope.launch { prefs.setPreferredSubtitleLanguage(v) } }

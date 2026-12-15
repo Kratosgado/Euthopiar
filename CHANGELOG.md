@@ -2,6 +2,9 @@
 - **MDBList replaces Trakt.tv & Simkl:** connect with your MDBList API key for live scrobbling, watchlist, resume points (Continue Watching) and watch history sync. Trakt and Simkl support, their stored tokens and backup fields are removed; reconnect through MDBList.
 - **Ratings:** rate movies and shows from 1 to 10 on the details screen once MDBList is connected; your rating shows on the Rate button and syncs to your MDBList account.
 - **Nuvio Sync:** sign in to a Nuvio account (the official server or a self-hosted one) to sync library, Continue Watching, watched items and addons, using delta cursors and tombstones so removals travel between devices.
+- **Preferred languages:** pick primary and secondary audio and subtitle languages in Playback settings. The player selects matching tracks automatically (embedded or online), and "Show only preferred languages" trims the subtitle picker.
+- **Subtitle AutoSync:** online subtitles are compared against subtitle tracks embedded in the video and retimed when out of sync (HTTP streams only, off by default, with tolerance and thorough-search options). Selected subtitles show an "Auto synced" badge.
+- **Sync subtitles to audio:** an optional fallback that listens to the dialogue (Silero VAD, plus an optional 74 MB on-device English speech model downloaded from Settings) and aligns subtitles when the video has nothing to compare against. Sampling modes: Off, Low, High. Adapted from NuvioMobile (GPL-3.0); the speech runtime is sherpa-onnx (Apache-2.0), the VAD model is Silero (MIT).
 
 ---
 

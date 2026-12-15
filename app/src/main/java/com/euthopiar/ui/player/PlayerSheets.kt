@@ -1660,6 +1660,10 @@ fun SubtitlesBottomSheet(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            sub.url?.let { subUrl ->
+                                Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                com.euthopiar.ui.player.autosync.AutoSyncedChip(subUrl, isSelected)
+                            }
                             if (isSelected) {
                                 Spacer(modifier = Modifier.width(Dimens.spacing12))
                                 Box(

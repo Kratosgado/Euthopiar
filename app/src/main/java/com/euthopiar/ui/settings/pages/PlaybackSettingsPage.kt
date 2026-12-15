@@ -111,6 +111,26 @@ fun PlaybackSettingsPage(
     val prefSub by viewModel.preferredSubtitleLanguage.collectAsState()
     val prefSub2 by viewModel.secondarySubtitleLanguage.collectAsState()
     val showOnlyPreferred by viewModel.showOnlyPreferredSubtitles.collectAsState()
+    val autoSyncOn by viewModel.autoSyncOnStart.collectAsState()
+    val autoSyncThorough by viewModel.autoSyncAggressive.collectAsState()
+    val autoSyncTolerance by viewModel.autoSyncToleranceMs.collectAsState()
+    val toleranceOptions = remember {
+        listOf(
+            PopoverOption(0, "Off", "Always retime when a better fit exists"),
+            PopoverOption(100, "100 ms"), PopoverOption(200, "200 ms"), PopoverOption(300, "300 ms"),
+            PopoverOption(400, "400 ms"), PopoverOption(500, "500 ms")
+        )
+    }
+    val audioSyncOn by viewModel.audioSyncFallback.collectAsState()
+    val audioSyncSampling by viewModel.audioSyncSampling.collectAsState()
+    val speechModel by viewModel.speechModel.collectAsState()
+    val samplingOptions = remember {
+        listOf(
+            PopoverOption("OFF", "Off", "Listen during playback only"),
+            PopoverOption("LOW", "Low", "Few spots, one connection, small data cap"),
+            PopoverOption("HIGH", "High", "More spots, several connections")
+        )
+    }
     val langOptions = remember {
         AvailableLanguageChoices.map { PopoverOption(it.code, it.label) }
     }
@@ -492,6 +512,68 @@ fun PlaybackSettingsPage(
                     onSelected = { viewModel.setSecondaryAudioLanguage(it.ifBlank { null }) }, hazeState = hazeState, popoverWidth = 240.dp)
             }
         )
+
+        // Subtitle AutoSync
+        OpenSettingsToggleRow(
+            title = "Auto-sync online subtitles",
+            subtitle = "Compare with subtitles embedded in the video and fix timing (HTTP streams)",
+            checked = autoSyncOn,
+            onCheckedChange = { viewModel.setAutoSyncOnStart(it) },
+            hazeState = hazeState
+        )
+        if (autoSyncOn) {
+            OpenSettingsRow(
+                title = "Sync tolerance",
+                subtitle = "Keep the original timing when the fix is smaller than this",
+                trailingContent = {
+                    FrostedGlassDropdown(options = toleranceOptions, selected = autoSyncTolerance,
+                        onSelected = { viewModel.setAutoSyncToleranceMs(it) }, hazeState = hazeState, popoverWidth = 240.dp)
+                }
+            )
+            OpenSettingsToggleRow(
+                title = "Thorough search",
+                subtitle = "Stricter matching; slower but fewer wrong syncs",
+                checked = autoSyncThorough,
+                onCheckedChange = { viewModel.setAutoSyncAggressive(it) },
+                hazeState = hazeState
+            )
+        }
+
+        // Audio sync fallback
+        OpenSettingsToggleRow(
+            title = "Sync subtitles to audio",
+            subtitle = "When the video has no subtitle to compare against, listen to the dialogue and align subtitles to it",
+            checked = audioSyncOn,
+            onCheckedChange = { viewModel.setAudioSyncFallback(it) },
+            hazeState = hazeState
+        )
+        if (audioSyncOn) {
+            OpenSettingsRow(
+                title = "Audio sampling",
+                subtitle = "How much of the stream is read ahead of playback",
+                trailingContent = {
+                    FrostedGlassDropdown(options = samplingOptions, selected = audioSyncSampling,
+                        onSelected = { viewModel.setAudioSyncSampling(it) }, hazeState = hazeState, popoverWidth = 240.dp)
+                }
+            )
+            if (speechModel.supported) {
+                OpenSettingsRow(
+                    title = "Speech model",
+                    subtitle = when {
+                        speechModel.downloading -> "Downloading… ${(speechModel.progress * 100).toInt()}%"
+                        speechModel.downloaded -> "Installed (${speechModel.sizeMb} MB). Improves matching when timing is unclear."
+                        speechModel.error != null -> "Download failed: ${speechModel.error}"
+                        else -> "Optional English model, ${speechModel.sizeMb} MB download"
+                    },
+                    trailingContent = {
+                        androidx.compose.material3.TextButton(
+                            enabled = !speechModel.downloading,
+                            onClick = { if (speechModel.downloaded) viewModel.deleteSpeechModel() else viewModel.downloadSpeechModel() }
+                        ) { androidx.compose.material3.Text(if (speechModel.downloaded) "Delete" else "Download") }
+                    }
+                )
+            }
+        }
 
         // 5. External Online Subtitles Row
         OpenSettingsToggleRow(
