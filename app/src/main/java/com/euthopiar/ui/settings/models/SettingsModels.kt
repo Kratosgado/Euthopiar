@@ -61,7 +61,7 @@ enum class SettingsPage(
     Integrations(
         route = "settings/integrations",
         title = "Integrations",
-        subtitle = "Trakt, Simkl, Real-Debrid, AllDebrid",
+        subtitle = "MDBList, Nuvio Sync, Real-Debrid, AllDebrid",
         category = SettingsCategory.Ecosystem,
         icon = androidx.compose.material.icons.Icons.Outlined.Cable
     ),

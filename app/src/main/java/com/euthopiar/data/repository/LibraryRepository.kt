@@ -482,14 +482,25 @@ class LibraryRepository(
 
     suspend fun dismissFromContinueWatching(id: String) {
         val now = System.currentTimeMillis()
+        val row = playbackHistoryDao.getRawById(id)
         playbackHistoryDao.dismissFromContinueWatching(id, now)
+        row?.let { notifyProgressDismissed(it) }
     }
 
     suspend fun dismissBatchFromContinueWatching(ids: List<String>) {
         if (ids.isNotEmpty()) {
             val now = System.currentTimeMillis()
+            val rows = ids.mapNotNull { playbackHistoryDao.getRawById(it) }
             playbackHistoryDao.dismissBatchFromContinueWatching(ids, now)
+            rows.forEach { notifyProgressDismissed(it) }
         }
+    }
+
+    /** Tells MDBList to drop the resume point and queues a Nuvio sync so the dismissal propagates. */
+    private fun notifyProgressDismissed(row: PlaybackHistoryEntity) {
+        val manager = syncManagerProvider?.invoke() ?: return
+        val isTv = row.seasonNumber != null && row.episodeNumber != null
+        manager.notifyPlaybackCleared(row.mediaId, isTv, row.seasonNumber, row.episodeNumber)
     }
 
     suspend fun clearContinueWatching(provider: String? = null) {

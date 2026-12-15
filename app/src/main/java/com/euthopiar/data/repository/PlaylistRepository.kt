@@ -243,9 +243,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                 jsonStore.update { diskList ->
                     if (diskList.any { it.id == newPlaylist.id }) diskList else listOf(newPlaylist) + diskList
                 }
-                if (syncToRemote) {
-                    com.euthopiar.data.sync.MediaSyncManager.getInstance(context).notifyPlaylistsChanged()
-                }
             } catch (_: Exception) {}
         }
         return newPlaylist
@@ -319,9 +316,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                         } else pl
                     }
                 }
-                if (syncToRemote) {
-                    com.euthopiar.data.sync.MediaSyncManager.getInstance(context).notifyPlaylistsChanged()
-                }
             } catch (_: Exception) {}
         }
     }
@@ -351,7 +345,6 @@ class PlaylistRepository private constructor(private val context: Context) {
                         } else pl
                     }
                 }
-                com.euthopiar.data.sync.MediaSyncManager.getInstance(context).notifyPlaylistsChanged()
             } catch (_: Exception) {}
         }
     }

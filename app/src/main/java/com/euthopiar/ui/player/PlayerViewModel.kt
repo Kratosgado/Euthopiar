@@ -216,7 +216,8 @@ data class PlayerUiState(
     val isScrubbing: Boolean = false,
     val scrubPositionMs: Long = 0L,
     val resumeNotice: String? = null,
-    val subtitleOffsetMs: Long = 0L,
+    val showOnlyPreferredSubtitles: Boolean = false,
+val subtitleOffsetMs: Long = 0L,
     val subtitleSizeSp: Int = 18,
     val subtitleBackgroundEnabled: Boolean = false,
     val subtitleColor: String = "WHITE",
@@ -394,6 +395,12 @@ class PlayerViewModel(
     private var isAutoPlayNextEnabled: Boolean = true
     private var isAutoSkipIntroEnabled: Boolean = false
     private var isExternalSubtitlesEnabled: Boolean = true
+    private var prefAudioPrimary: String = AudioLanguageOption.DEFAULT
+    private var prefAudioSecondary: String? = null
+    private var prefSubPrimary: String = "en"
+    private var prefSubSecondary: String? = null
+    private val subtitleTargets: List<String>
+        get() = LanguagePreferences.subtitleTargets(prefSubPrimary, prefSubSecondary)
 
     private var totalBytesLoadedCumulative: Long = 0L
     private var lastVelocityCheckTimeMs: Long = 0L
@@ -574,6 +581,11 @@ class PlayerViewModel(
                 _uiState.update { it.copy(skipOutroSeconds = durSec) }
             }
         }
+        viewModelScope.launch { preferencesRepository.showOnlyPreferredSubtitles.collect { v -> _uiState.update { it.copy(showOnlyPreferredSubtitles = v) } } }
+        viewModelScope.launch { preferencesRepository.preferredAudioLanguage.collect { prefAudioPrimary = it } }
+        viewModelScope.launch { preferencesRepository.secondaryAudioLanguage.collect { prefAudioSecondary = it } }
+        viewModelScope.launch { preferencesRepository.preferredSubtitleLanguage.collect { prefSubPrimary = it } }
+        viewModelScope.launch { preferencesRepository.secondarySubtitleLanguage.collect { prefSubSecondary = it } }
         viewModelScope.launch {
             preferencesRepository.externalSubtitlesEnabled.collect { enabled ->
                 isExternalSubtitlesEnabled = enabled
@@ -3590,13 +3602,15 @@ class PlayerViewModel(
                     )
                 }
             } else null
-            // No explicit user choice: default to the original-language track, never a dub.
+            // No explicit user choice: honour the preferred languages (settings), otherwise
+            // default to the original-language track, never a dub.
             val originalCode = originalLanguageCode()
-            val originalTrack = if (prefLang == null && originalCode != null && !originalAudioApplied) {
-                detectedAudio.firstOrNull { opt ->
-                    !opt.isAuto && !isDubbedAudioLabel(opt.label) &&
-                        opt.language?.let { normalizeLangCode(it) } == originalCode
-                }
+            val audioTargets = LanguagePreferences.audioTargets(prefAudioPrimary, prefAudioSecondary, originalCode)
+                .ifEmpty { listOfNotNull(originalCode) }
+            val originalTrack = if (prefLang == null && audioTargets.isNotEmpty() && !originalAudioApplied) {
+                detectedAudio
+                    .filter { opt -> !opt.isAuto && LanguagePreferences.matches(opt.language, audioTargets) }
+                    .minWithOrNull(compareBy({ LanguagePreferences.rank(it.language, audioTargets) }, { isDubbedAudioLabel(it.label) }))
             } else null
             val preferredTrack = userTrack ?: originalTrack
 
@@ -3636,7 +3650,7 @@ class PlayerViewModel(
             }
             if (!englishEmbeddedSubApplied && _uiState.value.selectedSubtitle.id == "off") {
                 englishEmbeddedSubApplied = true
-                detectedSubs.firstOrNull { isEnglishSubtitleLabel(it.language) }?.let { selectSubtitle(it) }
+                pickPreferredSubtitle(detectedSubs)?.let { selectSubtitle(it) }
             }
         }
 
@@ -6122,111 +6136,35 @@ class PlayerViewModel(
             }
         }
 
-        scrobbleToTrakt(action, progressPercent)
-        scrobbleToSimkl(action, progressPercent)
+        scrobbleToMdblist(action, progressPercent)
     }
 
-    private fun scrobbleToTrakt(action: String, progressPercent: Float) {
+    private fun scrobbleToMdblist(action: String, progressPercent: Float) {
         persistenceScope.launch {
             try {
-                val token = preferencesRepository.traktAccessToken.first()
-                val enabled = preferencesRepository.traktScrobbleEnabled.first()
-                if (!enabled || token.isBlank()) return@launch
+                val apiKey = preferencesRepository.mdblistApiKey.first()
+                val enabled = preferencesRepository.mdblistScrobbleEnabled.first()
+                if (!enabled || apiKey.isBlank()) return@launch
                 val isTv = currentType == MediaType.TV_SERIES ||
                     (currentType == MediaType.ANIME && (_uiState.value.seasonNumber != null || _uiState.value.episodeNumber != null || _uiState.value.availableEpisodes.isNotEmpty()))
                 val cleanId = currentMediaId?.trim()?.removePrefix("tmdb:")?.removePrefix("tmdb/")
-                val tmdbLong = cleanId?.toLongOrNull()
-                val imdbStr = currentImdbId?.takeIf { it.startsWith("tt") } ?: cleanId?.takeIf { it.startsWith("tt") }
-                val traktIds = com.euthopiar.core.sync.trakt.TraktIds(tmdb = tmdbLong, imdb = imdbStr)
-                val body = if (isTv) {
-                    com.euthopiar.core.sync.trakt.TraktScrobbleBody(
-                        show = com.euthopiar.core.sync.trakt.TraktShow(
-                            title = _uiState.value.mediaTitle,
-                            year = currentYear,
-                            ids = traktIds
-                        ),
-                        episode = com.euthopiar.core.sync.trakt.TraktEpisode(
-                            season = _uiState.value.seasonNumber ?: 1,
-                            number = _uiState.value.episodeNumber ?: 1,
-                            title = _uiState.value.episodeTitle
-                        ),
-                        progress = progressPercent.coerceIn(0f, 100f)
+                val ids = com.euthopiar.core.sync.mdblist.MdbListIds(
+                    imdb = currentImdbId?.takeIf { it.startsWith("tt") } ?: cleanId?.takeIf { it.startsWith("tt") },
+                    tmdb = cleanId?.toLongOrNull()
+                )
+                if (ids.isEmpty) return@launch
+                val target = if (isTv) {
+                    com.euthopiar.core.sync.mdblist.MdbListTarget(
+                        com.euthopiar.core.sync.mdblist.MdbListKind.EPISODE,
+                        ids,
+                        _uiState.value.seasonNumber ?: 1,
+                        _uiState.value.episodeNumber ?: 1
                     )
                 } else {
-                    com.euthopiar.core.sync.trakt.TraktScrobbleBody(
-                        movie = com.euthopiar.core.sync.trakt.TraktMovie(
-                            title = _uiState.value.mediaTitle,
-                            year = currentYear,
-                            ids = traktIds
-                        ),
-                        progress = progressPercent.coerceIn(0f, 100f)
-                    )
+                    com.euthopiar.core.sync.mdblist.MdbListTarget(com.euthopiar.core.sync.mdblist.MdbListKind.MOVIE, ids)
                 }
-                val result = com.euthopiar.core.sync.trakt.TraktClient.getInstance().scrobble(action, token, body)
-                if (result.isFailure && result.exceptionOrNull()?.message?.contains("401") == true) {
-                    val refreshed = com.euthopiar.data.sync.MediaSyncManager
-                        .getInstance(getApplication())
-                        .refreshTraktTokenOnUnauthorized(token)
-                    if (!refreshed.isNullOrBlank()) {
-                        com.euthopiar.core.sync.trakt.TraktClient.getInstance().scrobble(action, refreshed, body)
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
-    private fun scrobbleToSimkl(action: String, progressPercent: Float) {
-        persistenceScope.launch {
-            try {
-                val token = preferencesRepository.simklAccessToken.first()
-                val enabled = preferencesRepository.simklScrobbleEnabled.first()
-                if (!enabled || token.isBlank()) return@launch
-                val isTv = currentType == MediaType.TV_SERIES ||
-                    (currentType == MediaType.ANIME && (_uiState.value.seasonNumber != null || _uiState.value.episodeNumber != null || _uiState.value.availableEpisodes.isNotEmpty()))
-                val cleanId = currentMediaId?.trim()?.removePrefix("tmdb:")?.removePrefix("tmdb/")
-                val tmdbLong = cleanId?.toLongOrNull()
-                val imdbStr = currentImdbId?.takeIf { it.startsWith("tt") } ?: cleanId?.takeIf { it.startsWith("tt") }
-                val simklIds = com.euthopiar.core.sync.simkl.SimklIds(tmdb = tmdbLong, imdb = imdbStr)
-                val clampedProgress = progressPercent.coerceIn(0f, 100f)
-                val payload = if (isTv) {
-                    com.euthopiar.core.sync.simkl.SimklScrobblePayload(
-                        show = com.euthopiar.core.sync.simkl.SimklScrobbleItem(
-                            title = _uiState.value.mediaTitle,
-                            year = currentYear,
-                            ids = simklIds
-                        ),
-                        episode = com.euthopiar.core.sync.simkl.SimklEpisodeItem(
-                            season = _uiState.value.seasonNumber ?: 1,
-                            number = _uiState.value.episodeNumber ?: 1
-                        ),
-                        progress = clampedProgress
-                    )
-                } else {
-                    com.euthopiar.core.sync.simkl.SimklScrobblePayload(
-                        movie = com.euthopiar.core.sync.simkl.SimklScrobbleItem(
-                            title = _uiState.value.mediaTitle,
-                            year = currentYear,
-                            ids = simklIds
-                        ),
-                        progress = clampedProgress
-                    )
-                }
-                com.euthopiar.core.sync.simkl.SimklClient.getInstance().scrobble(action, token, payload)
-
-                if (action == "pause" || action == "stop") {
-                    val toStatus = if (!isTv && clampedProgress >= 90f) "completed" else "watching"
-                    val syncItem = com.euthopiar.core.sync.simkl.SimklSyncItem(
-                        title = _uiState.value.mediaTitle,
-                        to = toStatus,
-                        ids = simklIds
-                    )
-                    val listPayload = if (isTv) {
-                        com.euthopiar.core.sync.simkl.SimklSyncPayload(shows = listOf(syncItem))
-                    } else {
-                        com.euthopiar.core.sync.simkl.SimklSyncPayload(movies = listOf(syncItem))
-                    }
-                    com.euthopiar.core.sync.simkl.SimklClient.getInstance().addToLibrary(token, listPayload)
-                }
+                com.euthopiar.core.sync.mdblist.MdbListClient.getInstance()
+                    .scrobble(apiKey, action, target, progressPercent.coerceIn(0f, 100f).toDouble())
             } catch (_: Exception) {}
         }
     }
@@ -6293,6 +6231,28 @@ class PlayerViewModel(
         }
     }
 
+    /** Subtitles shown in the picker; honours "show only preferred languages". */
+    fun visibleSubtitles(state: PlayerUiState): List<SubtitleOption> {
+        val targets = subtitleTargets
+        if (!state.showOnlyPreferredSubtitles || targets.isEmpty()) return state.availableSubtitles
+        return state.availableSubtitles.filter {
+            it.id == "off" || it.id == state.selectedSubtitle.id || LanguagePreferences.matches(subtitleLanguage(it), targets)
+        }
+    }
+
+    private fun subtitleLanguage(opt: SubtitleOption): String? =
+        LanguagePreferences.normalize(opt.language) ?: LanguagePreferences.normalize(opt.label.substringBefore(' '))
+
+    /** Best subtitle for the preferred languages (primary first, then secondary), or null. */
+    private fun pickPreferredSubtitle(options: List<SubtitleOption>): SubtitleOption? {
+        val targets = subtitleTargets
+        if (targets.isEmpty()) return null
+        return options
+            .filter { LanguagePreferences.matches(subtitleLanguage(it), targets) }
+            .minWithOrNull(compareBy({ LanguagePreferences.rank(subtitleLanguage(it), targets) },
+                { it.label.contains("forced", ignoreCase = true) }))
+    }
+
     private fun isEnglishSubtitleLabel(label: String?): Boolean {
         val l = label?.trim()?.lowercase() ?: return false
         return l == "en" || l.startsWith("en-") || l.contains("eng")
@@ -6321,7 +6281,9 @@ class PlayerViewModel(
 
     private suspend fun autoFetchExternalSubtitlesIfNeeded(title: String, season: Int?, episode: Int?) {
         if (!isExternalSubtitlesEnabled) return
-        if (_uiState.value.availableSubtitles.any { isEnglishSubtitleLabel(it.language ?: it.label) }) return
+        val targets = subtitleTargets
+        if (targets.isEmpty()) return
+        if (_uiState.value.availableSubtitles.any { subtitleLanguage(it)?.let { l -> LanguagePreferences.matches(l, targets.take(1)) } == true }) return
         try {
             val imdb = currentImdbId ?: Regex("""tt\d+""").find("${currentMediaId.orEmpty()} ${currentEpisodeData.orEmpty()}")?.value
             val curUrl = _uiState.value.selectedServer?.streamSource?.url
@@ -6360,7 +6322,7 @@ class PlayerViewModel(
                     withContext(Dispatchers.Main) {
                         val shouldAutoSelect = _uiState.value.selectedSubtitle.id == "off"
                         val autoSub = if (shouldAutoSelect) {
-                            newOptions.firstOrNull { isEnglishSubtitleLabel(it.language ?: it.label) }
+                            pickPreferredSubtitle(newOptions)
                         } else null
 
                         _uiState.update { state ->

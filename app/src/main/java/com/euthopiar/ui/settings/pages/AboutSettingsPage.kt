@@ -340,7 +340,7 @@ fun AboutSettingsPage(
                 items = listOf(
                     "Zero Telemetry" to "No tracking SDKs, analytics events, or remote crash loggers.",
                     "Local-Only Database" to "Watch history, bookmarks, and playlists stay on your device.",
-                    "Direct Cloud Auth" to "Credentials connect point-to-point to Trakt, Simkl, and Debrid over HTTPS.",
+                    "Direct Cloud Auth" to "Credentials connect point-to-point to MDBList, Nuvio, and Debrid over HTTPS.",
                     "On-Device Isolated Storage" to "API keys and preferences stay in sandboxed DataStore storage."
                 ),
                 secondaryActionText = "Read PRIVACY.md",

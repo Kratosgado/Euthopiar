@@ -3,7 +3,7 @@ package com.euthopiar.data.sync
 import kotlinx.coroutines.sync.Mutex
 
 /**
- * Shared coordination primitives for the third-party trackers (Trakt.tv / Simkl).
+ * Shared coordination primitives for the third-party trackers (MDBList).
  *
  * Lock ordering (strict 2-level DAG, deadlock-free):
  *   engine-private syncMutex -> SyncCoordinator.dataMutex

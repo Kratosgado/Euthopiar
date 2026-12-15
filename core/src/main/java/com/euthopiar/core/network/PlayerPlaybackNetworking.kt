@@ -450,7 +450,7 @@ object PlayerPlaybackNetworking {
     /**
      * Forcefully cancels all active and queued in-flight calls to loopback hosts (127.0.0.1, localhost).
      * This immediately aborts the active ExoPlayer streaming socket via TCP RST/FIN without touching
-     * any external network calls (such as TMDB, Simkl/Trakt, SubDL subtitles, or poster image loading).
+     * any external network calls (such as TMDB, SubDL subtitles, or poster image loading).
      * The local native P2P HTTP daemon detects EOF/RST in <5ms, unblocking stream route teardown instantly.
      */
     fun cancelLoopbackPlaybackCalls() {

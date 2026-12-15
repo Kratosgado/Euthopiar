@@ -90,8 +90,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.euthopiar.R
-import com.euthopiar.core.sync.simkl.SimklClient
-import com.euthopiar.core.sync.trakt.TraktClient
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.ui.theme.AppFontFamily
@@ -128,198 +126,49 @@ private data class OAuthTrackerDialogSpec(
     val headerBrandMark: @Composable () -> Unit
 )
 
-/**
- * Vector emblem representing the Trakt checkmark badge.
- */
+/** Wordmark shown for MDBList in headers and cards. */
 @Composable
-fun TraktBrandEmblem(
-    size: Dp = 24.dp,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val corner = CornerRadius(w * 0.26f, h * 0.26f)
-
-        drawRoundRect(
-            color = Color(0xFFED1C24),
-            size = this.size,
-            cornerRadius = corner
-        )
-
-        drawRoundRect(
-            color = Color.White.copy(alpha = 0.22f),
-            topLeft = Offset(w * 0.02f, h * 0.02f),
-            size = Size(w * 0.96f, h * 0.96f),
-            cornerRadius = CornerRadius(w * 0.24f, h * 0.24f),
-            style = Stroke(width = (w * 0.04f).coerceAtLeast(1f))
-        )
-
-        drawCircle(
-            color = Color.White,
-            radius = w * 0.27f,
-            center = Offset(w * 0.50f, h * 0.50f),
-            style = Stroke(width = w * 0.085f)
-        )
-
-        val checkPath = Path().apply {
-            moveTo(w * 0.37f, h * 0.51f)
-            lineTo(w * 0.47f, h * 0.60f)
-            lineTo(w * 0.65f, h * 0.40f)
-        }
-        drawPath(
-            path = checkPath,
-            color = Color.White,
-            style = Stroke(
-                width = w * 0.095f,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round
-            )
-        )
-    }
-}
-
-/**
- * Crisp emblem + monochrome wordmark lockup for Trakt.tv cards and dialogs.
- */
-@Composable
-fun TraktBrandWordmark(
-    emblemSize: Dp = 22.dp,
-    modifier: Modifier = Modifier
-) {
-    Row(
+fun MdbListWordmark(modifier: Modifier = Modifier, fontSize: androidx.compose.ui.unit.TextUnit = 18.sp) {
+    Text(
+        text = "MDBList",
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-    ) {
-        TraktBrandEmblem(size = emblemSize)
-        Text(
-            text = "Trakt",
-            style = AppTypography.titleMedium.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.02).em,
-                color = EuthopiarColors.TextWhite96
-            ),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
+        style = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSize,
+            color = Color(0xFFF5C84B)
         )
-    }
-}
-
-/**
- * Crisp monochrome white Simkl wordmark without artificial color gradients.
- */
-@Composable
-fun SimklGradientWordmark(
-    height: Dp = 20.dp,
-    modifier: Modifier = Modifier
-) {
-    Image(
-        painter = painterResource(id = R.drawable.ic_simkl_wordmark),
-        contentDescription = "Simkl",
-        contentScale = ContentScale.Fit,
-        colorFilter = ColorFilter.tint(EuthopiarColors.TextWhite96),
-        modifier = modifier
-            .height(height)
-            .aspectRatio(720f / 176f)
     )
 }
 
+/** Connect sheet for MDBList: the user pastes their personal API key. */
 @Composable
-fun TraktConnectDialog(
+fun MdbListConnectDialog(
     hazeState: HazeState? = null,
-    isTraktValidating: Boolean = false,
-    traktAuthError: String? = null,
+    isValidating: Boolean = false,
+    authError: String? = null,
     onDismiss: () -> Unit,
     onConnect: (String) -> Unit,
     onClearError: () -> Unit = {}
 ) {
-    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val coroutineScope = rememberCoroutineScope()
-
     val spec = remember {
         OAuthTrackerDialogSpec(
-            trackerName = "Trakt",
-            subtitle = "OAuth 2.0 PKCE",
-            browserHelperCopy = "Sign in on Trakt in your browser to automatically return and authorize Euthopiar.",
-            inputLabel = "Or paste redirect URL / code",
-            inputPlaceholder = "Paste redirect URL or code…",
-            accentColor = Color(0xFFED1C24),
-            headerBrandMark = { TraktBrandWordmark(emblemSize = Dimens.iconM) }
+            trackerName = "MDBList",
+            subtitle = "API key",
+            browserHelperCopy = "Open your MDBList preferences, copy the API key, then paste it below.",
+            inputLabel = "MDBList API key",
+            inputPlaceholder = "Paste your API key\u2026",
+            accentColor = Color(0xFFF5C84B),
+            headerBrandMark = { MdbListWordmark() }
         )
     }
-
     OAuthTrackerConnectDialog(
         spec = spec,
         hazeState = hazeState,
-        isValidating = isTraktValidating,
-        authError = traktAuthError,
-        onLaunchBrowser = {
-            val authUrl = TraktClient.getInstance().getAuthorizationUrl()
-            val verifier = TraktClient.getInstance().pendingCodeVerifier
-            if (!verifier.isNullOrBlank()) {
-                context.getSharedPreferences("trakt_auth_prefs", Context.MODE_PRIVATE)
-                    .edit()
-                    .putString("pending_code_verifier", verifier)
-                    .commit()
-                coroutineScope.launch {
-                    PreferencesRepository.getInstance(context).setTraktCodeVerifier(verifier)
-                }
-            }
-            uriHandler.openUri(authUrl)
-        },
-        onDismiss = onDismiss,
-        onConnect = onConnect,
-        onClearError = onClearError
-    )
-}
-
-@Composable
-fun SimklConnectDialog(
-    hazeState: HazeState? = null,
-    isSimklValidating: Boolean = false,
-    simklAuthError: String? = null,
-    onDismiss: () -> Unit,
-    onConnect: (String) -> Unit,
-    onClearError: () -> Unit = {}
-) {
-    val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    val coroutineScope = rememberCoroutineScope()
-
-    val spec = remember {
-        OAuthTrackerDialogSpec(
-            trackerName = "Simkl",
-            subtitle = "OAuth 2.0 PKCE",
-            browserHelperCopy = "Authorize Simkl in your browser to return automatically with your session.",
-            inputLabel = "Or paste redirect URL / code",
-            inputPlaceholder = "Paste redirect URL or code…",
-            accentColor = Color(0xFF38BDF8),
-            headerBrandMark = { SimklGradientWordmark(height = 17.dp) }
-        )
-    }
-
-    OAuthTrackerConnectDialog(
-        spec = spec,
-        hazeState = hazeState,
-        isValidating = isSimklValidating,
-        authError = simklAuthError,
-        onLaunchBrowser = {
-            val authUrl = SimklClient.getInstance().getAuthorizationUrl()
-            val verifier = SimklClient.getInstance().pendingCodeVerifier
-            if (!verifier.isNullOrBlank()) {
-                context.getSharedPreferences("simkl_auth_prefs", Context.MODE_PRIVATE)
-                    .edit()
-                    .putString("pending_code_verifier", verifier)
-                    .commit()
-                coroutineScope.launch {
-                    PreferencesRepository.getInstance(context).setSimklCodeVerifier(verifier)
-                }
-            }
-            uriHandler.openUri(authUrl)
-        },
+        isValidating = isValidating,
+        authError = authError,
+        onLaunchBrowser = { uriHandler.openUri("https://mdblist.com/preferences/") },
         onDismiss = onDismiss,
         onConnect = onConnect,
         onClearError = onClearError

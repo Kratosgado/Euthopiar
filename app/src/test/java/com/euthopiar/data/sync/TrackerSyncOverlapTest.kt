@@ -73,7 +73,7 @@ class TrackerSyncOverlapTest {
     fun testWatchlistTombstoneBlocksResurrectionAndRequestsRemoteRemoval() {
         val tombstone = makeWatchlist(isDeleted = true, clientUpdatedAtMs = 1_000_000L)
 
-        // Missing or older remote timestamp must stay deleted and request removal from Trakt/Simkl
+        // Missing or older remote timestamp must stay deleted and request removal from MDBList
         assertEquals(
             TrackerReconciliationPolicy.WatchlistPullAction.SKIP_LOCAL_TOMBSTONE_AND_REMOVE_REMOTE,
             TrackerReconciliationPolicy.decideWatchlistPull(tombstone, null)
@@ -96,7 +96,7 @@ class TrackerSyncOverlapTest {
     }
 
     @Test
-    fun testPlaybackDeletionAcrossAnyProviderBlocksTraktAndSimklResurrection() {
+    fun testPlaybackDeletionAcrossAnyProviderBlocksRemoteResurrection() {
         val deletedFromProvider = makePlayback(
             provider = "cloudstream_addon",
             isDeleted = true,
@@ -166,7 +166,7 @@ class TrackerSyncOverlapTest {
     }
 
     @Test
-    fun testSimklSyntheticPlaceholderNeverOverridesExistingOrDeletedProgress() {
+    fun testSyntheticPlaceholderNeverOverridesExistingOrDeletedProgress() {
         val existingEp3 = makePlayback(season = 1, episode = 3, isDeleted = false)
         assertEquals(
             TrackerReconciliationPolicy.PlaybackPullAction.SKIP_LOCAL_DELETED_OR_DISMISSED,
@@ -189,7 +189,7 @@ class TrackerSyncOverlapTest {
             )
         )
 
-        // Fresh device with zero local rows for that title DOES accept Simkl watching placeholder
+        // Fresh device with zero local rows for that title DOES accept synthetic watching placeholder
         assertEquals(
             TrackerReconciliationPolicy.PlaybackPullAction.APPLY_REMOTE,
             TrackerReconciliationPolicy.decidePlaybackPull(

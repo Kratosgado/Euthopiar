@@ -93,8 +93,8 @@ Search movies, series & anime, then slice results by **type, genre and year**. F
 ### 🎞️ Rich Details & Trailer Cinema
 **IMDb** and **Rotten Tomatoes** ratings, full cast & crew, and instant zero-overlay native ExoPlayer trailer preview with letterbox zoom.
 
-### ☁️ Trakt.tv & Simkl Sync
-Two-way Trakt.tv & Simkl scrobbling and watchlist sync.
+### ☁️ MDBList & Nuvio Sync
+Two-way MDBList scrobbling, watchlist, resume-point and history sync with 1–10 ratings, plus optional Nuvio account sync (library, progress, watched items, addons).
 
 ### 📥 Downloads & Offline Mode
 Save titles and watch **offline**. Planes, trains, dead zones, no problem.
@@ -212,7 +212,7 @@ cd Euthopiar
 - [x] 🔌 Nuvio plugin compatibility
 - [x] 🧭 Interactive guided setup walkthrough & spotlight onboarding
 - [x] ⚡ In-app OTA update notifier & rich changelog viewer
-- [x] ☁️ Trakt.tv & Simkl two-way cloud sync & scrobbling
+- [x] ☁️ MDBList two-way sync, scrobbling & ratings; Nuvio account sync
 - [x] 🎬 Native zero-overlay trailer cinema player
 - [x] 🎨 High-craft Lucide vector design system & Material You monochrome icon
 - [x] 📐 Dynamic 3-tier card scaling & inline IMDb rating badges
@@ -268,7 +268,7 @@ Euthopiar works with Nuvio-compatible plugins. Add the manifest link in **Settin
 
 > Euthopiar does **not** host or store any media. Content is provided by third-party plugins/sources added by the user. Please respect copyright laws in your country.
 
-> *Euthopiar uses Trakt but is not endorsed or certified by Trakt.*
+> *Euthopiar uses MDBList but is not endorsed or certified by MDBList.*
 
 <br/>
 

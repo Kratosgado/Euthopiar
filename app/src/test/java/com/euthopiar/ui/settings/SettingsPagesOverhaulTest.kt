@@ -72,9 +72,8 @@ class SettingsPagesOverhaulTest {
     }
 
     @Test
-    fun testTraktAndSimklClientEndpoints() {
-        assertEquals("https://api.trakt.tv", com.euthopiar.core.sync.trakt.TraktClient.BASE_URL)
-        assertEquals("https://api.simkl.com", com.euthopiar.core.sync.simkl.SimklClient.BASE_URL)
+    fun testMdbListClientEndpoint() {
+        assertEquals("https://api.mdblist.com", com.euthopiar.core.sync.mdblist.MdbListClient.BASE_URL)
     }
 
     @Test

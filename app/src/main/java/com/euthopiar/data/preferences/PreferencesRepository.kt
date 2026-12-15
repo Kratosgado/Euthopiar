@@ -101,6 +101,11 @@ class PreferencesRepository private constructor(private val context: Context) {
         val ASK_SOURCE_BEFORE_PLAY = booleanPreferencesKey("ask_source_before_play")
         val PLAYER_ASPECT_RATIO = stringPreferencesKey("player_aspect_ratio")
         val SUBTITLE_SIZE_SP = intPreferencesKey("subtitle_size_sp")
+        val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
+        val SECONDARY_AUDIO_LANGUAGE = stringPreferencesKey("secondary_audio_language")
+        val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
+        val SECONDARY_SUBTITLE_LANGUAGE = stringPreferencesKey("secondary_subtitle_language")
+        val SHOW_ONLY_PREFERRED_SUBTITLES = booleanPreferencesKey("show_only_preferred_subtitles")
         val SUBTITLE_BACKGROUND_ENABLED = booleanPreferencesKey("subtitle_background_enabled")
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
         val SUBTITLE_OUTLINE = booleanPreferencesKey("subtitle_outline")
@@ -128,23 +133,24 @@ class PreferencesRepository private constructor(private val context: Context) {
         val LIBRARY_OFFLINE_ONLY = booleanPreferencesKey("library_offline_only")
 
         // 1.1 Ecosystem & External Sync
-        val TRAKT_ACCESS_TOKEN = stringPreferencesKey("trakt_access_token")
-        val TRAKT_REFRESH_TOKEN = stringPreferencesKey("trakt_refresh_token")
-        val TRAKT_USERNAME = stringPreferencesKey("trakt_username")
-        val TRAKT_SCROBBLE_ENABLED = booleanPreferencesKey("trakt_scrobble_enabled")
-        val TRAKT_CODE_VERIFIER = stringPreferencesKey("trakt_code_verifier")
-        val SIMKL_ACCESS_TOKEN = stringPreferencesKey("simkl_access_token")
-        val SIMKL_SCROBBLE_ENABLED = booleanPreferencesKey("simkl_scrobble_enabled")
-        val SIMKL_CODE_VERIFIER = stringPreferencesKey("simkl_code_verifier")
-        val TRAKT_SYNC_WATCHLIST = booleanPreferencesKey("trakt_sync_watchlist")
-        val TRAKT_SYNC_PLAYBACK = booleanPreferencesKey("trakt_sync_playback")
-        val TRAKT_SYNC_HISTORY = booleanPreferencesKey("trakt_sync_history")
-        val TRAKT_SYNC_LISTS = booleanPreferencesKey("trakt_sync_lists")
-        val SIMKL_SYNC_WATCHLIST = booleanPreferencesKey("simkl_sync_watchlist")
-        val SIMKL_SYNC_HISTORY = booleanPreferencesKey("simkl_sync_history")
+        val MDBLIST_API_KEY = stringPreferencesKey("mdblist_api_key")
+        val MDBLIST_USERNAME = stringPreferencesKey("mdblist_username")
+        val MDBLIST_SCROBBLE_ENABLED = booleanPreferencesKey("mdblist_scrobble_enabled")
+        val MDBLIST_SYNC_WATCHLIST = booleanPreferencesKey("mdblist_sync_watchlist")
+        val MDBLIST_SYNC_PLAYBACK = booleanPreferencesKey("mdblist_sync_playback")
+        val MDBLIST_SYNC_HISTORY = booleanPreferencesKey("mdblist_sync_history")
         val LAST_MEDIA_SYNC_TIMESTAMP = longPreferencesKey("last_media_sync_timestamp")
-        val TRAKT_LAST_SYNC_TIMESTAMP = longPreferencesKey("trakt_last_sync_timestamp")
-        val SIMKL_LAST_SYNC_TIMESTAMP = longPreferencesKey("simkl_last_sync_timestamp")
+        val MDBLIST_LAST_SYNC_TIMESTAMP = longPreferencesKey("mdblist_last_sync_timestamp")
+        val NUVIO_SERVER = stringPreferencesKey("nuvio_server")
+        val NUVIO_SESSION = stringPreferencesKey("nuvio_session")
+        val NUVIO_SYNC_STATE = stringPreferencesKey("nuvio_sync_state")
+        val NUVIO_ORIGIN_ID = stringPreferencesKey("nuvio_origin_id")
+        val NUVIO_PROFILE_INDEX = intPreferencesKey("nuvio_profile_index")
+        val NUVIO_SYNC_LIBRARY = booleanPreferencesKey("nuvio_sync_library")
+        val NUVIO_SYNC_PROGRESS = booleanPreferencesKey("nuvio_sync_progress")
+        val NUVIO_SYNC_WATCHED = booleanPreferencesKey("nuvio_sync_watched")
+        val NUVIO_SYNC_ADDONS = booleanPreferencesKey("nuvio_sync_addons")
+        val NUVIO_LAST_SYNC = longPreferencesKey("nuvio_last_sync")
         val REAL_DEBRID_API_KEY = stringPreferencesKey("real_debrid_api_key")
         val ALL_DEBRID_API_KEY = stringPreferencesKey("all_debrid_api_key")
         val TORBOX_API_KEY = stringPreferencesKey("torbox_api_key")
@@ -751,120 +757,52 @@ class PreferencesRepository private constructor(private val context: Context) {
         }
     }
 
-    // Trakt Preferences
-    val traktAccessToken: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.TRAKT_ACCESS_TOKEN] ?: "" }.distinctUntilChanged()
-    val traktRefreshToken: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.TRAKT_REFRESH_TOKEN] ?: "" }.distinctUntilChanged()
-    val traktUsername: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.TRAKT_USERNAME] ?: "" }.distinctUntilChanged()
-    val traktScrobbleEnabled: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.TRAKT_SCROBBLE_ENABLED] ?: true }.distinctUntilChanged()
+    // MDBList Preferences
+    val mdblistApiKey: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.MDBLIST_API_KEY] ?: "" }.distinctUntilChanged()
+    val mdblistUsername: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.MDBLIST_USERNAME] ?: "" }.distinctUntilChanged()
+    val mdblistScrobbleEnabled: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.MDBLIST_SCROBBLE_ENABLED] ?: true }.distinctUntilChanged()
 
-    suspend fun setTraktAuth(accessToken: String, refreshToken: String, username: String) {
+    suspend fun setMdblistAuth(apiKey: String, username: String) {
         context.preferencesDataStore.edit { prefs ->
-            prefs[PreferencesKeys.TRAKT_ACCESS_TOKEN] = accessToken
-            prefs[PreferencesKeys.TRAKT_REFRESH_TOKEN] = refreshToken
-            prefs[PreferencesKeys.TRAKT_USERNAME] = username
+            prefs[PreferencesKeys.MDBLIST_API_KEY] = apiKey
+            prefs[PreferencesKeys.MDBLIST_USERNAME] = username
         }
     }
 
-    suspend fun clearTraktAuth() {
+    suspend fun clearMdblistAuth() {
         context.preferencesDataStore.edit { prefs ->
-            prefs.remove(PreferencesKeys.TRAKT_ACCESS_TOKEN)
-            prefs.remove(PreferencesKeys.TRAKT_REFRESH_TOKEN)
-            prefs.remove(PreferencesKeys.TRAKT_USERNAME)
-            prefs[PreferencesKeys.TRAKT_LAST_SYNC_TIMESTAMP] = 0L
+            prefs.remove(PreferencesKeys.MDBLIST_API_KEY)
+            prefs.remove(PreferencesKeys.MDBLIST_USERNAME)
+            prefs[PreferencesKeys.MDBLIST_LAST_SYNC_TIMESTAMP] = 0L
         }
     }
 
-    suspend fun setTraktScrobbleEnabled(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_SCROBBLE_ENABLED] = enabled }
+    suspend fun setMdblistScrobbleEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.MDBLIST_SCROBBLE_ENABLED] = enabled }
     }
 
-
-    val traktCodeVerifier: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.TRAKT_CODE_VERIFIER] ?: "" }.distinctUntilChanged()
-
-    suspend fun setTraktCodeVerifier(verifier: String) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_CODE_VERIFIER] = verifier }
-    }
-
-    suspend fun clearTraktCodeVerifier() {
-        context.preferencesDataStore.edit { it.remove(PreferencesKeys.TRAKT_CODE_VERIFIER) }
-    }
-
-    // Simkl Preferences
-    val simklAccessToken: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.SIMKL_ACCESS_TOKEN] ?: "" }.distinctUntilChanged()
-    val simklScrobbleEnabled: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.SIMKL_SCROBBLE_ENABLED] ?: true }.distinctUntilChanged()
-
-    suspend fun setSimklAuth(token: String) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.SIMKL_ACCESS_TOKEN] = token }
-    }
-
-    suspend fun clearSimklAuth() {
-        context.preferencesDataStore.edit { prefs ->
-            prefs.remove(PreferencesKeys.SIMKL_ACCESS_TOKEN)
-            prefs[PreferencesKeys.SIMKL_LAST_SYNC_TIMESTAMP] = 0L
-        }
-    }
-
-    suspend fun setSimklScrobbleEnabled(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.SIMKL_SCROBBLE_ENABLED] = enabled }
-    }
-
-    val simklCodeVerifier: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.SIMKL_CODE_VERIFIER] ?: "" }.distinctUntilChanged()
-
-    suspend fun setSimklCodeVerifier(verifier: String) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.SIMKL_CODE_VERIFIER] = verifier }
-    }
-
-    suspend fun clearSimklCodeVerifier() {
-        context.preferencesDataStore.edit { it.remove(PreferencesKeys.SIMKL_CODE_VERIFIER) }
-    }
-
-    // Media Sync Customization Preferences (Trakt & Simkl)
-    val traktSyncWatchlist: Flow<Boolean> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.TRAKT_SYNC_WATCHLIST] ?: true
+    val mdblistSyncWatchlist: Flow<Boolean> = context.preferencesDataStore.data.map {
+        it[PreferencesKeys.MDBLIST_SYNC_WATCHLIST] ?: true
     }.distinctUntilChanged()
 
-    suspend fun setTraktSyncWatchlist(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_SYNC_WATCHLIST] = enabled }
+    suspend fun setMdblistSyncWatchlist(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.MDBLIST_SYNC_WATCHLIST] = enabled }
     }
 
-    val traktSyncPlayback: Flow<Boolean> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.TRAKT_SYNC_PLAYBACK] ?: true
+    val mdblistSyncPlayback: Flow<Boolean> = context.preferencesDataStore.data.map {
+        it[PreferencesKeys.MDBLIST_SYNC_PLAYBACK] ?: true
     }.distinctUntilChanged()
 
-    suspend fun setTraktSyncPlayback(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_SYNC_PLAYBACK] = enabled }
+    suspend fun setMdblistSyncPlayback(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.MDBLIST_SYNC_PLAYBACK] = enabled }
     }
 
-    val traktSyncHistory: Flow<Boolean> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.TRAKT_SYNC_HISTORY] ?: true
+    val mdblistSyncHistory: Flow<Boolean> = context.preferencesDataStore.data.map {
+        it[PreferencesKeys.MDBLIST_SYNC_HISTORY] ?: true
     }.distinctUntilChanged()
 
-    suspend fun setTraktSyncHistory(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_SYNC_HISTORY] = enabled }
-    }
-
-    val traktSyncLists: Flow<Boolean> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.TRAKT_SYNC_LISTS] ?: true
-    }.distinctUntilChanged()
-
-    suspend fun setTraktSyncLists(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_SYNC_LISTS] = enabled }
-    }
-
-    val simklSyncWatchlist: Flow<Boolean> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.SIMKL_SYNC_WATCHLIST] ?: true
-    }.distinctUntilChanged()
-
-    suspend fun setSimklSyncWatchlist(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.SIMKL_SYNC_WATCHLIST] = enabled }
-    }
-
-    val simklSyncHistory: Flow<Boolean> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.SIMKL_SYNC_HISTORY] ?: true
-    }.distinctUntilChanged()
-
-    suspend fun setSimklSyncHistory(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.SIMKL_SYNC_HISTORY] = enabled }
+    suspend fun setMdblistSyncHistory(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.MDBLIST_SYNC_HISTORY] = enabled }
     }
 
     val lastMediaSyncTimestamp: Flow<Long> = context.preferencesDataStore.data.map {
@@ -875,21 +813,67 @@ class PreferencesRepository private constructor(private val context: Context) {
         context.preferencesDataStore.edit { it[PreferencesKeys.LAST_MEDIA_SYNC_TIMESTAMP] = timestamp }
     }
 
-    val traktLastSyncTimestamp: Flow<Long> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.TRAKT_LAST_SYNC_TIMESTAMP] ?: 0L
+    val mdblistLastSyncTimestamp: Flow<Long> = context.preferencesDataStore.data.map {
+        it[PreferencesKeys.MDBLIST_LAST_SYNC_TIMESTAMP] ?: 0L
     }.distinctUntilChanged()
 
-    suspend fun setTraktLastSyncTimestamp(timestamp: Long) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.TRAKT_LAST_SYNC_TIMESTAMP] = timestamp }
+    suspend fun setMdblistLastSyncTimestamp(timestamp: Long) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.MDBLIST_LAST_SYNC_TIMESTAMP] = timestamp }
     }
 
-    val simklLastSyncTimestamp: Flow<Long> = context.preferencesDataStore.data.map {
-        it[PreferencesKeys.SIMKL_LAST_SYNC_TIMESTAMP] ?: 0L
-    }.distinctUntilChanged()
+    // Nuvio Sync Preferences (server and session are JSON blobs owned by NuvioSyncManager)
+    val nuvioServerJson: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SERVER] ?: "" }.distinctUntilChanged()
+    val nuvioSessionJson: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SESSION] ?: "" }.distinctUntilChanged()
+    val nuvioSyncStateJson: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SYNC_STATE] ?: "" }.distinctUntilChanged()
+    val nuvioProfileIndex: Flow<Int> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_PROFILE_INDEX] ?: 1 }.distinctUntilChanged()
+    val nuvioSyncLibrary: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SYNC_LIBRARY] ?: true }.distinctUntilChanged()
+    val nuvioSyncProgress: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SYNC_PROGRESS] ?: true }.distinctUntilChanged()
+    val nuvioSyncWatched: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SYNC_WATCHED] ?: true }.distinctUntilChanged()
+    val nuvioSyncAddons: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_SYNC_ADDONS] ?: true }.distinctUntilChanged()
+    val nuvioLastSync: Flow<Long> = context.preferencesDataStore.data.map { it[PreferencesKeys.NUVIO_LAST_SYNC] ?: 0L }.distinctUntilChanged()
 
-    suspend fun setSimklLastSyncTimestamp(timestamp: Long) {
-        context.preferencesDataStore.edit { it[PreferencesKeys.SIMKL_LAST_SYNC_TIMESTAMP] = timestamp }
+    suspend fun setNuvioAccount(serverJson: String, sessionJson: String) {
+        context.preferencesDataStore.edit {
+            it[PreferencesKeys.NUVIO_SERVER] = serverJson
+            it[PreferencesKeys.NUVIO_SESSION] = sessionJson
+        }
     }
+
+    suspend fun setNuvioSessionJson(sessionJson: String) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_SESSION] = sessionJson }
+    }
+
+    suspend fun setNuvioSyncStateJson(stateJson: String) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_SYNC_STATE] = stateJson }
+    }
+
+    suspend fun clearNuvioAccount() {
+        context.preferencesDataStore.edit {
+            it.remove(PreferencesKeys.NUVIO_SERVER)
+            it.remove(PreferencesKeys.NUVIO_SESSION)
+            it.remove(PreferencesKeys.NUVIO_SYNC_STATE)
+            it.remove(PreferencesKeys.NUVIO_LAST_SYNC)
+        }
+    }
+
+    /** Stable per-install id sent as `p_origin_client_id`; created on first use. */
+    suspend fun nuvioOriginClientId(generate: () -> String): String {
+        var id = ""
+        context.preferencesDataStore.edit { prefs ->
+            id = prefs[PreferencesKeys.NUVIO_ORIGIN_ID].orEmpty().ifBlank { generate().also { prefs[PreferencesKeys.NUVIO_ORIGIN_ID] = it } }
+        }
+        return id
+    }
+
+    suspend fun setNuvioProfileIndex(index: Int) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_PROFILE_INDEX] = index.coerceIn(1, 8) }
+    }
+
+    suspend fun setNuvioSyncLibrary(enabled: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_SYNC_LIBRARY] = enabled } }
+    suspend fun setNuvioSyncProgress(enabled: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_SYNC_PROGRESS] = enabled } }
+    suspend fun setNuvioSyncWatched(enabled: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_SYNC_WATCHED] = enabled } }
+    suspend fun setNuvioSyncAddons(enabled: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_SYNC_ADDONS] = enabled } }
+    suspend fun setNuvioLastSync(timestamp: Long) { context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_LAST_SYNC] = timestamp } }
 
     // Debrid Preferences
     val realDebridApiKey: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.REAL_DEBRID_API_KEY] ?: "" }.distinctUntilChanged()
@@ -941,6 +925,19 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setCountdownNextEpisodeSeconds(seconds: Int) {
         context.preferencesDataStore.edit { it[PreferencesKeys.COUNTDOWN_NEXT_EPISODE_SECONDS] = seconds }
     }
+
+    // Language preferences. Blank/absent secondary means "not set".
+    val preferredAudioLanguage: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.PREFERRED_AUDIO_LANGUAGE] ?: "default" }.distinctUntilChanged()
+    val secondaryAudioLanguage: Flow<String?> = context.preferencesDataStore.data.map { it[PreferencesKeys.SECONDARY_AUDIO_LANGUAGE]?.takeIf { v -> v.isNotBlank() } }.distinctUntilChanged()
+    val preferredSubtitleLanguage: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.PREFERRED_SUBTITLE_LANGUAGE] ?: "en" }.distinctUntilChanged()
+    val secondarySubtitleLanguage: Flow<String?> = context.preferencesDataStore.data.map { it[PreferencesKeys.SECONDARY_SUBTITLE_LANGUAGE]?.takeIf { v -> v.isNotBlank() } }.distinctUntilChanged()
+    val showOnlyPreferredSubtitles: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.SHOW_ONLY_PREFERRED_SUBTITLES] ?: false }.distinctUntilChanged()
+
+    suspend fun setPreferredAudioLanguage(value: String) { context.preferencesDataStore.edit { it[PreferencesKeys.PREFERRED_AUDIO_LANGUAGE] = value } }
+    suspend fun setSecondaryAudioLanguage(value: String?) { context.preferencesDataStore.edit { if (value == null) it.remove(PreferencesKeys.SECONDARY_AUDIO_LANGUAGE) else it[PreferencesKeys.SECONDARY_AUDIO_LANGUAGE] = value } }
+    suspend fun setPreferredSubtitleLanguage(value: String) { context.preferencesDataStore.edit { it[PreferencesKeys.PREFERRED_SUBTITLE_LANGUAGE] = value } }
+    suspend fun setSecondarySubtitleLanguage(value: String?) { context.preferencesDataStore.edit { if (value == null) it.remove(PreferencesKeys.SECONDARY_SUBTITLE_LANGUAGE) else it[PreferencesKeys.SECONDARY_SUBTITLE_LANGUAGE] = value } }
+    suspend fun setShowOnlyPreferredSubtitles(value: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.SHOW_ONLY_PREFERRED_SUBTITLES] = value } }
 
     suspend fun setExternalSubtitlesEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { it[PreferencesKeys.EXTERNAL_SUBTITLES_ENABLED] = enabled }

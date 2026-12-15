@@ -57,12 +57,42 @@ class MediaDetailsViewModel(
 
     private val libraryRepository = LibraryRepository.getInstance(application)
     private val playlistRepository = com.euthopiar.data.repository.PlaylistRepository.getInstance(application)
+    private val syncManager = com.euthopiar.data.sync.MediaSyncManager.getInstance(application)
     private var watchlistObserverJob: Job? = null
     private var playlistObserverJob: Job? = null
     private var playbackObserverJob: Job? = null
 
     private val _uiState = MutableStateFlow<MediaDetailsUiState>(MediaDetailsUiState.Loading())
     val uiState: StateFlow<MediaDetailsUiState> = _uiState.asStateFlow()
+
+    /** True when an MDBList account is connected, so rating controls can be shown. */
+    val canRate: StateFlow<Boolean> = syncManager.canRate.stateIn(
+        viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false
+    )
+
+    private fun MediaDetail.isTvLike() = type == MediaType.TV_SERIES || type == MediaType.ANIME
+
+    /** The signed-in user's 1-10 rating for [detail], or null when unrated. */
+    fun userRating(detail: MediaDetail): kotlinx.coroutines.flow.Flow<Double?> =
+        syncManager.userRating(detail.id, detail.imdbId, detail.isTvLike())
+
+    fun ensureRatingsLoaded() {
+        viewModelScope.launch { syncManager.ensureRatingsLoaded() }
+    }
+
+    /** Saves ([rating] 1..10) or clears (null) the rating; [onResult] gets an error message or null. */
+    fun rate(detail: MediaDetail, rating: Int?, onResult: (String?) -> Unit) {
+        viewModelScope.launch {
+            val result = syncManager.rate(
+                mediaId = detail.id,
+                imdbId = detail.imdbId,
+                title = detail.title,
+                isTv = detail.isTvLike(),
+                rating = rating
+            )
+            onResult(result.exceptionOrNull()?.let { it.message ?: "Could not save rating" })
+        }
+    }
 
     private val _selectedSeason = MutableStateFlow(1)
     val selectedSeason: StateFlow<Int> = _selectedSeason.asStateFlow()

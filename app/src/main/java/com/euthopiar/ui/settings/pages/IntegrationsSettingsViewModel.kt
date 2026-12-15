@@ -14,57 +14,79 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
 
     private val prefs = PreferencesRepository.getInstance(application)
     private val syncManager = MediaSyncManager.getInstance(application)
+    private val nuvioManager = com.euthopiar.data.sync.NuvioSyncManager.getInstance(application)
+    private val nuvioJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
-    private val _traktAccessToken = MutableStateFlow("")
-    val traktAccessToken: StateFlow<String> = _traktAccessToken.asStateFlow()
+    private val _mdblistApiKey = MutableStateFlow("")
+    val mdblistApiKey: StateFlow<String> = _mdblistApiKey.asStateFlow()
 
-    private val _traktUsername = MutableStateFlow("")
-    val traktUsername: StateFlow<String> = _traktUsername.asStateFlow()
+    private val _mdblistUsername = MutableStateFlow("")
+    val mdblistUsername: StateFlow<String> = _mdblistUsername.asStateFlow()
 
-    private val _traktScrobbleEnabled = MutableStateFlow(false)
-    val traktScrobbleEnabled: StateFlow<Boolean> = _traktScrobbleEnabled.asStateFlow()
+    private val _mdblistScrobbleEnabled = MutableStateFlow(false)
+    val mdblistScrobbleEnabled: StateFlow<Boolean> = _mdblistScrobbleEnabled.asStateFlow()
 
-    private val _traktSyncWatchlist = MutableStateFlow(true)
-    val traktSyncWatchlist: StateFlow<Boolean> = _traktSyncWatchlist.asStateFlow()
+    private val _mdblistSyncWatchlist = MutableStateFlow(true)
+    val mdblistSyncWatchlist: StateFlow<Boolean> = _mdblistSyncWatchlist.asStateFlow()
 
-    private val _traktSyncPlayback = MutableStateFlow(true)
-    val traktSyncPlayback: StateFlow<Boolean> = _traktSyncPlayback.asStateFlow()
+    private val _mdblistSyncPlayback = MutableStateFlow(true)
+    val mdblistSyncPlayback: StateFlow<Boolean> = _mdblistSyncPlayback.asStateFlow()
 
-    private val _traktSyncHistory = MutableStateFlow(true)
-    val traktSyncHistory: StateFlow<Boolean> = _traktSyncHistory.asStateFlow()
-
-    private val _traktSyncLists = MutableStateFlow(true)
-    val traktSyncLists: StateFlow<Boolean> = _traktSyncLists.asStateFlow()
-
-    private val _simklAccessToken = MutableStateFlow("")
-    val simklAccessToken: StateFlow<String> = _simklAccessToken.asStateFlow()
-
-    private val _simklScrobbleEnabled = MutableStateFlow(false)
-    val simklScrobbleEnabled: StateFlow<Boolean> = _simklScrobbleEnabled.asStateFlow()
-
-    private val _simklSyncWatchlist = MutableStateFlow(true)
-    val simklSyncWatchlist: StateFlow<Boolean> = _simklSyncWatchlist.asStateFlow()
-
-    private val _simklSyncHistory = MutableStateFlow(true)
-    val simklSyncHistory: StateFlow<Boolean> = _simklSyncHistory.asStateFlow()
+    private val _mdblistSyncHistory = MutableStateFlow(true)
+    val mdblistSyncHistory: StateFlow<Boolean> = _mdblistSyncHistory.asStateFlow()
 
     private val _lastSyncTimestamp = MutableStateFlow(0L)
     val lastSyncTimestamp: StateFlow<Long> = _lastSyncTimestamp.asStateFlow()
 
-    private val _traktLastSyncTimestamp = MutableStateFlow(0L)
-    val traktLastSyncTimestamp: StateFlow<Long> = _traktLastSyncTimestamp.asStateFlow()
+    private val _mdblistLastSyncTimestamp = MutableStateFlow(0L)
+    val mdblistLastSyncTimestamp: StateFlow<Long> = _mdblistLastSyncTimestamp.asStateFlow()
 
-    private val _simklLastSyncTimestamp = MutableStateFlow(0L)
-    val simklLastSyncTimestamp: StateFlow<Long> = _simklLastSyncTimestamp.asStateFlow()
+    private val _mdblistConnecting = MutableStateFlow(false)
+    val mdblistConnecting: StateFlow<Boolean> = _mdblistConnecting.asStateFlow()
+
+    private val _mdblistConnectError = MutableStateFlow<String?>(null)
+    val mdblistConnectError: StateFlow<String?> = _mdblistConnectError.asStateFlow()
 
     val isSyncing: StateFlow<Boolean> = syncManager.isSyncing
-    val isTraktSyncing: StateFlow<Boolean> = syncManager.isTraktSyncing
-    val isSimklSyncing: StateFlow<Boolean> = syncManager.isSimklSyncing
     val syncStatusMessage: StateFlow<String?> = syncManager.syncStatusMessage
-    val traktStatusMessage: StateFlow<String?> = syncManager.traktStatusMessage
-    val simklStatusMessage: StateFlow<String?> = syncManager.simklStatusMessage
-    val traktSyncError: StateFlow<String?> = syncManager.traktSyncError
-    val simklSyncError: StateFlow<String?> = syncManager.simklSyncError
+    val mdblistSyncError: StateFlow<String?> = syncManager.syncError
+
+    // ----- Nuvio account sync -----
+
+    private val _nuvioEmail = MutableStateFlow("")
+    /** Email of the signed-in Nuvio account; blank when signed out. */
+    val nuvioEmail: StateFlow<String> = _nuvioEmail.asStateFlow()
+
+    private val _nuvioServerHost = MutableStateFlow("")
+    val nuvioServerHost: StateFlow<String> = _nuvioServerHost.asStateFlow()
+
+    private val _nuvioProfileIndex = MutableStateFlow(1)
+    val nuvioProfileIndex: StateFlow<Int> = _nuvioProfileIndex.asStateFlow()
+
+    private val _nuvioSyncLibrary = MutableStateFlow(true)
+    val nuvioSyncLibrary: StateFlow<Boolean> = _nuvioSyncLibrary.asStateFlow()
+
+    private val _nuvioSyncProgress = MutableStateFlow(true)
+    val nuvioSyncProgress: StateFlow<Boolean> = _nuvioSyncProgress.asStateFlow()
+
+    private val _nuvioSyncWatched = MutableStateFlow(true)
+    val nuvioSyncWatched: StateFlow<Boolean> = _nuvioSyncWatched.asStateFlow()
+
+    private val _nuvioSyncAddons = MutableStateFlow(true)
+    val nuvioSyncAddons: StateFlow<Boolean> = _nuvioSyncAddons.asStateFlow()
+
+    private val _nuvioLastSync = MutableStateFlow(0L)
+    val nuvioLastSync: StateFlow<Long> = _nuvioLastSync.asStateFlow()
+
+    private val _nuvioSigningIn = MutableStateFlow(false)
+    val nuvioSigningIn: StateFlow<Boolean> = _nuvioSigningIn.asStateFlow()
+
+    private val _nuvioSignInError = MutableStateFlow<String?>(null)
+    val nuvioSignInError: StateFlow<String?> = _nuvioSignInError.asStateFlow()
+
+    val nuvioIsSyncing: StateFlow<Boolean> = nuvioManager.isSyncing
+    val nuvioStatusMessage: StateFlow<String?> = nuvioManager.statusMessage
+    val nuvioSyncError: StateFlow<String?> = nuvioManager.syncError
 
     private val _realDebridApiKey = MutableStateFlow("")
     val realDebridApiKey: StateFlow<String> = _realDebridApiKey.asStateFlow()
@@ -82,22 +104,35 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
     val debridEnabled: StateFlow<Boolean> = _debridEnabled.asStateFlow()
 
     init {
-        viewModelScope.launch { prefs.traktAccessToken.collect { _traktAccessToken.value = it } }
-        viewModelScope.launch { prefs.traktUsername.collect { _traktUsername.value = it } }
-        viewModelScope.launch { prefs.traktScrobbleEnabled.collect { _traktScrobbleEnabled.value = it } }
-        viewModelScope.launch { prefs.traktSyncWatchlist.collect { _traktSyncWatchlist.value = it } }
-        viewModelScope.launch { prefs.traktSyncPlayback.collect { _traktSyncPlayback.value = it } }
-        viewModelScope.launch { prefs.traktSyncHistory.collect { _traktSyncHistory.value = it } }
-        viewModelScope.launch { prefs.traktSyncLists.collect { _traktSyncLists.value = it } }
-
-        viewModelScope.launch { prefs.simklAccessToken.collect { _simklAccessToken.value = it } }
-        viewModelScope.launch { prefs.simklScrobbleEnabled.collect { _simklScrobbleEnabled.value = it } }
-        viewModelScope.launch { prefs.simklSyncWatchlist.collect { _simklSyncWatchlist.value = it } }
-        viewModelScope.launch { prefs.simklSyncHistory.collect { _simklSyncHistory.value = it } }
-
+        viewModelScope.launch { prefs.mdblistApiKey.collect { _mdblistApiKey.value = it } }
+        viewModelScope.launch { prefs.mdblistUsername.collect { _mdblistUsername.value = it } }
+        viewModelScope.launch { prefs.mdblistScrobbleEnabled.collect { _mdblistScrobbleEnabled.value = it } }
+        viewModelScope.launch { prefs.mdblistSyncWatchlist.collect { _mdblistSyncWatchlist.value = it } }
+        viewModelScope.launch { prefs.mdblistSyncPlayback.collect { _mdblistSyncPlayback.value = it } }
+        viewModelScope.launch { prefs.mdblistSyncHistory.collect { _mdblistSyncHistory.value = it } }
         viewModelScope.launch { prefs.lastMediaSyncTimestamp.collect { _lastSyncTimestamp.value = it } }
-        viewModelScope.launch { prefs.traktLastSyncTimestamp.collect { _traktLastSyncTimestamp.value = it } }
-        viewModelScope.launch { prefs.simklLastSyncTimestamp.collect { _simklLastSyncTimestamp.value = it } }
+        viewModelScope.launch { prefs.mdblistLastSyncTimestamp.collect { _mdblistLastSyncTimestamp.value = it } }
+
+        viewModelScope.launch {
+            prefs.nuvioSessionJson.collect { raw ->
+                _nuvioEmail.value = runCatching {
+                    nuvioJson.decodeFromString<com.euthopiar.core.sync.nuvio.NuvioSession>(raw).let { it.email ?: "Nuvio user" }
+                }.getOrDefault("")
+            }
+        }
+        viewModelScope.launch {
+            prefs.nuvioServerJson.collect { raw ->
+                _nuvioServerHost.value = runCatching {
+                    java.net.URI(nuvioJson.decodeFromString<com.euthopiar.core.sync.nuvio.NuvioServer>(raw).backendUrl).host.orEmpty()
+                }.getOrDefault("")
+            }
+        }
+        viewModelScope.launch { prefs.nuvioProfileIndex.collect { _nuvioProfileIndex.value = it } }
+        viewModelScope.launch { prefs.nuvioSyncLibrary.collect { _nuvioSyncLibrary.value = it } }
+        viewModelScope.launch { prefs.nuvioSyncProgress.collect { _nuvioSyncProgress.value = it } }
+        viewModelScope.launch { prefs.nuvioSyncWatched.collect { _nuvioSyncWatched.value = it } }
+        viewModelScope.launch { prefs.nuvioSyncAddons.collect { _nuvioSyncAddons.value = it } }
+        viewModelScope.launch { prefs.nuvioLastSync.collect { _nuvioLastSync.value = it } }
 
         viewModelScope.launch { prefs.realDebridApiKey.collect { _realDebridApiKey.value = it } }
         viewModelScope.launch { prefs.allDebridApiKey.collect { _allDebridApiKey.value = it } }
@@ -112,56 +147,30 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
         }
     }
 
-    fun triggerTraktSyncNow() {
+    fun triggerMdblistSyncNow() {
         viewModelScope.launch {
-            syncManager.syncTraktNow()
+            syncManager.syncMdblistNow()
         }
     }
 
-    fun triggerSimklSyncNow() {
-        viewModelScope.launch {
-            syncManager.syncSimklNow()
-        }
+    fun setMdblistScrobble(enabled: Boolean) {
+        _mdblistScrobbleEnabled.value = enabled
+        viewModelScope.launch { prefs.setMdblistScrobbleEnabled(enabled) }
     }
 
-    fun setTraktScrobble(enabled: Boolean) {
-        _traktScrobbleEnabled.value = enabled
-        viewModelScope.launch { prefs.setTraktScrobbleEnabled(enabled) }
+    fun setMdblistSyncWatchlist(enabled: Boolean) {
+        _mdblistSyncWatchlist.value = enabled
+        viewModelScope.launch { prefs.setMdblistSyncWatchlist(enabled) }
     }
 
-    fun setTraktSyncWatchlist(enabled: Boolean) {
-        _traktSyncWatchlist.value = enabled
-        viewModelScope.launch { prefs.setTraktSyncWatchlist(enabled) }
+    fun setMdblistSyncPlayback(enabled: Boolean) {
+        _mdblistSyncPlayback.value = enabled
+        viewModelScope.launch { prefs.setMdblistSyncPlayback(enabled) }
     }
 
-    fun setTraktSyncPlayback(enabled: Boolean) {
-        _traktSyncPlayback.value = enabled
-        viewModelScope.launch { prefs.setTraktSyncPlayback(enabled) }
-    }
-
-    fun setTraktSyncHistory(enabled: Boolean) {
-        _traktSyncHistory.value = enabled
-        viewModelScope.launch { prefs.setTraktSyncHistory(enabled) }
-    }
-
-    fun setTraktSyncLists(enabled: Boolean) {
-        _traktSyncLists.value = enabled
-        viewModelScope.launch { prefs.setTraktSyncLists(enabled) }
-    }
-
-    fun setSimklScrobble(enabled: Boolean) {
-        _simklScrobbleEnabled.value = enabled
-        viewModelScope.launch { prefs.setSimklScrobbleEnabled(enabled) }
-    }
-
-    fun setSimklSyncWatchlist(enabled: Boolean) {
-        _simklSyncWatchlist.value = enabled
-        viewModelScope.launch { prefs.setSimklSyncWatchlist(enabled) }
-    }
-
-    fun setSimklSyncHistory(enabled: Boolean) {
-        _simklSyncHistory.value = enabled
-        viewModelScope.launch { prefs.setSimklSyncHistory(enabled) }
+    fun setMdblistSyncHistory(enabled: Boolean) {
+        _mdblistSyncHistory.value = enabled
+        viewModelScope.launch { prefs.setMdblistSyncHistory(enabled) }
     }
 
     fun setDebridEnabled(enabled: Boolean) {
@@ -189,45 +198,83 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
         viewModelScope.launch { prefs.setTorBoxApiKey(key) }
     }
 
-    fun setTraktAuth(accessToken: String, refreshToken: String, username: String) {
-        _traktAccessToken.value = accessToken
-        _traktUsername.value = username
-        _traktScrobbleEnabled.value = true
+    /** Validates [apiKey] against MDBList, stores it on success and starts a first sync. */
+    fun connectMdblist(apiKey: String, onDone: (Boolean) -> Unit = {}) {
+        val key = apiKey.trim()
+        if (key.isEmpty() || _mdblistConnecting.value) return
+        _mdblistConnecting.value = true
+        _mdblistConnectError.value = null
         viewModelScope.launch {
-            prefs.setTraktAuth(accessToken, refreshToken, username)
-            prefs.setTraktScrobbleEnabled(true)
-            syncManager.syncTraktNow()
+            val user = com.euthopiar.core.sync.mdblist.MdbListClient.getInstance().getUser(key)
+            _mdblistConnecting.value = false
+            user.fold(
+                onSuccess = { u ->
+                    val name = u.name?.ifBlank { null } ?: "MDBList User"
+                    prefs.setMdblistAuth(key, name)
+                    prefs.setMdblistScrobbleEnabled(true)
+                    onDone(true)
+                    syncManager.syncMdblistNow()
+                },
+                onFailure = { e ->
+                    _mdblistConnectError.value =
+                        if ((e as? com.euthopiar.core.sync.mdblist.MdbListApiException)?.status in listOf(401, 403)) {
+                            "MDBList rejected this API key"
+                        } else {
+                            e.message ?: "Could not reach MDBList"
+                        }
+                    onDone(false)
+                }
+            )
         }
     }
 
-    fun setSimklAuth(token: String) {
-        _simklAccessToken.value = token
-        _simklScrobbleEnabled.value = true
+    fun clearMdblistConnectError() {
+        _mdblistConnectError.value = null
+    }
+
+    fun disconnectMdblist() {
+        syncManager.notifyMdblistDisconnected()
+        _mdblistApiKey.value = ""
+        _mdblistUsername.value = ""
+        _mdblistScrobbleEnabled.value = false
         viewModelScope.launch {
-            prefs.setSimklAuth(token)
-            prefs.setSimklScrobbleEnabled(true)
-            syncManager.syncSimklNow()
+            prefs.clearMdblistAuth()
+            prefs.setMdblistScrobbleEnabled(false)
         }
     }
 
-    fun disconnectTrakt() {
-        syncManager.notifyTraktDisconnected()
-        _traktAccessToken.value = ""
-        _traktUsername.value = ""
-        _traktScrobbleEnabled.value = false
+    fun signInToNuvio(server: String, email: String, password: String) {
+        if (_nuvioSigningIn.value) return
+        _nuvioSigningIn.value = true
+        _nuvioSignInError.value = null
         viewModelScope.launch {
-            prefs.clearTraktAuth()
-            prefs.setTraktScrobbleEnabled(false)
+            nuvioManager.signIn(server, email, password)
+                .onSuccess { nuvioManager.sync() }
+                .onFailure { _nuvioSignInError.value = it.message ?: "Could not sign in" }
+            _nuvioSigningIn.value = false
         }
     }
 
-    fun disconnectSimkl() {
-        syncManager.notifySimklDisconnected()
-        _simklAccessToken.value = ""
-        _simklScrobbleEnabled.value = false
-        viewModelScope.launch {
-            prefs.clearSimklAuth()
-            prefs.setSimklScrobbleEnabled(false)
-        }
+    fun clearNuvioSignInError() {
+        _nuvioSignInError.value = null
     }
+
+    fun signOutOfNuvio() {
+        viewModelScope.launch { nuvioManager.signOut() }
+    }
+
+    fun triggerNuvioSyncNow() {
+        viewModelScope.launch { nuvioManager.sync() }
+    }
+
+    fun setNuvioProfileIndex(index: Int) {
+        val clamped = index.coerceIn(1, 8)
+        _nuvioProfileIndex.value = clamped
+        viewModelScope.launch { prefs.setNuvioProfileIndex(clamped) }
+    }
+
+    fun setNuvioSyncLibrary(enabled: Boolean) { _nuvioSyncLibrary.value = enabled; viewModelScope.launch { prefs.setNuvioSyncLibrary(enabled) } }
+    fun setNuvioSyncProgress(enabled: Boolean) { _nuvioSyncProgress.value = enabled; viewModelScope.launch { prefs.setNuvioSyncProgress(enabled) } }
+    fun setNuvioSyncWatched(enabled: Boolean) { _nuvioSyncWatched.value = enabled; viewModelScope.launch { prefs.setNuvioSyncWatched(enabled) } }
+    fun setNuvioSyncAddons(enabled: Boolean) { _nuvioSyncAddons.value = enabled; viewModelScope.launch { prefs.setNuvioSyncAddons(enabled) } }
 }

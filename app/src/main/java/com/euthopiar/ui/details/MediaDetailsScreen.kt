@@ -85,6 +85,8 @@ import androidx.compose.foundation.shape.CircleShape
 import android.net.ConnectivityManager
 import android.os.PowerManager
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import com.euthopiar.ui.icons.LucideIcons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -380,6 +382,15 @@ fun MediaDetailsScreen(
     var showBatchDownloadSheet by remember { mutableStateOf(false) }
     var showWatchlistSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showRatingSheet by remember { mutableStateOf(false) }
+    var isSavingRating by remember { mutableStateOf(false) }
+    var ratingError by remember { mutableStateOf<String?>(null) }
+    val canRate by viewModel.canRate.collectAsState()
+    val ratingDetail = (uiState as? MediaDetailsUiState.Success)?.detail
+    val userRating by remember(ratingDetail?.id) {
+        ratingDetail?.let { viewModel.userRating(it) } ?: kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsState(initial = null)
+    LaunchedEffect(canRate) { if (canRate) viewModel.ensureRatingsLoaded() }
     var selectedEpisodeForPlaylist by remember { mutableStateOf<EpisodeItem?>(null) }
     var selectedRelatedMediaForPlaylist by remember { mutableStateOf<com.euthopiar.core.model.MediaItem?>(null) }
     var showTrailerDialog by remember { mutableStateOf(false) }
@@ -644,6 +655,8 @@ fun MediaDetailsScreen(
                                         isInWatchlist = isWatchlist,
                                         watchlistStatus = watchlistStatus,
                                         isInPlaylist = isInPlaylist,
+                                        userRating = userRating,
+                                        onRate = if (canRate) { { showRatingSheet = true } } else null,
                                         downloads = downloads,
                                         hasStreamEngine = hasAnyStreamProviders,
                                         onPlay = { handlePlayRequest(detail, targetEpisodeForPlay) },
@@ -1009,6 +1022,8 @@ fun MediaDetailsScreen(
                                             isInWatchlist = isWatchlist,
                                             watchlistStatus = watchlistStatus,
                                             isInPlaylist = isInPlaylist,
+                                            userRating = userRating,
+                                            onRate = if (canRate) { { showRatingSheet = true } } else null,
                                             downloads = downloads,
                                             hasStreamEngine = hasAnyStreamProviders,
                                             onPlay = { handlePlayRequest(detail, targetEpisodeForPlay) },
@@ -1452,6 +1467,30 @@ fun MediaDetailsScreen(
                 onCancelBatchDownload = { viewModel.cancelBatchEpisodeDownload() },
                 onDismiss = { showBatchDownloadSheet = false },
                 hazeState = detailsHazeState
+            )
+        }
+
+        // Rating dialog (MDBList)
+        if (showRatingSheet && ratingDetail != null) {
+            com.euthopiar.ui.details.sheets.RatingSheet(
+                title = ratingDetail.title,
+                currentRating = userRating?.toInt(),
+                isSaving = isSavingRating,
+                errorMessage = ratingError,
+                onSave = { value ->
+                    isSavingRating = true
+                    ratingError = null
+                    viewModel.rate(ratingDetail, value) { error ->
+                        isSavingRating = false
+                        if (error == null) {
+                            showRatingSheet = false
+                            snackbarController.show(if (value == null) "Rating cleared" else "Rated $value/10")
+                        } else {
+                            ratingError = error
+                        }
+                    }
+                },
+                onDismiss = { showRatingSheet = false; ratingError = null }
             )
         }
 
@@ -2526,6 +2565,8 @@ private fun DetailsActionBlock(
     isInWatchlist: Boolean,
     watchlistStatus: String? = null,
     isInPlaylist: Boolean = false,
+    userRating: Double? = null,
+    onRate: (() -> Unit)? = null,
     downloads: List<DownloadItem> = emptyList(),
     hasStreamEngine: Boolean = true,
     onPlay: () -> Unit,
@@ -2727,6 +2768,7 @@ private fun DetailsActionBlock(
             else -> "Saved"
         }
         val watchlistIcon = if (isInWatchlist) Icons.Outlined.Check else LucideIcons.Bookmark
+        val ratingLabel = userRating?.let { "${it.toInt()}/10" } ?: "Rate"
 
         // Action Buttons Row: 5 equal columns, glass rounded squares (up to 46x46dp, 15dp radius)
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -2768,6 +2810,16 @@ private fun DetailsActionBlock(
                         hazeState = hazeState,
                         modifier = tightModifier
                     )
+                    if (onRate != null) {
+                        ActionButtonItem(
+                            icon = if (userRating != null) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            label = ratingLabel,
+                            onClick = onRate,
+                            isActive = userRating != null,
+                            hazeState = hazeState,
+                            modifier = tightModifier
+                        )
+                    }
                     ActionButtonItem(
                         icon = Icons.Outlined.Share,
                         label = "Share",
@@ -2832,6 +2884,16 @@ private fun DetailsActionBlock(
                         hazeState = hazeState,
                         modifier = Modifier.weight(1f)
                     )
+                    if (onRate != null) {
+                        ActionButtonItem(
+                            icon = if (userRating != null) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            label = ratingLabel,
+                            onClick = onRate,
+                            isActive = userRating != null,
+                            hazeState = hazeState,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     ActionButtonItem(
                         icon = Icons.Outlined.Share,
                         label = "Share",

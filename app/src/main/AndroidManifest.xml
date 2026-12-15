@@ -61,28 +61,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
-                    android:scheme="Euthopiar"
-                    android:host="auth"
-                    android:pathPrefix="/simkl" />
-                <data
-                    android:scheme="euthopiar"
-                    android:host="auth"
-                    android:pathPrefix="/simkl" />
-                <data
-                    android:scheme="Euthopiar"
-                    android:host="auth"
-                    android:pathPrefix="/trakt" />
-                <data
-                    android:scheme="euthopiar"
-                    android:host="auth"
-                    android:pathPrefix="/trakt" />
-                <data
-                    android:scheme="http"
-                    android:host="localhost" />
-                <data
-                    android:scheme="http"
-                    android:host="127.0.0.1" />
-                <data
                     android:scheme="euthopiar-tv"
                     android:host="pair" />
             </intent-filter>

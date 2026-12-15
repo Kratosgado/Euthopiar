@@ -7,6 +7,7 @@ import com.euthopiar.data.preferences.PreferencesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,6 +67,21 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     private val _audioPassthrough = MutableStateFlow(false)
     val audioPassthrough: StateFlow<Boolean> = _audioPassthrough.asStateFlow()
 
+
+    private fun <T> kotlinx.coroutines.flow.Flow<T>.eager(initial: T) =
+        stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, initial)
+
+    val preferredAudioLanguage: StateFlow<String> = prefs.preferredAudioLanguage.eager("default")
+    val secondaryAudioLanguage: StateFlow<String?> = prefs.secondaryAudioLanguage.eager(null)
+    val preferredSubtitleLanguage: StateFlow<String> = prefs.preferredSubtitleLanguage.eager("en")
+    val secondarySubtitleLanguage: StateFlow<String?> = prefs.secondarySubtitleLanguage.eager(null)
+    val showOnlyPreferredSubtitles: StateFlow<Boolean> = prefs.showOnlyPreferredSubtitles.eager(false)
+
+    fun setPreferredAudioLanguage(v: String) { viewModelScope.launch { prefs.setPreferredAudioLanguage(v) } }
+    fun setSecondaryAudioLanguage(v: String?) { viewModelScope.launch { prefs.setSecondaryAudioLanguage(v) } }
+    fun setPreferredSubtitleLanguage(v: String) { viewModelScope.launch { prefs.setPreferredSubtitleLanguage(v) } }
+    fun setSecondarySubtitleLanguage(v: String?) { viewModelScope.launch { prefs.setSecondarySubtitleLanguage(v) } }
+    fun setShowOnlyPreferredSubtitles(v: Boolean) { viewModelScope.launch { prefs.setShowOnlyPreferredSubtitles(v) } }
 
     init {
         viewModelScope.launch { prefs.defaultQuality.collect { _defaultQuality.value = it } }

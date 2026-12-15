@@ -1,5 +1,6 @@
 package com.euthopiar.ui.settings.pages
 
+import com.euthopiar.ui.player.AvailableLanguageChoices
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -105,6 +106,27 @@ fun PlaybackSettingsPage(
     val subtitleColor by viewModel.subtitleColor.collectAsState()
     val subtitleOutline by viewModel.subtitleOutline.collectAsState()
     val externalSubtitlesEnabled by viewModel.externalSubtitlesEnabled.collectAsState()
+    val prefAudio by viewModel.preferredAudioLanguage.collectAsState()
+    val prefAudio2 by viewModel.secondaryAudioLanguage.collectAsState()
+    val prefSub by viewModel.preferredSubtitleLanguage.collectAsState()
+    val prefSub2 by viewModel.secondarySubtitleLanguage.collectAsState()
+    val showOnlyPreferred by viewModel.showOnlyPreferredSubtitles.collectAsState()
+    val langOptions = remember {
+        AvailableLanguageChoices.map { PopoverOption(it.code, it.label) }
+    }
+    val audioPrimaryOptions = remember {
+        listOf(
+            PopoverOption("default", "Original (default)", "Original language, never a dub"),
+            PopoverOption("device", "Device language")
+        ) + langOptions
+    }
+    val subPrimaryOptions = remember {
+        listOf(
+            PopoverOption("none", "None", "Don't pick a subtitle automatically"),
+            PopoverOption("device", "Device language")
+        ) + langOptions
+    }
+    val secondaryOptions = remember { listOf(PopoverOption("", "None")) + langOptions }
     val bufferSizeMb by viewModel.bufferSizeMb.collectAsState()
     val hardwareAccel by viewModel.hardwareAcceleration.collectAsState()
     val smartFailover by viewModel.smartFailover.collectAsState()
@@ -428,6 +450,47 @@ fun PlaybackSettingsPage(
             checked = subtitleOutline,
             onCheckedChange = { viewModel.setSubtitleOutline(it) },
             hazeState = hazeState
+        )
+
+        // Preferred languages
+        OpenSettingsRow(
+            title = "Preferred subtitle language",
+            subtitle = "Selected automatically when available",
+            trailingContent = {
+                FrostedGlassDropdown(options = subPrimaryOptions, selected = prefSub,
+                    onSelected = { viewModel.setPreferredSubtitleLanguage(it) }, hazeState = hazeState, popoverWidth = 240.dp)
+            }
+        )
+        OpenSettingsRow(
+            title = "Secondary subtitle language",
+            subtitle = "Fallback when the preferred language is missing",
+            trailingContent = {
+                FrostedGlassDropdown(options = secondaryOptions, selected = prefSub2 ?: "",
+                    onSelected = { viewModel.setSecondarySubtitleLanguage(it.ifBlank { null }) }, hazeState = hazeState, popoverWidth = 240.dp)
+            }
+        )
+        OpenSettingsToggleRow(
+            title = "Show only preferred languages",
+            subtitle = "Hide other languages in the subtitle picker",
+            checked = showOnlyPreferred,
+            onCheckedChange = { viewModel.setShowOnlyPreferredSubtitles(it) },
+            hazeState = hazeState
+        )
+        OpenSettingsRow(
+            title = "Preferred audio language",
+            subtitle = "Picked automatically when the stream has several tracks",
+            trailingContent = {
+                FrostedGlassDropdown(options = audioPrimaryOptions, selected = prefAudio,
+                    onSelected = { viewModel.setPreferredAudioLanguage(it) }, hazeState = hazeState, popoverWidth = 240.dp)
+            }
+        )
+        OpenSettingsRow(
+            title = "Secondary audio language",
+            subtitle = "Fallback when the preferred language is missing",
+            trailingContent = {
+                FrostedGlassDropdown(options = secondaryOptions, selected = prefAudio2 ?: "",
+                    onSelected = { viewModel.setSecondaryAudioLanguage(it.ifBlank { null }) }, hazeState = hazeState, popoverWidth = 240.dp)
+            }
         )
 
         // 5. External Online Subtitles Row

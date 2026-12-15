@@ -174,21 +174,21 @@ fun getAllSettingsSearchEntries(): List<SettingsSearchEntry> = listOf(
 
     // Integrations
     SettingsSearchEntry(
-        id = "trakt",
-        title = "Trakt.tv Scrobbling",
-        description = "Sync watching history, progress and ratings with Trakt",
+        id = "mdblist",
+        title = "MDBList Tracking & Ratings",
+        description = "Sync watchlist, progress and history, and rate titles with MDBList",
         category = SettingsCategory.Ecosystem,
         page = SettingsPage.Integrations,
-        keywords = listOf("trakt", "scrobble", "sync", "history", "account"),
+        keywords = listOf("mdblist", "scrobble", "sync", "history", "watchlist", "rating", "rate", "account"),
         icon = Icons.Outlined.CloudSync
     ),
     SettingsSearchEntry(
-        id = "simkl",
-        title = "Simkl Watchlist Sync",
-        description = "Synchronize TV and movie watchlists with Simkl",
+        id = "nuvio_sync",
+        title = "Nuvio Sync",
+        description = "Sync library, progress, watched items, addons and settings through a Nuvio account",
         category = SettingsCategory.Ecosystem,
         page = SettingsPage.Integrations,
-        keywords = listOf("simkl", "sync", "watchlist", "tracking"),
+        keywords = listOf("nuvio", "sync", "account", "server", "cloud", "backup"),
         icon = Icons.Outlined.Sync
     ),
     SettingsSearchEntry(

@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import com.euthopiar.core.sync.simkl.SimklClient
 import com.euthopiar.data.preferences.PreferencesRepository
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -54,9 +53,6 @@ class MainActivity : ComponentActivity() {
 
         private var hasShownSplashInProcess: Boolean = false
         private var pendingCredentialCallback: ((Boolean) -> Unit)? = null
-        @Volatile
-        private var lastHandledOAuthCode: String? = null
-
         fun launchDeviceCredential(activity: Activity, intent: Intent, onResult: (Boolean) -> Unit) {
             val mainActivity = activity as? MainActivity
             if (mainActivity != null) {
@@ -154,7 +150,7 @@ class MainActivity : ComponentActivity() {
 
         // Ordered startup reconciliation: wait until Home hydrates (or max 5s) so startup network &
         // Room bandwidth stay dedicated to Home catalog & posters, then pull cloud tombstones first,
-        // followed by Trakt & Simkl sync.
+        // followed by MDBList sync.
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 PreferencesRepository.getInstance(applicationContext).ensureLiquidGlassDefaultV170()
@@ -345,91 +341,6 @@ class MainActivity : ComponentActivity() {
             com.euthopiar.data.tv.TvCompanionManager.getInstance(applicationContext)
                 .handleIncomingPairUri(pairData)
             return
-        }
-        if (uri.scheme?.equals("Euthopiar", ignoreCase = true) == true &&
-            uri.host.equals("auth", ignoreCase = true) &&
-            uri.path?.startsWith("/simkl") == true
-        ) {
-            val code = uri.getQueryParameter("code")
-            if (!code.isNullOrBlank() && lastHandledOAuthCode != "simkl:$code") {
-                lastHandledOAuthCode = "simkl:$code"
-                intent.data = null
-                lifecycleScope.launch(Dispatchers.IO) {
-                    try {
-                        val prefs = PreferencesRepository.getInstance(applicationContext)
-                        val syncVerifier = applicationContext.getSharedPreferences("simkl_auth_prefs", Context.MODE_PRIVATE)
-                            .getString("pending_code_verifier", null)
-                        val storedVerifier = prefs.simklCodeVerifier.firstOrNull()?.ifBlank { null }
-                        val verifier = syncVerifier ?: storedVerifier ?: SimklClient.getInstance().pendingCodeVerifier
-                        val result = SimklClient.getInstance().exchangeCodeForToken(code, codeVerifier = verifier)
-                        result.fold(
-                            onSuccess = { tokenResp ->
-                                if (tokenResp.accessToken.isNotBlank()) {
-                                    prefs.setSimklAuth(tokenResp.accessToken)
-                                    prefs.setSimklScrobbleEnabled(true)
-                                    prefs.clearSimklCodeVerifier()
-                                    applicationContext.getSharedPreferences("simkl_auth_prefs", Context.MODE_PRIVATE).edit().clear().commit()
-                                    com.euthopiar.data.sync.MediaSyncManager.getInstance(applicationContext).syncSimklNow()
-                                }
-                            },
-                            onFailure = { err ->
-                                android.util.Log.e("MainActivity", "Simkl token exchange failed: ${err.message}", err)
-                            }
-                        )
-                    } catch (e: Exception) {
-                        android.util.Log.e("MainActivity", "Simkl OAuth error: ${e.message}", e)
-                    }
-                }
-            }
-        }
-
-        val isTrakt = (uri.scheme?.equals("euthopiar", ignoreCase = true) == true &&
-            uri.host.equals("auth", ignoreCase = true) &&
-            uri.path?.startsWith("/trakt") == true) ||
-            (uri.scheme?.equals("http", ignoreCase = true) == true &&
-            uri.host?.equals("localhost", ignoreCase = true) == true)
-
-        if (isTrakt) {
-            val oauthError = uri.getQueryParameter("error")
-            if (!oauthError.isNullOrBlank()) {
-                val errorDesc = uri.getQueryParameter("error_description")
-                android.util.Log.w("MainActivity", "Trakt OAuth returned error: $oauthError ($errorDesc)")
-                intent.data = null
-                return
-            }
-            val code = uri.getQueryParameter("code")
-            if (!code.isNullOrBlank() && lastHandledOAuthCode != "trakt:$code") {
-                lastHandledOAuthCode = "trakt:$code"
-                intent.data = null
-                lifecycleScope.launch(Dispatchers.IO) {
-                    try {
-                        val prefs = PreferencesRepository.getInstance(applicationContext)
-                        val syncVerifier = applicationContext.getSharedPreferences("trakt_auth_prefs", Context.MODE_PRIVATE)
-                            .getString("pending_code_verifier", null)
-                        val storedVerifier = prefs.traktCodeVerifier.firstOrNull()?.ifBlank { null }
-                        val verifier = syncVerifier ?: storedVerifier ?: com.euthopiar.core.sync.trakt.TraktClient.getInstance().pendingCodeVerifier
-                        val result = com.euthopiar.core.sync.trakt.TraktClient.getInstance().exchangeCodeForToken(code, codeVerifier = verifier)
-                        result.fold(
-                            onSuccess = { tokenResp ->
-                                if (tokenResp.accessToken.isNotBlank()) {
-                                    val profile = com.euthopiar.core.sync.trakt.TraktClient.getInstance().getUserProfile(tokenResp.accessToken).getOrNull()
-                                    val username = profile?.username?.ifBlank { "Trakt User" } ?: "Trakt User"
-                                    prefs.setTraktAuth(tokenResp.accessToken, tokenResp.refreshToken, username)
-                                    prefs.setTraktScrobbleEnabled(true)
-                                    prefs.clearTraktCodeVerifier()
-                                    applicationContext.getSharedPreferences("trakt_auth_prefs", Context.MODE_PRIVATE).edit().clear().commit()
-                                    com.euthopiar.data.sync.MediaSyncManager.getInstance(applicationContext).syncTraktNow()
-                                }
-                            },
-                            onFailure = { err ->
-                                android.util.Log.e("MainActivity", "Trakt token exchange failed: ${err.message}", err)
-                            }
-                        )
-                    } catch (e: Exception) {
-                        android.util.Log.e("MainActivity", "Trakt OAuth error: ${e.message}", e)
-                    }
-                }
-            }
         }
     }
 

@@ -5,7 +5,7 @@ import com.euthopiar.data.local.WatchlistEntity
 import com.euthopiar.data.profile.ProfileType
 
 /**
- * Pure conflict-resolution and eligibility rules for merging Trakt.tv and Simkl state
+ * Pure conflict-resolution and eligibility rules for merging MDBList state
  * with local Room entities (including soft-delete and dismissal tombstones).
  */
 object TrackerReconciliationPolicy {

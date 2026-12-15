@@ -92,7 +92,6 @@ class ConfigurationBackupManager(private val context: Context) {
             "long_press_style" to KeyType.STRING,
             "media_reactions" to KeyType.STRING,
             "active_debrid_provider" to KeyType.STRING,
-            "trakt_username" to KeyType.STRING,
             "skipped_update_version" to KeyType.STRING,
             "last_app_version" to KeyType.STRING,
             "glass_style" to KeyType.STRING,
@@ -107,8 +106,10 @@ class ConfigurationBackupManager(private val context: Context) {
             "first_run_completed" to KeyType.BOOLEAN,
             "reduce_motion" to KeyType.BOOLEAN,
             "library_offline_only" to KeyType.BOOLEAN,
-            "trakt_scrobble_enabled" to KeyType.BOOLEAN,
-            "simkl_scrobble_enabled" to KeyType.BOOLEAN,
+            "mdblist_scrobble_enabled" to KeyType.BOOLEAN,
+            "mdblist_sync_watchlist" to KeyType.BOOLEAN,
+            "mdblist_sync_playback" to KeyType.BOOLEAN,
+            "mdblist_sync_history" to KeyType.BOOLEAN,
             "debrid_enabled" to KeyType.BOOLEAN,
             "auto_skip_intro" to KeyType.BOOLEAN,
             "external_subtitles_enabled" to KeyType.BOOLEAN,
@@ -170,14 +171,6 @@ class ConfigurationBackupManager(private val context: Context) {
                         // If no debrid key is stored, export as false to prevent unauthenticated network calls
                         val hasDebridKey = allPrefs.keys.any { it.name.contains("debrid_api_key") }
                         jsonPrefs.put(keyName, if (hasDebridKey) value else false)
-                        continue
-                    }
-                    "trakt_username" -> {
-                        // Trakt tokens are excluded, do not export orphan username
-                        continue
-                    }
-                    "trakt_scrobble_enabled" -> {
-                        jsonPrefs.put(keyName, false)
                         continue
                     }
                 }
@@ -491,10 +484,6 @@ class ConfigurationBackupManager(private val context: Context) {
                             }
                         }
                     }
-
-                    // Enforce safe credentials consistency for external scrobbler
-                    prefsMap.remove(stringPreferencesKey("trakt_username"))
-                    prefsMap[booleanPreferencesKey("trakt_scrobble_enabled")] = false
 
                     // Promote pre-1.7.0 backups to Liquid Glass + blur ON defaults once
                     if (!jsonPrefs.optBoolean("liquid_glass_default_v170_migrated", false)) {

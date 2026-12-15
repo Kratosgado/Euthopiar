@@ -1,3 +1,10 @@
+### Unreleased: MDBList, Ratings & Nuvio Sync
+- **MDBList replaces Trakt.tv & Simkl:** connect with your MDBList API key for live scrobbling, watchlist, resume points (Continue Watching) and watch history sync. Trakt and Simkl support, their stored tokens and backup fields are removed; reconnect through MDBList.
+- **Ratings:** rate movies and shows from 1 to 10 on the details screen once MDBList is connected; your rating shows on the Rate button and syncs to your MDBList account.
+- **Nuvio Sync:** sign in to a Nuvio account (the official server or a self-hosted one) to sync library, Continue Watching, watched items and addons, using delta cursors and tombstones so removals travel between devices.
+
+---
+
 ### What's New in Euthopiar v1.8.1
 
 **Playback & Player Polish**
@@ -36,6 +43,7 @@
 ---
 
 ![Euthopiar Mobile v1.7.0](https://raw.githubusercontent.com/TheARCreactorGUY/Euthopiar/main/screenshots/release_v1.7.0.jpg)
+
 
 ## Euthopiar v1.7.0
 

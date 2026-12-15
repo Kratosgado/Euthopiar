@@ -63,7 +63,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.euthopiar.core.sync.trakt.TraktDeviceCodeResponse
 import com.euthopiar.ui.components.EuthopiarGlassDialog
 import com.euthopiar.ui.settings.components.*
 import com.euthopiar.ui.theme.AppFontFamily
@@ -92,10 +91,7 @@ import kotlinx.coroutines.flow.firstOrNull
  * - Section 1: DEBRID CLOUD SERVICES with Custom Glass Toggle (48x28dp).
  *   When ON: smooth 220ms expand of Active Provider popover dropdown and masked API key rows.
  *   Glass inline key editor with Paste, Visibility toggle, and white Save Key pill.
- * - Section 2: TRAKT.TV TRACKING with solid white "Sign in" pill / frosted glass "Disconnect" pill.
- *   Disconnecting confirms via shared Glass Confirmation Dialog. Background scrobbling toggle when linked.
- * - Section 3: SIMKL SYNC with solid white "Connect" pill / frosted glass "Disconnect" pill.
- *   Disconnecting confirms via shared Glass Confirmation Dialog. Simkl scrobbling toggle when linked.
+ * - Section 2: MDBLIST tracking & ratings (API key), with scrobble/watchlist/resume/history toggles.
  * - 100% monochrome design language, 98% press scale on all interactive elements.
  */
 @Composable
@@ -108,27 +104,31 @@ fun IntegrationsSettingsPage(
     val clipboardManager = LocalClipboardManager.current
     val reduceMotion = LocalReduceMotion.current
 
-    val traktToken by viewModel.traktAccessToken.collectAsState()
-    val traktUsername by viewModel.traktUsername.collectAsState()
-    val traktScrobble by viewModel.traktScrobbleEnabled.collectAsState()
-    val traktSyncWatchlist by viewModel.traktSyncWatchlist.collectAsState()
-    val traktSyncPlayback by viewModel.traktSyncPlayback.collectAsState()
-    val traktSyncHistory by viewModel.traktSyncHistory.collectAsState()
-    val traktSyncLists by viewModel.traktSyncLists.collectAsState()
-
-    val simklToken by viewModel.simklAccessToken.collectAsState()
-    val simklScrobble by viewModel.simklScrobbleEnabled.collectAsState()
-    val simklSyncWatchlist by viewModel.simklSyncWatchlist.collectAsState()
-    val simklSyncHistory by viewModel.simklSyncHistory.collectAsState()
-
-    val traktLastSyncTimestamp by viewModel.traktLastSyncTimestamp.collectAsState()
-    val simklLastSyncTimestamp by viewModel.simklLastSyncTimestamp.collectAsState()
-    val isTraktSyncing by viewModel.isTraktSyncing.collectAsState()
-    val isSimklSyncing by viewModel.isSimklSyncing.collectAsState()
-    val traktStatusMessage by viewModel.traktStatusMessage.collectAsState()
-    val simklStatusMessage by viewModel.simklStatusMessage.collectAsState()
-    val traktSyncError by viewModel.traktSyncError.collectAsState()
-    val simklSyncError by viewModel.simklSyncError.collectAsState()
+    val mdblistKey by viewModel.mdblistApiKey.collectAsState()
+    val mdblistUsername by viewModel.mdblistUsername.collectAsState()
+    val mdblistScrobble by viewModel.mdblistScrobbleEnabled.collectAsState()
+    val mdblistSyncWatchlist by viewModel.mdblistSyncWatchlist.collectAsState()
+    val mdblistSyncPlayback by viewModel.mdblistSyncPlayback.collectAsState()
+    val mdblistSyncHistory by viewModel.mdblistSyncHistory.collectAsState()
+    val mdblistLastSyncTimestamp by viewModel.mdblistLastSyncTimestamp.collectAsState()
+    val mdblistConnecting by viewModel.mdblistConnecting.collectAsState()
+    val mdblistConnectError by viewModel.mdblistConnectError.collectAsState()
+    val nuvioEmail by viewModel.nuvioEmail.collectAsState()
+    val nuvioServerHost by viewModel.nuvioServerHost.collectAsState()
+    val nuvioProfileIndex by viewModel.nuvioProfileIndex.collectAsState()
+    val nuvioSyncLibrary by viewModel.nuvioSyncLibrary.collectAsState()
+    val nuvioSyncProgress by viewModel.nuvioSyncProgress.collectAsState()
+    val nuvioSyncWatched by viewModel.nuvioSyncWatched.collectAsState()
+    val nuvioSyncAddons by viewModel.nuvioSyncAddons.collectAsState()
+    val nuvioLastSync by viewModel.nuvioLastSync.collectAsState()
+    val nuvioSigningIn by viewModel.nuvioSigningIn.collectAsState()
+    val nuvioSignInError by viewModel.nuvioSignInError.collectAsState()
+    val nuvioIsSyncing by viewModel.nuvioIsSyncing.collectAsState()
+    val nuvioStatusMessage by viewModel.nuvioStatusMessage.collectAsState()
+    val nuvioSyncError by viewModel.nuvioSyncError.collectAsState()
+    val isSyncing by viewModel.isSyncing.collectAsState()
+    val syncStatusMessage by viewModel.syncStatusMessage.collectAsState()
+    val mdblistSyncError by viewModel.mdblistSyncError.collectAsState()
     val debridEnabled by viewModel.debridEnabled.collectAsState()
     val activeDebridProvider by viewModel.activeDebridProvider.collectAsState()
     val rdKey by viewModel.realDebridApiKey.collectAsState()
@@ -139,47 +139,22 @@ fun IntegrationsSettingsPage(
     var tempKeyInput by remember { mutableStateOf("") }
     var keyVisible by remember { mutableStateOf(false) }
 
-    var showDisconnectTraktDialog by remember { mutableStateOf(false) }
-    var showDisconnectSimklDialog by remember { mutableStateOf(false) }
+    var showDisconnectMdblistDialog by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
 
-    // Trakt PKCE Connect states
-    var showTraktConnectDialog by remember { mutableStateOf(false) }
-    var isTraktValidating by remember { mutableStateOf(false) }
-    var traktAuthError by remember { mutableStateOf<String?>(null) }
+    var showMdblistConnectDialog by remember { mutableStateOf(false) }
+    var showNuvioSignInDialog by remember { mutableStateOf(false) }
+    var showNuvioSignOutDialog by remember { mutableStateOf(false) }
 
-    val openTraktConnect: () -> Unit = {
-        traktAuthError = null
-        isTraktValidating = false
-        showTraktConnectDialog = true
+    LaunchedEffect(nuvioEmail) {
+        if (nuvioEmail.isNotBlank()) showNuvioSignInDialog = false
     }
 
-    LaunchedEffect(traktToken, traktUsername) {
-        if (traktToken.isNotBlank() || traktUsername.isNotBlank()) {
-            showTraktConnectDialog = false
-            isTraktValidating = false
-        }
-    }
-
-    // Simkl Connect states
-    var showSimklConnectDialog by remember { mutableStateOf(false) }
-    var isSimklValidating by remember { mutableStateOf(false) }
-    var simklAuthError by remember { mutableStateOf<String?>(null) }
-
-    val openSimklConnect: () -> Unit = {
-        simklAuthError = null
-        isSimklValidating = false
-        showSimklConnectDialog = true
-    }
-
-    LaunchedEffect(simklToken) {
-        if (simklToken.isNotBlank()) {
-            showSimklConnectDialog = false
-            isSimklValidating = false
-        }
+    LaunchedEffect(mdblistKey) {
+        if (mdblistKey.isNotBlank()) showMdblistConnectDialog = false
     }
 
     val debridOptions = remember {
@@ -441,273 +416,208 @@ fun IntegrationsSettingsPage(
             }
         }
 
-        // Section 2: Simkl Watchlist & History (Primary Tracker)
-        OpenSettingsSectionHeader(title = "Simkl Watchlist & History")
+        // Section 2: MDBList tracking, ratings and resume points
+        OpenSettingsSectionHeader(title = "MDBList Tracking & Ratings")
 
-        val isSimklConnected = simklToken.isNotBlank()
-        val simklSyncTelemetry = remember(isSimklConnected, isSimklSyncing, simklStatusMessage, simklLastSyncTimestamp) {
+        val isMdblistConnected = mdblistKey.isNotBlank()
+        val mdblistTelemetry = remember(isMdblistConnected, isSyncing, syncStatusMessage, mdblistLastSyncTimestamp, mdblistUsername) {
             when {
-                !isSimklConnected -> "Automatic episode scrobbling, watchlist sync, and watch history for anime, series, and movies."
-                isSimklSyncing -> simklStatusMessage ?: "Syncing watchlist and episode history with Simkl…"
-                simklLastSyncTimestamp > 0L ->
-                    "Last synced ${formatRelativeSyncTime(simklLastSyncTimestamp)} — Two-way scrobbling and watchlist sync active."
-                else -> "Account linked — Ready to sync watchlist and episode history."
+                !isMdblistConnected -> "Scrobbling, watchlist, resume points, watch history and your own 1\u201310 ratings."
+                isSyncing -> syncStatusMessage ?: "Syncing with MDBList\u2026"
+                mdblistLastSyncTimestamp > 0L ->
+                    "$mdblistUsername \u2014 last synced ${formatRelativeSyncTime(mdblistLastSyncTimestamp)}."
+                else -> "$mdblistUsername \u2014 ready to sync."
             }
         }
 
         Spacer(modifier = Modifier.height(Dimens.spacing12))
 
-        SimklSyncSectionCard(
-            isConnected = isSimklConnected,
-            isValidating = isSimklValidating,
-            isSyncing = isSimklSyncing,
-            capabilitySummary = "Watchlist, watch history & anime",
+        TrackerSyncSectionCard(
+            palette = MdbListCardPalette,
+            wordmark = { MdbListWordmark(fontSize = 20.sp) },
+            isConnected = isMdblistConnected,
+            isValidating = mdblistConnecting,
+            isSyncing = isSyncing,
+            capabilitySummary = "Watchlist, progress, history & ratings",
             statusConnectedLabel = "Linked",
-            telemetryText = simklSyncTelemetry,
-            syncError = if (isSimklConnected) simklSyncError else null,
+            telemetryText = mdblistTelemetry,
+            syncError = if (isMdblistConnected) mdblistSyncError else null,
             hazeState = hazeState,
-            onConnectClick = openSimklConnect,
+            onConnectClick = {
+                viewModel.clearMdblistConnectError()
+                showMdblistConnectDialog = true
+            },
             onSyncNowClick = {
-                viewModel.triggerSimklSyncNow()
+                viewModel.triggerMdblistSyncNow()
                 try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
             },
-            onDisconnectClick = { showDisconnectSimklDialog = true }
+            onDisconnectClick = { showDisconnectMdblistDialog = true }
         )
 
         AnimatedVisibility(
-            visible = isSimklConnected,
-            enter = if (reduceMotion) {
-                fadeIn(snap())
-            } else {
-                expandVertically(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) +
-                    fadeIn(tween(Motion.DurationEnter))
-            },
-            exit = if (reduceMotion) {
-                fadeOut(snap())
-            } else {
-                shrinkVertically(tween(Motion.DurationExit)) +
-                    fadeOut(tween(Motion.DurationExit))
-            }
+            visible = isMdblistConnected,
+            enter = if (reduceMotion) fadeIn(snap()) else expandVertically(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) + fadeIn(tween(Motion.DurationEnter)),
+            exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(tween(Motion.DurationExit)) + fadeOut(tween(Motion.DurationExit))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 OpenSettingsToggleRow(
                     title = "Live scrobbling",
-                    subtitle = "Mark episodes and movies watched automatically at 80% playback",
-                    checked = simklScrobble,
-                    onCheckedChange = { viewModel.setSimklScrobble(it) },
+                    subtitle = "Report playback to MDBList and save resume points while you watch",
+                    checked = mdblistScrobble,
+                    onCheckedChange = { viewModel.setMdblistScrobble(it) },
                     hazeState = hazeState
                 )
-
                 OpenSettingsToggleRow(
-                    title = "Plan to Watch",
-                    subtitle = "Two-way sync between your Euthopiar watchlist and Simkl",
-                    checked = simklSyncWatchlist,
-                    onCheckedChange = { viewModel.setSimklSyncWatchlist(it) },
+                    title = "Watchlist",
+                    subtitle = "Two-way sync between your Euthopiar watchlist and MDBList",
+                    checked = mdblistSyncWatchlist,
+                    onCheckedChange = { viewModel.setMdblistSyncWatchlist(it) },
                     hazeState = hazeState
                 )
-
+                OpenSettingsToggleRow(
+                    title = "Resume points",
+                    subtitle = "Continue Watching follows you across devices",
+                    checked = mdblistSyncPlayback,
+                    onCheckedChange = { viewModel.setMdblistSyncPlayback(it) },
+                    hazeState = hazeState
+                )
                 OpenSettingsToggleRow(
                     title = "Watch history",
-                    subtitle = "Import and export completed series, anime, and movie records",
-                    checked = simklSyncHistory,
-                    onCheckedChange = { viewModel.setSimklSyncHistory(it) },
+                    subtitle = "Import and export completed movies and episodes",
+                    checked = mdblistSyncHistory,
+                    onCheckedChange = { viewModel.setMdblistSyncHistory(it) },
                     hazeState = hazeState
                 )
             }
         }
 
-        // Section 3: Trakt.tv Tracking
-        OpenSettingsSectionHeader(title = "Trakt.tv Tracking")
+        // Section 3: Nuvio account sync
+        OpenSettingsSectionHeader(title = "Nuvio Sync")
 
-        val isTraktConnected = traktToken.isNotBlank() || traktUsername.isNotBlank()
-        val displayTraktUsername = traktUsername.ifBlank { "Trakt User" }
-        val traktSyncTelemetry = remember(isTraktConnected, isTraktSyncing, traktStatusMessage, traktLastSyncTimestamp) {
+        val isNuvioConnected = nuvioEmail.isNotBlank()
+        val nuvioTelemetry = remember(isNuvioConnected, nuvioIsSyncing, nuvioStatusMessage, nuvioLastSync, nuvioEmail, nuvioServerHost) {
             when {
-                !isTraktConnected -> "Automatic episode scrobbling, two-way watchlist sync, resume points, watch history, and custom lists."
-                isTraktSyncing -> traktStatusMessage ?: "Syncing watchlist, resume points, and history with Trakt…"
-                traktLastSyncTimestamp > 0L ->
-                    "Last synced ${formatRelativeSyncTime(traktLastSyncTimestamp)} — Resume points and scrobbling active."
-                else -> "Ready to sync watchlist, resume points, and watch history."
+                !isNuvioConnected -> "Sync your library, progress, watched items and addons with a Nuvio account on the official or a self-hosted server."
+                nuvioIsSyncing -> nuvioStatusMessage ?: "Syncing with Nuvio\u2026"
+                nuvioLastSync > 0L -> "$nuvioEmail on $nuvioServerHost \u2014 last synced ${formatRelativeSyncTime(nuvioLastSync)}."
+                else -> "$nuvioEmail on $nuvioServerHost \u2014 ready to sync."
             }
         }
 
         Spacer(modifier = Modifier.height(Dimens.spacing12))
 
-        TraktSyncSectionCard(
-            isConnected = isTraktConnected,
-            isValidating = isTraktValidating,
-            isSyncing = isTraktSyncing,
-            capabilitySummary = "Watchlist, resume points, history & lists",
-            statusConnectedLabel = "@$displayTraktUsername",
-            telemetryText = traktSyncTelemetry,
-            syncError = if (isTraktConnected) traktSyncError else null,
+        TrackerSyncSectionCard(
+            palette = NuvioCardPalette,
+            wordmark = { Text("Nuvio", color = NuvioAccent, fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+            isConnected = isNuvioConnected,
+            isValidating = nuvioSigningIn,
+            isSyncing = nuvioIsSyncing,
+            capabilitySummary = "Library, progress, watched & addons",
+            statusConnectedLabel = "Signed in",
+            telemetryText = nuvioTelemetry,
+            syncError = if (isNuvioConnected) nuvioSyncError else null,
             hazeState = hazeState,
-            onConnectClick = openTraktConnect,
+            onConnectClick = {
+                viewModel.clearNuvioSignInError()
+                showNuvioSignInDialog = true
+            },
             onSyncNowClick = {
-                viewModel.triggerTraktSyncNow()
+                viewModel.triggerNuvioSyncNow()
                 try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
             },
-            onDisconnectClick = { showDisconnectTraktDialog = true }
+            onDisconnectClick = { showNuvioSignOutDialog = true }
         )
 
         AnimatedVisibility(
-            visible = isTraktConnected,
-            enter = if (reduceMotion) {
-                fadeIn(snap())
-            } else {
-                expandVertically(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) +
-                    fadeIn(tween(Motion.DurationEnter))
-            },
-            exit = if (reduceMotion) {
-                fadeOut(snap())
-            } else {
-                shrinkVertically(tween(Motion.DurationExit)) +
-                    fadeOut(tween(Motion.DurationExit))
-            }
+            visible = isNuvioConnected,
+            enter = if (reduceMotion) fadeIn(snap()) else expandVertically(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) + fadeIn(tween(Motion.DurationEnter)),
+            exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(tween(Motion.DurationExit)) + fadeOut(tween(Motion.DurationExit))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                OpenSettingsRow(
+                    title = "Nuvio profile",
+                    subtitle = "Profile $nuvioProfileIndex of your Nuvio account",
+                    trailingContent = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
+                            SettingsPillButton(text = "\u2212", onClick = { viewModel.setNuvioProfileIndex(nuvioProfileIndex - 1) }, hazeState = hazeState)
+                            SettingsPillButton(text = "+", onClick = { viewModel.setNuvioProfileIndex(nuvioProfileIndex + 1) }, hazeState = hazeState)
+                        }
+                    }
+                )
                 OpenSettingsToggleRow(
-                    title = "Live scrobbling",
-                    subtitle = "Send playback progress & mark watched automatically",
-                    checked = traktScrobble,
-                    onCheckedChange = { viewModel.setTraktScrobble(it) },
+                    title = "Library",
+                    subtitle = "Your saved titles, in both directions",
+                    checked = nuvioSyncLibrary,
+                    onCheckedChange = { viewModel.setNuvioSyncLibrary(it) },
                     hazeState = hazeState
                 )
-
                 OpenSettingsToggleRow(
-                    title = "Watchlist two-way sync",
-                    subtitle = "Keep bookmarks synchronized between Euthopiar and Trakt",
-                    checked = traktSyncWatchlist,
-                    onCheckedChange = { viewModel.setTraktSyncWatchlist(it) },
+                    title = "Continue Watching",
+                    subtitle = "Resume positions across your devices",
+                    checked = nuvioSyncProgress,
+                    onCheckedChange = { viewModel.setNuvioSyncProgress(it) },
                     hazeState = hazeState
                 )
-
                 OpenSettingsToggleRow(
-                    title = "Resume points sync",
-                    subtitle = "Synchronize Continue Watching progress with Trakt playback",
-                    checked = traktSyncPlayback,
-                    onCheckedChange = { viewModel.setTraktSyncPlayback(it) },
+                    title = "Watched items",
+                    subtitle = "Completed movies and episodes",
+                    checked = nuvioSyncWatched,
+                    onCheckedChange = { viewModel.setNuvioSyncWatched(it) },
                     hazeState = hazeState
                 )
-
                 OpenSettingsToggleRow(
-                    title = "Watch history sync",
-                    subtitle = "Sync completed watch history and badges with your profile",
-                    checked = traktSyncHistory,
-                    onCheckedChange = { viewModel.setTraktSyncHistory(it) },
-                    hazeState = hazeState
-                )
-
-                OpenSettingsToggleRow(
-                    title = "Custom lists & playlists",
-                    subtitle = "Sync personal Trakt lists as in-app playlists",
-                    checked = traktSyncLists,
-                    onCheckedChange = { viewModel.setTraktSyncLists(it) },
+                    title = "Addons",
+                    subtitle = "Installed addons, their order and enabled state",
+                    checked = nuvioSyncAddons,
+                    onCheckedChange = { viewModel.setNuvioSyncAddons(it) },
                     hazeState = hazeState
                 )
             }
         }
 
-        // Trakt Connect Glass Dialog
-        if (showTraktConnectDialog) {
-            TraktConnectDialog(
-                hazeState = hazeState,
-                isTraktValidating = isTraktValidating,
-                traktAuthError = traktAuthError,
-                onDismiss = { showTraktConnectDialog = false },
-                onClearError = { traktAuthError = null },
-                onConnect = { codeOrUrl ->
-                    if (!isTraktValidating) {
-                        isTraktValidating = true
-                        traktAuthError = null
-                        coroutineScope.launch {
-                            try {
-                                val traktClient = com.euthopiar.core.sync.trakt.TraktClient.getInstance()
-                                val prefs = com.euthopiar.data.preferences.PreferencesRepository.getInstance(context)
-                                val syncVerifier = context.getSharedPreferences("trakt_auth_prefs", android.content.Context.MODE_PRIVATE)
-                                    .getString("pending_code_verifier", null)
-                                val storedVerifier = prefs.traktCodeVerifier.firstOrNull()?.ifBlank { null }
-                                val verifier = syncVerifier ?: storedVerifier ?: traktClient.pendingCodeVerifier
-
-                                val extractedCode = Regex("""code=([^&#]+)""").find(codeOrUrl)?.groupValues?.get(1) ?: codeOrUrl.trim()
-                                val exchangeRes = traktClient.exchangeCodeForToken(extractedCode, codeVerifier = verifier)
-                                if (exchangeRes.isSuccess) {
-                                    val tokenResp = exchangeRes.getOrThrow()
-                                    val profile = traktClient.getUserProfile(tokenResp.accessToken).getOrNull()
-                                    val username = profile?.username?.ifBlank { "Trakt User" } ?: "Trakt User"
-                                    viewModel.setTraktAuth(tokenResp.accessToken, tokenResp.refreshToken, username)
-                                    prefs.clearTraktCodeVerifier()
-                                    context.getSharedPreferences("trakt_auth_prefs", android.content.Context.MODE_PRIVATE)
-                                        .edit().clear().commit()
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                                    showTraktConnectDialog = false
-                                } else {
-                                    traktAuthError = exchangeRes.exceptionOrNull()?.message
-                                        ?: "Unable to verify Trakt authorization code."
-                                }
-                            } catch (e: Exception) {
-                                traktAuthError = e.message ?: "Unable to verify Trakt authorization code."
-                            } finally {
-                                isTraktValidating = false
-                            }
-                        }
-                    }
-                }
+        if (showNuvioSignInDialog) {
+            NuvioSignInDialog(
+                isSigningIn = nuvioSigningIn,
+                errorMessage = nuvioSignInError,
+                onSignIn = { server, email, password -> viewModel.signInToNuvio(server, email, password) },
+                onDismiss = { showNuvioSignInDialog = false },
+                onClearError = { viewModel.clearNuvioSignInError() }
             )
         }
 
-        // Simkl Connect Glass Dialog
-        if (showSimklConnectDialog) {
-            SimklConnectDialog(
-                hazeState = hazeState,
-                isSimklValidating = isSimklValidating,
-                simklAuthError = simklAuthError,
-                onDismiss = { showSimklConnectDialog = false },
-                onClearError = { simklAuthError = null },
-                onConnect = { codeOrToken ->
-                    if (!isSimklValidating) {
-                        isSimklValidating = true
-                        simklAuthError = null
-                        coroutineScope.launch {
-                            val simklClient = com.euthopiar.core.sync.simkl.SimklClient.getInstance()
-                            val prefs = com.euthopiar.data.preferences.PreferencesRepository.getInstance(context)
-                            val syncVerifier = context.getSharedPreferences("simkl_auth_prefs", android.content.Context.MODE_PRIVATE)
-                                .getString("pending_code_verifier", null)
-                            val storedVerifier = prefs.simklCodeVerifier.firstOrNull()?.ifBlank { null }
-                            val verifier = syncVerifier ?: storedVerifier ?: simklClient.pendingCodeVerifier
-
-                            val extractedCode = Regex("""code=([^&#]+)""").find(codeOrToken)?.groupValues?.get(1) ?: codeOrToken.trim()
-                            val exchangeRes = simklClient.exchangeCodeForToken(extractedCode, codeVerifier = verifier)
-                            val resolvedToken = if (exchangeRes.isSuccess && exchangeRes.getOrThrow().accessToken.isNotBlank()) {
-                                exchangeRes.getOrThrow().accessToken
-                            } else {
-                                extractedCode
-                            }
-
-                            val profileRes = simklClient.getUserProfile(resolvedToken)
-                            isSimklValidating = false
-                            if (profileRes.isSuccess) {
-                                viewModel.setSimklAuth(resolvedToken)
-                                prefs.clearSimklCodeVerifier()
-                                context.getSharedPreferences("simkl_auth_prefs", android.content.Context.MODE_PRIVATE).edit().clear().commit()
-                                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                                showSimklConnectDialog = false
-                            } else {
-                                simklAuthError = exchangeRes.exceptionOrNull()?.message
-                                    ?: profileRes.exceptionOrNull()?.message
-                                    ?: "Invalid Simkl authorization code or token."
-                            }
-                        }
-                    }
-                }
-            )
-        }
-
-        // Confirmation Dialog for Trakt Disconnect
-        if (showDisconnectTraktDialog) {
+        if (showNuvioSignOutDialog) {
             EuthopiarGlassDialog(
-                title = "Disconnect Trakt.tv?",
-                message = "Your scrobbling and playback history syncing with @$displayTraktUsername will be paused until you sign in again.",
+                title = "Sign out of Nuvio?",
+                message = "Syncing with $nuvioEmail will stop. Data already on this device stays, and nothing is deleted from your account.",
+                confirmText = "Sign out",
+                dismissText = "Cancel",
+                icon = Icons.Outlined.LinkOff,
+                isDestructive = true,
+                hazeState = hazeState,
+                onConfirm = {
+                    try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                    viewModel.signOutOfNuvio()
+                    showNuvioSignOutDialog = false
+                },
+                onDismiss = { showNuvioSignOutDialog = false }
+            )
+        }
+
+        if (showMdblistConnectDialog) {
+            MdbListConnectDialog(
+                hazeState = hazeState,
+                isValidating = mdblistConnecting,
+                authError = mdblistConnectError,
+                onDismiss = { showMdblistConnectDialog = false },
+                onConnect = { viewModel.connectMdblist(it) },
+                onClearError = { viewModel.clearMdblistConnectError() }
+            )
+        }
+
+        if (showDisconnectMdblistDialog) {
+            EuthopiarGlassDialog(
+                title = "Disconnect MDBList?",
+                message = "Scrobbling, resume points, watchlist sync and ratings with $mdblistUsername will stop until you add an API key again.",
                 confirmText = "Disconnect",
                 dismissText = "Cancel",
                 icon = Icons.Outlined.LinkOff,
@@ -715,29 +625,10 @@ fun IntegrationsSettingsPage(
                 hazeState = hazeState,
                 onConfirm = {
                     try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                    viewModel.disconnectTrakt()
-                    showDisconnectTraktDialog = false
+                    viewModel.disconnectMdblist()
+                    showDisconnectMdblistDialog = false
                 },
-                onDismiss = { showDisconnectTraktDialog = false }
-            )
-        }
-
-        // Confirmation Dialog for Simkl Disconnect
-        if (showDisconnectSimklDialog) {
-            EuthopiarGlassDialog(
-                title = "Disconnect Simkl?",
-                message = "Your automated watchlist and episode progress sync with Simkl will be unlinked.",
-                confirmText = "Disconnect",
-                dismissText = "Cancel",
-                icon = Icons.Outlined.LinkOff,
-                isDestructive = true,
-                hazeState = hazeState,
-                onConfirm = {
-                    try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                    viewModel.disconnectSimkl()
-                    showDisconnectSimklDialog = false
-                },
-                onDismiss = { showDisconnectSimklDialog = false }
+                onDismiss = { showDisconnectMdblistDialog = false }
             )
         }
     }
@@ -772,112 +663,40 @@ private data class TrackerCardPalette(
     val connectLabel: String
 )
 
-private val SimklCardPalette = TrackerCardPalette(
-    amoledFill = Color(0xFF05080D).copy(alpha = 0.94f),
-    lcdFill = Color(0xFF0C121C).copy(alpha = 0.80f),
-    borderHighlight = Color(0xFF7DD3FC),
-    borderAccent = Color(0xFF38BDF8),
-    glowPrimary = Color(0xFF38BDF8),
-    statusActiveColor = Color(0xFF38BDF8),
-    statusSyncingColor = Color(0xFF7DD3FC),
-    statusBgTint = Color(0xFF38BDF8).copy(alpha = 0.13f),
-    statusBorderTint = Color(0xFF7DD3FC).copy(alpha = 0.30f),
-    statusLabelConnected = Color(0xFFE0F2FE),
-    telemetryColor = Color(0xFFE2F1FA).copy(alpha = 0.78f),
-    dividerColor = Color(0xFFBAE6FD).copy(alpha = 0.11f),
-    connectLabel = "Connect Simkl"
+private val NuvioCardPalette = TrackerCardPalette(
+    amoledFill = Color(0xFF05060D).copy(alpha = 0.94f),
+    lcdFill = Color(0xFF0C0E1C).copy(alpha = 0.80f),
+    borderHighlight = Color(0xFFB4BEFF),
+    borderAccent = Color(0xFF7C8CFF),
+    glowPrimary = Color(0xFF7C8CFF),
+    statusActiveColor = Color(0xFF7C8CFF),
+    statusSyncingColor = Color(0xFFB4BEFF),
+    statusBgTint = Color(0xFF7C8CFF).copy(alpha = 0.13f),
+    statusBorderTint = Color(0xFFB4BEFF).copy(alpha = 0.30f),
+    statusLabelConnected = Color(0xFFE6E9FF),
+    telemetryColor = Color(0xFFE4E7FB).copy(alpha = 0.78f),
+    dividerColor = Color(0xFFC7CEFF).copy(alpha = 0.11f),
+    connectLabel = "Sign in to Nuvio"
 )
 
-private val TraktCardPalette = TrackerCardPalette(
-    amoledFill = Color(0xFF0B0507).copy(alpha = 0.94f),
-    lcdFill = Color(0xFF170B0E).copy(alpha = 0.80f),
-    borderHighlight = Color(0xFFFF8A8E),
-    borderAccent = Color(0xFFED1C24),
-    glowPrimary = Color(0xFFED1C24),
-    statusActiveColor = Color(0xFFFF5C62),
-    statusSyncingColor = Color(0xFFFF9498),
-    statusBgTint = Color(0xFFED1C24).copy(alpha = 0.14f),
-    statusBorderTint = Color(0xFFFF8A8E).copy(alpha = 0.30f),
-    statusLabelConnected = Color(0xFFFFECEE),
-    telemetryColor = Color(0xFFFCE7E9).copy(alpha = 0.78f),
-    dividerColor = Color(0xFFFECDD3).copy(alpha = 0.11f),
-    connectLabel = "Connect Trakt"
+private val MdbListCardPalette = TrackerCardPalette(
+    amoledFill = Color(0xFF0B0904).copy(alpha = 0.94f),
+    lcdFill = Color(0xFF17130A).copy(alpha = 0.80f),
+    borderHighlight = Color(0xFFFFE08A),
+    borderAccent = Color(0xFFF5C84B),
+    glowPrimary = Color(0xFFF5C84B),
+    statusActiveColor = Color(0xFFF5C84B),
+    statusSyncingColor = Color(0xFFFFE08A),
+    statusBgTint = Color(0xFFF5C84B).copy(alpha = 0.13f),
+    statusBorderTint = Color(0xFFFFE08A).copy(alpha = 0.30f),
+    statusLabelConnected = Color(0xFFFFF4D1),
+    telemetryColor = Color(0xFFFBF1D4).copy(alpha = 0.78f),
+    dividerColor = Color(0xFFFFE9A8).copy(alpha = 0.11f),
+    connectLabel = "Connect MDBList"
 )
 
 /**
- * Architectural Frosted-Glass Surface for the Simkl Integration Section.
- */
-@Composable
-private fun SimklSyncSectionCard(
-    isConnected: Boolean,
-    isValidating: Boolean,
-    isSyncing: Boolean,
-    capabilitySummary: String,
-    statusConnectedLabel: String,
-    telemetryText: String,
-    syncError: String? = null,
-    hazeState: dev.chrisbanes.haze.HazeState?,
-    onConnectClick: () -> Unit,
-    onSyncNowClick: () -> Unit,
-    onDisconnectClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    TrackerSyncSectionCard(
-        palette = SimklCardPalette,
-        wordmark = { SimklGradientWordmark(height = 19.dp) },
-        isConnected = isConnected,
-        isValidating = isValidating,
-        isSyncing = isSyncing,
-        capabilitySummary = capabilitySummary,
-        statusConnectedLabel = statusConnectedLabel,
-        telemetryText = telemetryText,
-        syncError = syncError,
-        hazeState = hazeState,
-        onConnectClick = onConnectClick,
-        onSyncNowClick = onSyncNowClick,
-        onDisconnectClick = onDisconnectClick,
-        modifier = modifier
-    )
-}
-
-/**
- * Architectural Frosted-Glass Surface for the Trakt.tv Integration Section.
- */
-@Composable
-private fun TraktSyncSectionCard(
-    isConnected: Boolean,
-    isValidating: Boolean,
-    isSyncing: Boolean,
-    capabilitySummary: String,
-    statusConnectedLabel: String,
-    telemetryText: String,
-    syncError: String? = null,
-    hazeState: dev.chrisbanes.haze.HazeState?,
-    onConnectClick: () -> Unit,
-    onSyncNowClick: () -> Unit,
-    onDisconnectClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    TrackerSyncSectionCard(
-        palette = TraktCardPalette,
-        wordmark = { TraktBrandWordmark(emblemSize = 21.dp) },
-        isConnected = isConnected,
-        isValidating = isValidating,
-        isSyncing = isSyncing,
-        capabilitySummary = capabilitySummary,
-        statusConnectedLabel = statusConnectedLabel,
-        telemetryText = telemetryText,
-        syncError = syncError,
-        hazeState = hazeState,
-        onConnectClick = onConnectClick,
-        onSyncNowClick = onSyncNowClick,
-        onDisconnectClick = onDisconnectClick,
-        modifier = modifier
-    )
-}
-
-/**
- * Shared frosted-glass tracker card for Simkl and Trakt.tv.
+ * Frosted-glass tracker card (used for MDBList).
  * Keeps unlinked surfaces neutral and reserves brand color for active/syncing status.
  */
 @Composable

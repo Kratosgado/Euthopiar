@@ -988,7 +988,7 @@ fun PlayerScreen(
                 selectedSleepTimer = uiState.selectedSleepTimer,
                 sleepTimerRemainingSeconds = uiState.sleepTimerRemainingSeconds,
                 onSelectSleepTimer = { opt -> viewModel.setSleepTimer(opt) },
-                subtitles = uiState.availableSubtitles,
+                subtitles = viewModel.visibleSubtitles(uiState),
                 selectedSubtitle = uiState.selectedSubtitle,
                 onSelectSubtitle = { sub -> viewModel.selectSubtitle(sub) },
                 subtitleOffsetMs = uiState.subtitleOffsetMs,

@@ -16,22 +16,22 @@
 ## 2. Third-Party Integrations & Authentication
 Euthopiar allows users to optionally connect third-party tracking services to synchronize their media watchlists and scrobbles:
 
-### A. Trakt.tv Integration
-* **Authentication:** When you connect your Trakt.tv account, Euthopiar authenticates via OAuth 2.0 with PKCE (Proof Key for Code Exchange).
-* **Credentials Security:** Your Trakt OAuth tokens are stored locally on your device in secure app preferences. We never have access to your Trakt account password or credentials.
-* **Data Transmission:** Playback scrobbles and watchlist sync requests are made directly from your device to Trakt's official API endpoints (`https://api.trakt.tv`).
-* **Disclaimer:** *Euthopiar uses Trakt but is not endorsed or certified by Trakt.*
+### A. MDBList Integration
+* **Authentication:** You paste your personal MDBList API key (from mdblist.com/preferences). Euthopiar never sees your MDBList password.
+* **Credentials Security:** The API key is stored locally on your device in app preferences and is excluded from configuration backups.
+* **Data Transmission:** Scrobbles, watchlist, watch history, resume points and ratings are sent directly from your device to MDBList (`https://api.mdblist.com`).
+* **Disclaimer:** *Euthopiar uses MDBList but is not endorsed or certified by MDBList.*
 
-### B. Simkl Integration
-* **Authentication:** Connects directly via Simkl's official OAuth 2.0 PKCE flow.
-* **Data Transmission:** Synchronizes watch status directly between your device and Simkl's servers.
+### B. Nuvio Sync (optional)
+* **Authentication:** Sign in with the email and password of a Nuvio account on the server you choose (the official `api.nuvio.tv` or a self-hosted server). The session token is stored locally.
+* **Data Transmission:** Library, watch progress, watched items, addons and settings are exchanged directly between your device and the Nuvio server you selected.
 
 ---
 
 ## 3. Revoking Access
 You can disconnect third-party integrations at any time:
 1. **Inside the App:** Navigate to **Settings > Integrations** and tap **Disconnect**. This instantly deletes your stored access tokens from the device.
-2. **From the Service:** You can revoke Euthopiar's access directly from your [Trakt Connected Apps](https://trakt.tv/oauth/authorized_applications) page.
+2. **From the Service:** You can revoke Euthopiar's access by deleting the API key in your [MDBList preferences](https://mdblist.com/preferences/) or by signing out of your Nuvio account.
 
 ---
 
