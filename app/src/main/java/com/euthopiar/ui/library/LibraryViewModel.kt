@@ -48,10 +48,13 @@ enum class LibraryFilter(val label: String) {
     COMPLETED("Completed")
 }
 
-enum class LibrarySortOrder(val label: String) {
-    RECENTLY_ADDED("Recently Added"),
-    TITLE("Title (A-Z)"),
-    RELEASE_DATE("Release Date")
+enum class LibrarySortOrder(
+    val label: String,
+    @androidx.annotation.StringRes val labelRes: Int
+) {
+    RECENTLY_ADDED("Recently Added", com.euthopiar.R.string.library_sort_recently_added),
+    TITLE("Title (A-Z)", com.euthopiar.R.string.library_sort_title),
+    RELEASE_DATE("Release Date", com.euthopiar.R.string.library_sort_release_date)
 }
 
 data class LibraryItem(

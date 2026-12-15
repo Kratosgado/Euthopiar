@@ -32,6 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.contentDescription as a11yContentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -136,52 +139,6 @@ fun PixelArtBannerBackdrop(
     }
 }
 
-@Composable
-fun PixelSceneBadgeChip(
-    bannerKey: String?,
-    modifier: Modifier = Modifier,
-) {
-    if (bannerKey.isNullOrBlank()) return
-    val entitlements = LocalEntitlements.current
-    if (!entitlements.hasCosmetic(CosmeticSlot.PIXEL_BANNER, bannerKey)) return
-    val unlockedItem = entitlements.findCosmetic(CosmeticSlot.PIXEL_BANNER, bannerKey)
-    val bundled = remember(bannerKey, unlockedItem?.label) {
-        PixelArtCatalog.resolveBanner(bannerKey, unlockedItem?.label)
-    }
-
-    Row(
-        modifier = modifier
-            .clip(ShapeFull)
-            .background(Color.Black.copy(alpha = 0.56f))
-            .border(EuthopiarGlassTokens.HairlineWidth, Color.White.copy(alpha = 0.16f), ShapeFull)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        PixelBannerBitmapImage(
-            bundled = bundled,
-            remoteArtUrl = unlockedItem?.artUrl,
-            animate = false,
-            contentDescription = null,
-            modifier = Modifier
-                .size(width = 18.dp, height = 10.dp)
-                .clip(RoundedCornerShape(3.dp)),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = bundled.title,
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 10.sp,
-                color = Color.White,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
 /**
  * Shared nearest-neighbor pixel banner renderer. Plays multi-frame asset sprite sheets
  * smoothly unless [animate] is false or system Reduced Motion is active.
@@ -239,15 +196,18 @@ fun PixelBannerBitmapImage(
 
     val shouldAnimate = wantsAnimation && frames.size > 1
     val frameIndexState = remember(bundled.key, frames.size) { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     if (shouldAnimate) {
         val frameMs = bundled.frameDurationMs.toLong().coerceAtLeast(32L)
-        LaunchedEffect(bundled.key, frames.size, frameMs) {
-            // Let lateral screen push settle smoothly before starting the 10 FPS frame loop
-            delay(280L)
-            while (isActive) {
-                delay(frameMs)
-                frameIndexState.intValue = (frameIndexState.intValue + 1) % frames.size
+        LaunchedEffect(bundled.key, frames.size, frameMs, lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                // Let lateral screen push settle smoothly before starting the 10 FPS frame loop
+                delay(280L)
+                while (isActive) {
+                    delay(frameMs)
+                    frameIndexState.intValue = (frameIndexState.intValue + 1) % frames.size
+                }
             }
         }
     }

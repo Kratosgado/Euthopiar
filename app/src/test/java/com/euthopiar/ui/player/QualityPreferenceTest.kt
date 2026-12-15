@@ -3,8 +3,10 @@ package com.euthopiar.ui.player
 import com.euthopiar.core.streams.StreamItem
 import com.euthopiar.ui.details.downloads.BatchPreferredQuality
 import com.euthopiar.ui.details.downloads.DownloadTokens
+import com.euthopiar.ui.details.downloads.toKeyedStreamItems
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QualityPreferenceTest {
@@ -101,5 +103,45 @@ class QualityPreferenceTest {
 
         assertEquals(sdDirect, ranked.hero)
         assertEquals(listOf(hdHealthyTorrent, sdDeadTorrent), ranked.remaining)
+    }
+
+    @Test
+    fun downloadTokens_parseStreamSizeAndResolutionAndEstimates() {
+        val p1 = DownloadTokens.parseStreamSize("11.98 GB")
+        assertEquals(11.98, p1.numericValue, 0.001)
+        assertEquals("11.98", p1.formattedNumeral)
+        assertEquals("GB", p1.unit)
+
+        val p2 = DownloadTokens.parseStreamSize("1,250 MB")
+        assertEquals(1250.0, p2.numericValue, 0.001)
+        assertEquals("MB", p2.unit)
+
+        assertEquals("4K 2160p", DownloadTokens.extractResolution("4K UHD"))
+        assertEquals("1080p", DownloadTokens.extractResolution("FHD"))
+        assertEquals("720p", DownloadTokens.extractResolution("HD"))
+        assertNull(DownloadTokens.extractResolution("HDR"))
+        assertEquals("4K 2160p", DownloadTokens.extractResolution("4KHDR"))
+
+        assertEquals("9.00 GB", DownloadTokens.calculateEstimatedStreamSize(120, "4K 2160p"))
+        assertEquals("4.40 GB", DownloadTokens.calculateEstimatedStreamSize(120, "1080p"))
+        assertEquals("204 MB", DownloadTokens.calculateEstimatedStreamSize(20, "480p"))
+
+        val uniform = listOf(torrent("a", "1080p", 50), direct("b", "1080p"))
+        assertEquals("1080p", DownloadTokens.parseCommonResolution(uniform))
+        val mixed = listOf(torrent("a", "4K 2160p", 50), direct("b", "1080p"))
+        assertNull(DownloadTokens.parseCommonResolution(mixed))
+
+        val rankedEmpty = DownloadTokens.rankAndPartitionStreams(emptyList())
+        assertNull(rankedEmpty.hero)
+        assertTrue(rankedEmpty.remaining.isEmpty())
+    }
+
+    @Test
+    fun stableStreamKeys_remainUniqueAcrossDuplicateStreams() {
+        val base = torrent("dup", "1080p", 100)
+        val noUrl = base.copy(magnetUrl = null, url = null, name = "Same", title = "Same")
+        val keyed = listOf(base.copy(), base.copy(), noUrl.copy(), noUrl.copy()).toKeyedStreamItems()
+        assertEquals(4, keyed.size)
+        assertEquals(4, keyed.map { it.key }.distinct().size)
     }
 }

@@ -1,6 +1,5 @@
 package com.euthopiar.ui.components
 
-import android.os.Build
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -13,18 +12,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,33 +33,44 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.request.transformations
+import com.euthopiar.R
+import com.euthopiar.core.addons.CatalogMetadataMediator
+import com.euthopiar.core.repository.ProviderRepository
+import com.euthopiar.core.util.TmdbBridge
 import com.euthopiar.data.local.PlaybackHistoryEntity
 import com.euthopiar.ui.icons.LucideIcons
 import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.ItemRemovalVisualState
-import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.QuietRecedeMotionTokens
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.SurfaceLow
-import com.euthopiar.ui.theme.TextPrimary
 import com.euthopiar.ui.theme.isLowEndHardware
 import com.euthopiar.ui.theme.performQuietRemovalHaptic
 import com.euthopiar.ui.theme.pressable
@@ -66,11 +78,13 @@ import com.euthopiar.ui.theme.quietRecedeArtworkEffect
 import com.euthopiar.ui.theme.rememberAdaptiveHorizontalPadding
 import com.euthopiar.ui.theme.rememberQuietRecedeFrame
 import com.euthopiar.ui.theme.rememberWindowDimensions
+import com.euthopiar.ui.theme.tabularNumbers
+import com.euthopiar.ui.util.TrimTransparentTransformation
 
 /**
- * Modern Netflix / Apple TV style Continue Watching Row.
- * Uses 16:9 widescreen thumbnails with a crisp Accent red bottom progress line,
- * single clean title/episode label below, and dynamic scale-aware spacing across 3 card sizes.
+ * Editorial Netflix / Apple TV style Continue Watching Row.
+ * Uses 16:9 widescreen cards with centered bottom ClearLogo or title fallback,
+ * inline episode/remaining-time micro row, and a detached in-card white progress line.
  */
 @Composable
 fun ContinueWatchingRow(
@@ -232,16 +246,12 @@ fun ContinueWatchingCard(
     modifier: Modifier = Modifier
 ) {
     val scaleMode = LocalCardScaleMode.current
-    val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val context = LocalContext.current
     val density = LocalDensity.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
     val recedeFrame = rememberQuietRecedeFrame(visualState = visualState)
     val cardWidth = CardDimensions.horizontalWidth(scaleMode)
-    val titleTopGap = CardDimensions.titleTopSpacing(scaleMode)
-    val titleFontSize = CardDimensions.titleFontSize(scaleMode)
-    val titleLineHeight = CardDimensions.titleLineHeight(scaleMode)
 
     val progress = if (item.durationMs > 0) {
         (item.currentPositionMs.toFloat() / item.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -252,21 +262,62 @@ fun ContinueWatchingCard(
         item.mediaType?.contains("tv", ignoreCase = true) == true ||
         item.mediaType?.contains("series", ignoreCase = true) == true ||
         isAnime
-    val isSeries = isTv && (item.seasonNumber != null || item.episodeNumber != null || !item.mediaType.equals("movie", ignoreCase = true))
 
-    val tagText = when {
+    val initialLogo = remember(item.mediaId, isTv) {
+        TmdbBridge.getCachedLogo(item.mediaId, isTv)
+            ?: CatalogMetadataMediator.getCachedLogoUrl(item.mediaId)
+    }
+    var resolvedLogoUrl by remember(item.mediaId) { mutableStateOf(initialLogo) }
+    var logoLoadFailed by remember(item.mediaId) { mutableStateOf(false) }
+    LaunchedEffect(item.mediaId, isTv) {
+        if (resolvedLogoUrl.isNullOrBlank()) {
+            resolvedLogoUrl = ProviderRepository.Default
+                .resolveLogoUrlZeroCloudflare(item.mediaId, isTv)
+        }
+    }
+
+    val episodeLabel = when {
         item.seasonNumber != null && item.episodeNumber != null -> "S${item.seasonNumber} · E${item.episodeNumber}"
         item.seasonNumber != null -> "Season ${item.seasonNumber}"
         item.episodeNumber != null -> "EP ${item.episodeNumber}"
-        isAnime -> "Anime"
-        isSeries -> "Series"
-        else -> "Movie"
+        else -> null
     }
-    val tagIcon = if (tagText == "Movie") LucideIcons.Film else LucideIcons.Tv
 
-    Column(
+    val timeLeftLabel = if (item.durationMs > 0L) {
+        val remainingMs = (item.durationMs - item.currentPositionMs).coerceAtLeast(0L)
+        val totalMinutesLeft = ((remainingMs + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+        if (totalMinutesLeft >= 60) {
+            val hrs = totalMinutesLeft / 60
+            val mins = totalMinutesLeft % 60
+            if (mins == 0) "${hrs}h" else "${hrs}h ${mins}m"
+        } else {
+            stringResource(R.string.hero_minutes_left, totalMinutesLeft)
+        }
+    } else {
+        null
+    }
+
+    val titleShadowOffset = with(density) { 1.5.dp.toPx() }
+    val titleShadow = remember(titleShadowOffset) {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.75f),
+            offset = Offset(0f, titleShadowOffset),
+            blurRadius = 5f
+        )
+    }
+    val metaShadowOffset = with(density) { 1.dp.toPx() }
+    val metaShadow = remember(metaShadowOffset) {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.70f),
+            offset = Offset(0f, metaShadowOffset),
+            blurRadius = 4f
+        )
+    }
+
+    Box(
         modifier = modifier
             .width(cardWidth)
+            .aspectRatio(Dimens.backdropAspectRatio)
             .pressable(
                 enabled = visualState is ItemRemovalVisualState.Idle,
                 onClick = onClick,
@@ -274,140 +325,180 @@ fun ContinueWatchingCard(
             )
             .tvFocusable(shape = ShapeM)
     ) {
-        // 16:9 Thumbnail
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(Dimens.backdropAspectRatio)
+                .fillMaxSize()
+                .quietRecedeArtworkEffect(
+                    frame = recedeFrame,
+                    blurEnabled = uiBlurEnabled,
+                    isLowEnd = isLowEnd
+                )
+                .clip(ShapeM)
+                .background(SurfaceLow)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .quietRecedeArtworkEffect(
-                        frame = recedeFrame,
-                        blurEnabled = uiBlurEnabled,
-                        isLowEnd = isLowEnd
+            AppAsyncImage(
+                model = item.backdropUrl ?: item.posterUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                titleForFallback = item.title,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Smooth bottom cinema gradient scrim for legibility across bright & dark frames
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (recedeFrame.isActive) {
+                        Modifier.graphicsLayer { alpha = recedeFrame.hairlineAlpha }
+                    } else {
+                        Modifier
+                    }
+                )
+                .clip(ShapeM)
+                .drawWithCache {
+                    val scrimBrush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.34f to Color.Transparent,
+                        0.68f to Color.Black.copy(alpha = 0.50f),
+                        1.0f to Color.Black.copy(alpha = 0.88f)
                     )
-                    .clip(ShapeM)
-                    .background(SurfaceLow)
-            ) {
-                AppAsyncImage(
-                    model = item.backdropUrl ?: item.posterUrl,
+                    onDrawBehind {
+                        drawRect(brush = scrimBrush)
+                    }
+                }
+        )
+
+        // Crisp 0.5dp hairline border decoupled from artwork blur/scale
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (recedeFrame.isActive) {
+                        Modifier.graphicsLayer { alpha = recedeFrame.hairlineAlpha }
+                    } else {
+                        Modifier
+                    }
+                )
+                .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, ShapeM)
+        )
+
+        // Centered bottom ClearLogo / fallback title + inline meta + detached white progress line
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clip(ShapeM)
+                .then(
+                    if (recedeFrame.isActive) {
+                        Modifier.graphicsLayer { alpha = recedeFrame.badgeAlpha }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = 10.dp, vertical = 9.dp)
+        ) {
+            if (!resolvedLogoUrl.isNullOrBlank() && !logoLoadFailed) {
+                val logoRequest = remember(resolvedLogoUrl, context) {
+                    ImageRequest.Builder(context)
+                        .data(resolvedLogoUrl)
+                        .crossfade(true)
+                        .transformations(TrimTransparentTransformation())
+                        .build()
+                }
+                AsyncImage(
+                    model = logoRequest,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    titleForFallback = item.title,
-                    modifier = Modifier.fillMaxSize()
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.Center,
+                    onError = { logoLoadFailed = true },
+                    modifier = Modifier
+                        .heightIn(min = 18.dp, max = 30.dp)
+                        .widthIn(max = cardWidth * 0.72f)
+                )
+            } else {
+                Text(
+                    text = item.title,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = AppTypography.titleSmall.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.01).em,
+                        color = Color.White,
+                        shadow = titleShadow
+                    )
                 )
             }
 
-            // Crisp 0.5dp hairline border decoupled from artwork blur/scale
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (recedeFrame.isActive) {
-                            Modifier.graphicsLayer { alpha = recedeFrame.hairlineAlpha }
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, ShapeM)
-            )
+            if (episodeLabel != null || timeLeftLabel != null || progress > 0f) {
+                Spacer(modifier = Modifier.height(7.dp))
+            }
 
-            // Top Season/Episode Tag
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(Dimens.spacing8)
-                    .then(
-                        if (recedeFrame.isActive) {
-                            Modifier.graphicsLayer { alpha = recedeFrame.badgeAlpha }
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clip(CircleShape)
-                    .background(EuthopiarGlassTokens.fallbackFill(isAmoled))
-                    .border(
-                        Dimens.HairlineWidth,
-                        EuthopiarColors.HairlineBorder,
-                        CircleShape
-                    )
-                    .padding(horizontal = Dimens.spacing8, vertical = Dimens.spacing4)
-            ) {
+            if (episodeLabel != null || timeLeftLabel != null) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = tagIcon,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(Dimens.iconXS)
-                    )
-                    Text(
-                        text = tagText,
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            fontFeatureSettings = "tnum",
-                            color = Color.White
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (episodeLabel != null) {
+                        Text(
+                            text = episodeLabel,
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp,
+                                color = Color.White.copy(alpha = 0.80f),
+                                shadow = metaShadow
+                            ).tabularNumbers(),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+
+                    if (timeLeftLabel != null) {
+                        Text(
+                            text = timeLeftLabel,
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp,
+                                color = Color.White.copy(alpha = 0.84f),
+                                shadow = metaShadow
+                            ).tabularNumbers(),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
 
-            // Bottom Accent Red Progress Bar
             if (progress > 0f) {
+                if (episodeLabel != null || timeLeftLabel != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clip(ShapeM)
-                        .then(
-                            if (recedeFrame.isActive) {
-                                Modifier.graphicsLayer { alpha = recedeFrame.badgeAlpha }
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.24f))
                 ) {
-                    ProgressBarThin(
-                        progress = progress,
-                        modifier = Modifier.align(Alignment.BottomCenter)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.94f))
                     )
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(titleTopGap))
-
-        // Dynamic single clean text line below: Title
-        Text(
-            text = item.title,
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = titleFontSize,
-                lineHeight = titleLineHeight,
-                letterSpacing = (-0.01).em,
-                color = TextPrimary,
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = if (recedeFrame.isActive) {
-                val driftPx = with(density) { recedeFrame.metadataOffsetYDpx.dp.toPx() }
-                Modifier.graphicsLayer {
-                    alpha = recedeFrame.metadataAlpha
-                    translationY = driftPx
-                }
-            } else {
-                Modifier
-            }
-        )
     }
 }

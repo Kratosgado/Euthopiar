@@ -24,35 +24,41 @@ class TrimTransparentTransformation : Transformation() {
             input
         }
 
-        val pixels = IntArray(width * height)
-        softwareBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        try {
+            val pixels = IntArray(width * height)
+            softwareBitmap.getPixels(pixels, 0, width, 0, 0, width, height)
 
-        var minX = width
-        var minY = height
-        var maxX = -1
-        var maxY = -1
+            var minX = width
+            var minY = height
+            var maxX = -1
+            var maxY = -1
 
-        for (y in 0 until height) {
-            val offset = y * width
-            for (x in 0 until width) {
-                val alpha = (pixels[offset + x] ushr 24) and 0xFF
-                if (alpha > 15) { // Visible non-transparent pixel
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
+            for (y in 0 until height) {
+                val offset = y * width
+                for (x in 0 until width) {
+                    val alpha = (pixels[offset + x] ushr 24) and 0xFF
+                    if (alpha > 15) { // Visible non-transparent pixel
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
                 }
             }
+
+            // If completely transparent or invalid, return original
+            if (maxX < minX || maxY < minY) return input
+
+            val trimmedW = maxX - minX + 1
+            val trimmedH = maxY - minY + 1
+
+            if (trimmedW == width && trimmedH == height) return input
+
+            return Bitmap.createBitmap(softwareBitmap, minX, minY, trimmedW, trimmedH)
+        } finally {
+            if (softwareBitmap !== input && !softwareBitmap.isRecycled) {
+                softwareBitmap.recycle()
+            }
         }
-
-        // If completely transparent or invalid, return original
-        if (maxX < minX || maxY < minY) return input
-
-        val trimmedW = maxX - minX + 1
-        val trimmedH = maxY - minY + 1
-
-        if (trimmedW == width && trimmedH == height) return input
-
-        return Bitmap.createBitmap(softwareBitmap, minX, minY, trimmedW, trimmedH)
     }
 }

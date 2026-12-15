@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -160,11 +161,6 @@ object SettingsTokens {
 }
 
 /**
- * Checks if the device is low RAM to disable heavy GPU RenderEffects.
- */
-fun isDeviceLowEnd(context: Context): Boolean = context.isLowEndHardware()
-
-/**
  * Universal frosted glass modifier with Haze blur, AMOLED true black, and low-end fallback.
  * Reserves Haze blur exclusively for elevated overlays/bars/popovers and avoids double-painting
  * opaque backgrounds on top of [hazeEffect].
@@ -182,7 +178,7 @@ fun Modifier.settingsGlass(
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val isLowEnd = LocalContext.current.isLowEndHardware()
 
-    val canBlur = uiBlurEnabled && !isLowEnd && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val canBlur = uiBlurEnabled && !isLowEnd && !isAmoled && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fallback = customFill ?: if (isLowEnd) EuthopiarGlassTokens.fallbackFill(isAmoled) else {
         if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd
     }
@@ -308,30 +304,30 @@ fun SettingsScaffold(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(state = settingsAmbientHazeState)
+                    .then(if (!isAmoled) Modifier.hazeSource(state = settingsAmbientHazeState) else Modifier)
                     .background(animatedBgColor)
                     .then(
                         if (!isAmoled) {
-                            Modifier.drawBehind {
+                            Modifier.drawWithCache {
                                 val maxDim = maxOf(size.width, size.height)
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        0.00f to SettingsTokens.HazeIndigoBlob.copy(alpha = 0.14f),
-                                        0.45f to SettingsTokens.HazeIndigoBlob.copy(alpha = 0.07f),
-                                        0.80f to Color.Transparent,
-                                        center = Offset(size.width * 0.88f, size.height * 0.12f),
-                                        radius = maxDim * 0.80f
-                                    )
+                                val topBrush = Brush.radialGradient(
+                                    0.00f to SettingsTokens.HazeIndigoBlob.copy(alpha = 0.14f),
+                                    0.45f to SettingsTokens.HazeIndigoBlob.copy(alpha = 0.07f),
+                                    0.80f to Color.Transparent,
+                                    center = Offset(size.width * 0.88f, size.height * 0.12f),
+                                    radius = maxDim * 0.80f
                                 )
-                                drawRect(
-                                    brush = Brush.radialGradient(
-                                        0.00f to SettingsTokens.HazeTealBlob.copy(alpha = 0.12f),
-                                        0.45f to SettingsTokens.HazeVioletBlob.copy(alpha = 0.06f),
-                                        0.80f to Color.Transparent,
-                                        center = Offset(size.width * 0.12f, size.height * 0.52f),
-                                        radius = maxDim * 0.72f
-                                    )
+                                val midBrush = Brush.radialGradient(
+                                    0.00f to SettingsTokens.HazeTealBlob.copy(alpha = 0.12f),
+                                    0.45f to SettingsTokens.HazeVioletBlob.copy(alpha = 0.06f),
+                                    0.80f to Color.Transparent,
+                                    center = Offset(size.width * 0.12f, size.height * 0.52f),
+                                    radius = maxDim * 0.72f
                                 )
+                                onDrawBehind {
+                                    drawRect(brush = topBrush)
+                                    drawRect(brush = midBrush)
+                                }
                             }
                         } else Modifier
                     )

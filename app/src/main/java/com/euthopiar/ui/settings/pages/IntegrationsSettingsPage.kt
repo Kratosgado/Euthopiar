@@ -575,6 +575,107 @@ fun IntegrationsSettingsPage(
             }
         }
 
+        // Section 4: Movie Recommendations · Google AI Studio (Bring Your Own Key)
+        val geminiVault = remember(context) { com.euthopiar.data.recommender.GeminiKeyVault.getInstance(context) }
+        val geminiApi = remember { com.euthopiar.data.recommender.GeminiApiClient() }
+        val geminiVaultState by geminiVault.vaultState.collectAsState()
+        var showGeminiKeySheet by remember { mutableStateOf(false) }
+        var isGeminiVerifying by remember { mutableStateOf(false) }
+        var isGeminiRefreshing by remember { mutableStateOf(false) }
+        var geminiError by remember { mutableStateOf<String?>(null) }
+        var geminiBanner by remember { mutableStateOf<String?>(null) }
+
+        OpenSettingsSectionHeader(title = "Google AI Studio")
+
+        OpenSettingsRow(
+            title = "API key for recommendations",
+            subtitle = if (geminiVaultState.hasKey) {
+                "${geminiVaultState.maskedKey} · ${geminiVaultState.activeModelLabel}"
+            } else {
+                "Bring your free Google AI Studio key (stored on-device only)"
+            },
+            trailingContent = {
+                SettingsPillButton(
+                    text = if (geminiVaultState.hasKey) "Manage" else "Set up",
+                    onClick = {
+                        geminiError = null
+                        geminiBanner = null
+                        showGeminiKeySheet = true
+                    },
+                    hazeState = hazeState
+                )
+            }
+        )
+
+        if (showGeminiKeySheet) {
+            com.euthopiar.ui.recommender.GeminiKeySetupSheet(
+                vaultState = geminiVaultState,
+                isVerifying = isGeminiVerifying,
+                isRefreshingModels = isGeminiRefreshing,
+                errorMessage = geminiError,
+                statusBanner = geminiBanner,
+                onVerifyAndSave = { rawKey ->
+                    if (!isGeminiVerifying) {
+                        isGeminiVerifying = true
+                        geminiError = null
+                        geminiBanner = null
+                        coroutineScope.launch {
+                            when (val res = geminiApi.verifyKeyAndDiscoverModels(rawKey)) {
+                                is com.euthopiar.data.recommender.KeyVerificationResult.Success -> {
+                                    geminiVault.saveVerifiedConnection(rawKey.trim(), res.models)
+                                    isGeminiVerifying = false
+                                    val hiddenNote = if (res.filteredOutPaidCount > 0) " · paid-only hidden" else ""
+                                    geminiBanner = "Connected · ${res.models.size} working model${if (res.models.size == 1) "" else "s"}$hiddenNote"
+                                }
+                                is com.euthopiar.data.recommender.KeyVerificationResult.Failure -> {
+                                    isGeminiVerifying = false
+                                    geminiError = res.message
+                                }
+                            }
+                        }
+                    }
+                },
+                onRefreshModels = {
+                    if (!isGeminiRefreshing) {
+                        isGeminiRefreshing = true
+                        geminiError = null
+                        coroutineScope.launch {
+                            val key = geminiVault.getDecryptedApiKey()
+                            if (key.isNullOrBlank()) {
+                                isGeminiRefreshing = false
+                                geminiError = "No saved API key found."
+                            } else {
+                                geminiApi.fetchVerifiedWorkingModels(key)
+                                    .onSuccess { models ->
+                                        geminiVault.updateDiscoveredModels(models)
+                                        geminiBanner = "Updated · ${models.size} working model${if (models.size == 1) "" else "s"} verified"
+                                    }
+                                    .onFailure { err ->
+                                        geminiError = err.message ?: "Couldn't refresh models."
+                                    }
+                                isGeminiRefreshing = false
+                            }
+                        }
+                    }
+                },
+                onSelectModel = { modelId ->
+                    coroutineScope.launch { geminiVault.setPreferredModelId(modelId) }
+                },
+                onClearKey = {
+                    coroutineScope.launch {
+                        geminiVault.clearKey()
+                        geminiError = null
+                        geminiBanner = null
+                    }
+                },
+                onClearFeedback = {
+                    geminiError = null
+                    geminiBanner = null
+                },
+                onDismiss = { showGeminiKeySheet = false }
+            )
+        }
+
         if (showNuvioSignInDialog) {
             NuvioSignInDialog(
                 isSigningIn = nuvioSigningIn,

@@ -32,6 +32,7 @@ object EuthopiarIcons {
 
     val Home: NavIconSet by lazy { NavIconSet(homeOutlined, homeFilled) }
     val Search: NavIconSet by lazy { NavIconSet(searchOutlined, searchFilled) }
+    val Discover: NavIconSet by lazy { NavIconSet(discoverOutlined, discoverFilled) }
     val Library: NavIconSet by lazy { NavIconSet(libraryOutlined, libraryFilled) }
     val Profile: NavIconSet by lazy { NavIconSet(profileOutlined, profileFilled) }
 
@@ -84,6 +85,45 @@ object EuthopiarIcons {
                 lensPath()
                 moveTo(15.4f, 15.4f)
                 lineTo(20f, 20f)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- Discover
+    // Monochrome cinema four-point star sparkle + accent mini-sparkle.
+
+    private fun PathBuilder.discoverPrimaryStarPath() {
+        moveTo(11f, 4f)
+        curveTo(11.3f, 8.6f, 13.4f, 10.7f, 18f, 11f)
+        curveTo(13.4f, 11.3f, 11.3f, 13.4f, 11f, 18f)
+        curveTo(10.7f, 13.4f, 8.6f, 11.3f, 4f, 11f)
+        curveTo(8.6f, 10.7f, 10.7f, 8.6f, 11f, 4f)
+        close()
+    }
+
+    private fun PathBuilder.discoverMiniSparkleStroke() {
+        moveTo(18.5f, 15.2f)
+        verticalLineTo(19.8f)
+        moveTo(16.2f, 17.5f)
+        horizontalLineTo(20.8f)
+    }
+
+    private val discoverOutlined by lazy {
+        icon("DiscoverOutlined") {
+            stroked(width = 1.9f) {
+                discoverPrimaryStarPath()
+                discoverMiniSparkleStroke()
+            }
+        }
+    }
+
+    private val discoverFilled by lazy {
+        icon("DiscoverFilled") {
+            solid {
+                discoverPrimaryStarPath()
+            }
+            stroked(width = 1.9f) {
+                discoverMiniSparkleStroke()
             }
         }
     }
@@ -220,6 +260,7 @@ private fun EuthopiarIconsPreview() {
     val sets = listOf(
         EuthopiarIcons.Home,
         EuthopiarIcons.Search,
+        EuthopiarIcons.Discover,
         EuthopiarIcons.Library,
         EuthopiarIcons.Profile,
     )

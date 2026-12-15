@@ -21,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +56,9 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -92,12 +96,13 @@ val LocalLiquidLightState = staticCompositionLocalOf { LiquidLightState() }
 @Composable
 fun rememberLiquidTiltLightState(enabled: Boolean): LiquidLightState {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val defaultDir = remember {
         Offset(EuthopiarLiquidGlassTokens.KeyLightDirX, EuthopiarLiquidGlassTokens.KeyLightDirY)
     }
     val lightState = remember { LiquidLightState(defaultDir) }
 
-    DisposableEffect(context, enabled, defaultDir) {
+    DisposableEffect(context, lifecycleOwner, enabled, defaultDir) {
         if (!enabled) {
             lightState.direction = defaultDir
             return@DisposableEffect onDispose {}
@@ -117,6 +122,7 @@ fun rememberLiquidTiltLightState(enabled: Boolean): LiquidLightState {
         var filteredPitch = 0f
         var lastEmitted = defaultDir
         var lastEmitMs = 0L
+        var isRegistered = false
 
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
@@ -134,7 +140,7 @@ fun rememberLiquidTiltLightState(enabled: Boolean): LiquidLightState {
                 filteredPitch += (rawPitch - filteredPitch) * 0.14f
 
                 val next = EuthopiarLiquidGlassTokens.computeTiltedLightDirection(filteredRoll, filteredPitch)
-                if (abs(next.x - lastEmitted.x) > 0.012f || abs(next.y - lastEmitted.y) > 0.012f) {
+                if (abs(next.x - lastEmitted.x) > 0.020f || abs(next.y - lastEmitted.y) > 0.020f) {
                     lastEmitted = next
                     lastEmitMs = nowMs
                     lightState.direction = next
@@ -144,13 +150,38 @@ fun rememberLiquidTiltLightState(enabled: Boolean): LiquidLightState {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        runCatching {
-            sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        fun registerSensor() {
+            if (!isRegistered) {
+                isRegistered = runCatching {
+                    sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                }.getOrDefault(false)
+            }
         }
 
+        fun unregisterSensor() {
+            if (isRegistered) {
+                isRegistered = false
+                runCatching { sensorManager.unregisterListener(listener) }
+            }
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> registerSensor()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> unregisterSensor()
+                else -> Unit
+            }
+        }
+
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            registerSensor()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            unregisterSensor()
             lightState.direction = defaultDir
-            runCatching { sensorManager.unregisterListener(listener) }
         }
     }
 
@@ -452,7 +483,9 @@ fun Modifier.liquidGlassPressable(
         }
     }
 
-    val isActivePhysics = pressState.isPressed || pressFloat > 0.003f
+    val isActivePhysics by remember(pressState) {
+        derivedStateOf { pressState.isPressed || pressFloat > 0.003f }
+    }
 
     this
         .zIndex(if (isActivePhysics) 12f else 0f)

@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -79,6 +80,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import com.euthopiar.ui.components.AnchoredInWindowGlassPopup
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.euthopiar.R
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.model.MediaType
 import com.euthopiar.ui.components.AppAsyncImage
@@ -118,6 +121,7 @@ import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.SkeletonBase
 import com.euthopiar.ui.theme.TextPrimary
 import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
 import com.euthopiar.ui.theme.isLowEndHardware
 import com.euthopiar.ui.theme.playButtonSpringPress
@@ -193,73 +197,44 @@ fun SearchAmbientHazeBackground(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val reduceMotion = LocalReduceMotion.current
     val isAmoled = LocalAmoledMode.current
-
-    val driftOffset1: Float
-    val driftOffset2: Float
-    if (!reduceMotion && !isAmoled) {
-        val infiniteTransition = rememberInfiniteTransition(label = "ambientHaze")
-        driftOffset1 = infiniteTransition.animateFloat(
-            initialValue = -12f,
-            targetValue = 14f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(21000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "drift1"
-        ).value
-        driftOffset2 = infiniteTransition.animateFloat(
-            initialValue = 10f,
-            targetValue = -12f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(24000, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "drift2"
-        ).value
-    } else {
-        driftOffset1 = 0f
-        driftOffset2 = 0f
-    }
-
     val baseBg = if (isAmoled) EuthopiarColors.AmoledBackground else SearchTokens.BaseBackground
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = hazeState)
+                .then(if (!isAmoled) Modifier.hazeSource(state = hazeState) else Modifier)
                 .background(baseBg)
-                .drawBehind {
+                .then(
                     if (!isAmoled) {
-                        val maxDim = maxOf(size.width, size.height)
-
-                        // Soft Indigo/Blue Haze atmospheric wash near Top-Right (<=14% alpha)
-                        drawRect(
-                            brush = Brush.radialGradient(
+                        Modifier.drawWithCache {
+                            val maxDim = maxOf(size.width, size.height)
+                            val topBrush = Brush.radialGradient(
                                 0.00f to SearchTokens.HazeBlue.copy(alpha = 0.14f),
                                 0.35f to SearchTokens.HazeBlue.copy(alpha = 0.08f),
                                 0.70f to SearchTokens.HazeBlue.copy(alpha = 0.02f),
                                 1.00f to Color.Transparent,
-                                center = Offset(size.width * 0.95f + driftOffset1, size.height * 0.10f + driftOffset2),
+                                center = Offset(size.width * 0.95f, size.height * 0.10f),
                                 radius = maxDim * 1.15f
                             )
-                        )
-
-                        // Soft Rose/Pink Haze atmospheric wash near Lower-Left (<=14% alpha)
-                        drawRect(
-                            brush = Brush.radialGradient(
+                            val bottomBrush = Brush.radialGradient(
                                 0.00f to SearchTokens.HazeRose.copy(alpha = 0.12f),
                                 0.35f to SearchTokens.HazeRose.copy(alpha = 0.06f),
                                 0.70f to SearchTokens.HazeRose.copy(alpha = 0.015f),
                                 1.00f to Color.Transparent,
-                                center = Offset(size.width * 0.05f + driftOffset2, size.height * 0.85f + driftOffset1),
+                                center = Offset(size.width * 0.05f, size.height * 0.85f),
                                 radius = maxDim * 1.05f
                             )
-                        )
+                            onDrawBehind {
+                                drawRect(brush = topBrush)
+                                drawRect(brush = bottomBrush)
+                            }
+                        }
+                    } else {
+                        Modifier
                     }
-                }
+                )
         )
         content()
     }
@@ -372,14 +347,16 @@ fun SearchGlassDropdown(
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
     isTrailing: Boolean = false,
-    isCenter: Boolean = false
+    isCenter: Boolean = false,
+    displayMapper: (String) -> String = { it }
 ) {
     val isFiltered = !selectedValue.isNullOrBlank() &&
             selectedValue != "All" &&
             selectedValue != "All types" &&
             selectedValue != "All genres" &&
             selectedValue != "Any year"
-    val displayLabel = if (isFiltered) selectedValue!! else label
+    val displayLabel = if (isFiltered) displayMapper(selectedValue!!) else label
+    val filterA11yLabel = stringResource(R.string.search_filter_a11y, label, displayLabel)
     val reduceMotion = LocalReduceMotion.current
 
     val chevronAngle by animateFloatAsState(
@@ -409,7 +386,7 @@ fun SearchGlassDropdown(
                 .tvFocusable(shape = ShapeM)
                 .pressable(
                     role = Role.DropdownList,
-                    onClickLabel = "$label filter, currently $displayLabel",
+                    onClickLabel = filterA11yLabel,
                     onClick = onToggleExpand
                 )
                 .padding(horizontal = Dimens.spacing12),
@@ -543,6 +520,8 @@ fun SearchGlassDropdown(
                                 label = "rowAlpha_$index"
                             )
 
+                            val optionLabel = displayMapper(option)
+                            val selectOptionLabel = stringResource(R.string.search_select_option_a11y, optionLabel)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -551,7 +530,7 @@ fun SearchGlassDropdown(
                                     .tvFocusable(shape = ShapeS)
                                     .pressable(
                                         role = Role.RadioButton,
-                                        onClickLabel = "Select $option",
+                                        onClickLabel = selectOptionLabel,
                                         onClick = {
                                             onSelect(option)
                                             onDismiss()
@@ -562,7 +541,7 @@ fun SearchGlassDropdown(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = option,
+                                    text = optionLabel,
                                     style = AppTypography.bodySmall.copy(
                                         fontSize = 13.sp,
                                         fontWeight = if (isChosen) FontWeight.Medium else FontWeight.Normal,
@@ -582,7 +561,7 @@ fun SearchGlassDropdown(
                                     )
                                     Icon(
                                         imageVector = Icons.Outlined.Check,
-                                        contentDescription = "Selected",
+                                        contentDescription = stringResource(R.string.onboarding_selected_desc),
                                         tint = TextPrimary,
                                         modifier = Modifier
                                             .size(Dimens.iconS)
@@ -1173,46 +1152,74 @@ fun SearchGlassToast(
         ),
         modifier = modifier.imePadding()
     ) {
+        val toastShape = RoundedCornerShape(13.dp)
+        val actionShape = RoundedCornerShape(9.dp)
+        val hasAction = actionLabel != null
+
         Box(
             modifier = Modifier
+                .widthIn(min = 148.dp, max = 332.dp)
                 .euthopiarGlassCard(
-                    shape = ShapeCard,
+                    shape = toastShape,
                     hazeState = hazeState,
+                    cornerRadius = 13.dp,
                     useSpecularBrush = true,
                     surfaceRole = GlassSurfaceRole.COMPACT_PILL
                 )
-                .padding(start = Dimens.spacing16, end = Dimens.spacing8, top = Dimens.spacing4, bottom = Dimens.spacing4)
+                .padding(
+                    start = 14.dp,
+                    end = if (hasAction) 6.dp else 14.dp,
+                    top = 4.dp,
+                    bottom = 4.dp
+                )
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = message,
-                    style = AppTypography.bodySmall.copy(fontSize = 13.sp, color = TextPrimary),
+                    style = AppTypography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        lineHeight = 17.sp,
+                        color = EuthopiarColors.TextWhite96
+                    ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .padding(vertical = Dimens.spacing8)
+                        .padding(vertical = 6.dp)
                 )
 
                 if (actionLabel != null) {
                     Box(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
-                            .tvFocusable(shape = ShapeS)
-                            .pressable(
+                            .width(Dimens.HairlineWidth)
+                            .height(16.dp)
+                            .background(EuthopiarColors.HairlineDivider)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(actionShape)
+                            .tvFocusable(shape = actionShape)
+                            .adaptiveGlassPressable(
+                                liquidSwellScale = 1.04f,
+                                frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
                                 role = Role.Button,
                                 onClickLabel = actionLabel,
                                 onClick = onActionClick
                             )
-                            .padding(horizontal = Dimens.spacing8),
+                            .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = actionLabel,
-                            style = AppTypography.labelLarge.copy(fontSize = 13.sp, color = TextPrimary),
+                            style = AppTypography.labelMedium.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = EuthopiarColors.TextWhite96
+                            ),
                             maxLines = 1
                         )
                     }

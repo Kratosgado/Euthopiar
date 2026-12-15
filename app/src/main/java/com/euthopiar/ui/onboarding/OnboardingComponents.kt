@@ -17,14 +17,17 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,12 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.euthopiar.R
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
@@ -61,21 +67,22 @@ import com.euthopiar.ui.theme.EuthopiarRadii
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeM
+import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.pressable
 import dev.chrisbanes.haze.HazeState
 
 /**
  * 1. STEP PROGRESS BAR
- * Three equal segments across the content width, 2 dp tall, 4 dp gap, fully rounded.
+ * Equal segments across the content width, 2 dp tall, 4 dp gap, fully rounded.
  * GPU-scaled via [graphicsLayer] (no fractional layout thrashing) and honors [LocalReduceMotion].
  */
 @Composable
 fun OnboardingProgressBar(
     currentStep: Int,
-    totalSteps: Int = 3,
+    totalSteps: Int = 5,
     modifier: Modifier = Modifier,
 ) {
-    val stepDescription = "Step $currentStep of $totalSteps"
+    val stepDescription = stringResource(R.string.onboarding_step_progress, currentStep, totalSteps)
     val reduceMotion = LocalReduceMotion.current
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
@@ -133,6 +140,7 @@ fun OnboardingTopRow(
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
     isAmoled: Boolean = false,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
@@ -147,6 +155,8 @@ fun OnboardingTopRow(
                 hazeState = hazeState,
                 isAmoled = isAmoled,
             )
+        } else if (leadingContent != null) {
+            leadingContent()
         } else {
             Spacer(modifier = Modifier.size(Dimens.minTouchTarget))
         }
@@ -156,6 +166,74 @@ fun OnboardingTopRow(
             hazeState = hazeState,
             isAmoled = isAmoled,
         )
+    }
+}
+
+/**
+ * Monochrome glass language selector chip used on Page 1 of onboarding.
+ */
+@Composable
+fun OnboardingLanguageChip(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
+    isAmoled: Boolean = false,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val reduceMotion = LocalReduceMotion.current
+
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && !reduceMotion) EuthopiarMotionTokens.PressScaleLarge else 1f,
+        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
+        label = "languageChipScale",
+    )
+    val actionDesc = stringResource(R.string.language_picker_button_desc)
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = actionDesc,
+                onClick = onClick,
+            )
+            .tvFocusable(shape = CircleShape),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier
+                .height(Dimens.spacing32)
+                .onboardingGlassSurface(
+                    shape = CircleShape,
+                    hazeState = hazeState,
+                    isAmoled = isAmoled,
+                )
+                .padding(horizontal = Dimens.spacing12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Language,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(Dimens.iconXS),
+            )
+            Text(
+                text = label,
+                style = AppTypography.labelMedium.copy(color = Color.White),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -179,6 +257,7 @@ fun OnboardingBackButton(
         label = "backPressScale",
     )
 
+    val backLabel = stringResource(R.string.onboarding_back)
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
@@ -190,7 +269,7 @@ fun OnboardingBackButton(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClickLabel = "Back",
+                onClickLabel = backLabel,
                 onClick = onClick,
             )
             .tvFocusable(shape = CircleShape),
@@ -208,7 +287,7 @@ fun OnboardingBackButton(
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = "Back",
+                contentDescription = backLabel,
                 tint = Color.White,
                 modifier = Modifier.size(Dimens.iconM),
             )
@@ -236,6 +315,8 @@ fun OnboardingSkipChip(
         label = "skipPressScale",
     )
 
+    val skipLabel = stringResource(R.string.onboarding_skip)
+    val skipDesc = stringResource(R.string.onboarding_skip_desc)
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
@@ -247,7 +328,7 @@ fun OnboardingSkipChip(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClickLabel = "Skip onboarding",
+                onClickLabel = skipDesc,
                 onClick = onClick,
             )
             .tvFocusable(shape = CircleShape),
@@ -265,7 +346,7 @@ fun OnboardingSkipChip(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Skip",
+                text = skipLabel,
                 style = AppTypography.labelMedium.copy(
                     color = Color.White,
                 ),
@@ -469,6 +550,43 @@ fun <T> OnboardingSegmentedControl(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Shared pinned bottom gradient scrim + centered primary action pill with navigation inset padding.
+ */
+@Composable
+fun OnboardingPinnedBottomBar(
+    buttonText: String,
+    isAmoled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+) {
+    val pageBgColor = if (isAmoled) EuthopiarColors.AmoledBackground else EuthopiarColors.Background
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.4f to pageBgColor.copy(alpha = 0.85f),
+                    1.0f to pageBgColor,
+                ),
+            )
+            .navigationBarsPadding()
+            .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing20, baseEnd = Dimens.spacing20, includeRailClearance = false)
+            .padding(vertical = Dimens.spacing16),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+            OnboardingWhitePillButton(
+                text = buttonText,
+                isLoading = isLoading,
+                onClick = onClick,
+            )
         }
     }
 }

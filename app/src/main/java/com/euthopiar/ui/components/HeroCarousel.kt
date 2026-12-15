@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -81,6 +82,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -106,6 +108,7 @@ import com.euthopiar.core.model.MediaType
 import com.euthopiar.data.local.PlaybackHistoryEntity
 import com.euthopiar.ui.details.PlaybackActionState
 import com.euthopiar.ui.details.PlaybackTargetHelper
+import com.euthopiar.ui.details.localizedLabel
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.EuthopiarColors
@@ -145,8 +148,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val HERO_BACKGROUND_PARALLAX = 0.06f
-private const val HERO_BACKGROUND_BASE_SCALE = 1.08f
+private const val HERO_BACKGROUND_PARALLAX = 0.017f
+private const val HERO_BACKGROUND_BASE_SCALE = 1.035f
 private const val HERO_CONTENT_PARALLAX = 0.18f
 private const val HERO_SWIPE_THRESHOLD_FRACTION = 0.16f
 private const val HERO_SWIPE_VELOCITY_THRESHOLD = 300f
@@ -196,14 +199,14 @@ fun HeroCarousel(
 
     val windowDimensions = rememberWindowDimensions()
 
-    // Responsive carousel height: adapts cleanly between portrait phone, compact landscape phone, tablets, and TVs
+    // Responsive carousel height: generous portrait poster framing while keeping Continue Watching visible on launch
     val carouselHeight = when {
         windowDimensions.isTV -> (configuration.screenHeightDp * 0.60f + 40f).coerceIn(480f, 600f).dp
         windowDimensions.isCompactHeight -> (configuration.screenHeightDp * 0.72f).coerceIn(240f, 320f).dp
-        windowDimensions.isTablet -> (configuration.screenHeightDp * 0.56f).coerceIn(380f, 540f).dp
-        else -> (configuration.screenHeightDp * 0.60f + 40f).coerceIn(480f, 600f).dp
+        windowDimensions.isTablet -> (configuration.screenHeightDp * 0.52f).coerceIn(390f, 500f).dp
+        else -> (configuration.screenHeightDp * 0.56f + 16f).coerceIn(445f, 525f).dp
     }
-    val contentBottomPadding = if (windowDimensions.isCompactHeight) Dimens.spacing12 else Dimens.spacing24
+    val contentBottomPadding = if (windowDimensions.isCompactHeight) 6.dp else 10.dp
     val heroWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val maxStretchPx = with(density) { 180.dp.toPx() }
 
@@ -367,6 +370,8 @@ fun HeroCarousel(
                             item = item,
                             heroWidthPx = heroWidthPx,
                             isCurrentItem = isCurrentItem,
+                            isOffScreen = isOffScreen,
+                            isFeedScrolling = isFeedScrolling,
                             reduceMotion = reduceMotion,
                             scrollOffsetPx = scrollOffsetPx
                         )
@@ -409,7 +414,7 @@ fun HeroCarousel(
                 }
 
                 // ==========================================
-                // Plane 4: Centered Unified Pagination Bar (Part 3 & Part 7)
+                // Plane 4: Vertical Right-Edge Pagination Track
                 // ==========================================
                 if (items.size > 1) {
                     HeroPagination(
@@ -419,8 +424,8 @@ fun HeroCarousel(
                         reduceMotion = reduceMotion,
                         currentPageOffsetFractionProvider = { pagerState.currentPageOffsetFraction },
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = contentBottomPadding)
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 56.dp, bottom = 104.dp, end = 5.dp)
                     )
                 }
             }
@@ -431,9 +436,16 @@ fun HeroCarousel(
         // ==========================================
         if (currentSlideItem != null) {
             val windowDimensions = rememberWindowDimensions()
-            val hudBottomPadding = if (items.size > 1) contentBottomPadding + 22.dp else contentBottomPadding
             val currentPlayback = playbackMap[currentSlideItem.id]
             val isCurrentBookmarked = bookmarkedIds.contains(currentSlideItem.id)
+            val isCurrentResuming = remember(currentSlideItem.id, currentSlideItem.type, currentPlayback) {
+                PlaybackTargetHelper.resolveActionState(currentPlayback, currentSlideItem.type) is PlaybackActionState.Resume
+            }
+            val resumeBottomReserve by animateDpAsState(
+                targetValue = if (isCurrentResuming) 28.dp else 0.dp,
+                animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationMicro),
+                label = "heroResumeRowReserve"
+            )
 
             Box(
                 modifier = Modifier
@@ -467,7 +479,7 @@ fun HeroCarousel(
                             baseStart = windowDimensions.horizontalMargin,
                             baseEnd = windowDimensions.horizontalMargin
                         )
-                        .padding(bottom = hudBottomPadding + Dimens.spacing12 + Dimens.spacing20)
+                        .padding(bottom = contentBottomPadding + resumeBottomReserve)
                 )
             }
         }
@@ -519,8 +531,6 @@ private fun BoxScope.HeroHudContent(
         PlaybackTargetHelper.resolveActionState(playbackHistory, item.type)
     }
 
-    // Clearance above centered pagination: 20dp gap + 2dp segment height
-    val hudBottomPadding = if (itemsCount > 1) contentBottomPadding + 22.dp else contentBottomPadding
     val windowDimensions = rememberWindowDimensions()
 
     Column(
@@ -536,7 +546,7 @@ private fun BoxScope.HeroHudContent(
                 baseStart = windowDimensions.horizontalMargin,
                 baseEnd = windowDimensions.horizontalMargin
             )
-            .padding(bottom = hudBottomPadding)
+            .padding(bottom = contentBottomPadding)
             .graphicsLayer {
                 val scrollExitAlpha = (1f - (scrollOffsetPx() / 320.dp.toPx())).coerceIn(0f, 1f)
                 alpha = scrollExitAlpha
@@ -597,14 +607,14 @@ private fun BoxScope.HeroHudContent(
             }
         }
 
-        // 2. Metadata Chips (wrapping row of small glass chips, missing fields hidden)
+        // 2. Metadata Row (pill-free shadowed inline strip, missing fields hidden)
         Box(
             modifier = Modifier
                 .graphicsLayer {
                     alpha = chipsAlpha
                     translationY = chipsRise
                 }
-                .padding(bottom = Dimens.spacing16)
+                .padding(bottom = Dimens.spacing12)
         ) {
             HeroMetadataChips(
                 year = item.year,
@@ -620,60 +630,54 @@ private fun BoxScope.HeroHudContent(
         // 3. Fixed Spacer matching Stationary Foreground Action Row (delinked so buttons remain steady across slides)
         Spacer(modifier = Modifier.height(Dimens.buttonHeight))
 
-        // 4. Progress Row Slot: Thin 2px Progress Bar + Muted Minutes Left (only for Resume items)
-        Spacer(modifier = Modifier.height(Dimens.spacing12))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(Dimens.spacing20),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            if (actionState is PlaybackActionState.Resume) {
-                Row(
+        // 4. Progress Row Slot: Thin 2px Progress Bar + Muted Minutes Left (only allocated for Resume items)
+        if (actionState is PlaybackActionState.Resume) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .graphicsLayer {
+                        alpha = progressAlpha
+                        translationY = progressRise
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            alpha = progressAlpha
-                            translationY = progressRise
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                        .weight(1f)
+                        .height(Dimens.spacing2)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(Dimens.spacing2)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(Color.White.copy(alpha = 0.18f))
-                    ) {
-                        val clampedProgress = actionState.progress.coerceIn(0f, 1f)
-                        if (clampedProgress > 0f) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(clampedProgress)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(Color.White.copy(alpha = 0.90f))
-                            )
-                        }
+                    val clampedProgress = actionState.progress.coerceIn(0f, 1f)
+                    if (clampedProgress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(clampedProgress)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(Color.White.copy(alpha = 0.90f))
+                        )
                     }
-                    Text(
-                        text = "${actionState.minutesLeft} min left",
-                        style = AppTypography.timeLabel.tabularNumbers().copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = EuthopiarColors.TextWhite72,
-                            shadow = androidx.compose.ui.graphics.Shadow(
-                                color = Color.Black.copy(alpha = 0.40f),
-                                offset = Offset(0f, 1f),
-                                blurRadius = 4f
-                            )
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
+                Text(
+                    text = stringResource(R.string.hero_minutes_left, actionState.minutesLeft),
+                    style = AppTypography.timeLabel.tabularNumbers().copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = EuthopiarColors.TextWhite72,
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = Color.Black.copy(alpha = 0.40f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 4f
+                        )
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -741,6 +745,7 @@ private fun HeroStationaryActionRow(
 
         // Secondary Button: Clear Liquid Glass / Apple Frosted Details Pill
         val detailsContentColor = Color.White
+        val detailsForItemDesc = stringResource(R.string.hero_details_for, item.title)
         Box(
             modifier = Modifier
                 .heightIn(min = Dimens.buttonHeight)
@@ -787,7 +792,7 @@ private fun HeroStationaryActionRow(
                 )
                 Spacer(modifier = Modifier.width(Dimens.spacing8))
                 Text(
-                    text = "Details",
+                    text = stringResource(R.string.hero_details),
                     fontFamily = AppFontFamily,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -806,6 +811,11 @@ private fun HeroStationaryActionRow(
         }
 
         // Watchlist Button: Spherical Liquid Glass / Apple Frosted Droplet
+        val watchlistActionDesc = if (isBookmarked) {
+            stringResource(R.string.hero_watchlist_options_for, item.title)
+        } else {
+            stringResource(R.string.hero_add_watchlist_for, item.title)
+        }
         Box(
             modifier = Modifier
                 .size(Dimens.buttonHeight)
@@ -849,7 +859,11 @@ private fun HeroStationaryActionRow(
                 val activeTint = if (bookmarked) lerp(restTint, Color.White, bookmarkPressProgress * 0.45f) else restTint
                 Icon(
                     imageVector = if (bookmarked) LucideIcons.Check else LucideIcons.Plus,
-                    contentDescription = if (bookmarked) "In watchlist" else "Add to watchlist",
+                    contentDescription = if (bookmarked) {
+                        stringResource(R.string.details_in_watchlist)
+                    } else {
+                        stringResource(R.string.hero_add_to_watchlist)
+                    },
                     tint = activeTint,
                     modifier = Modifier
                         .size(Dimens.iconM)
@@ -867,15 +881,11 @@ private fun HeroStationaryActionRow(
 }
 
 /**
- * Centered carousel pagination segments matching Part 3 & Part 7 specifications:
- * - 2px tall, fully rounded.
- * - Active segment is 28px and 90% white (fills left-to-right over auto-advance).
- * - Inactive segments are 16px and 35% white.
- * - 5px gap.
- * - Smooth 250ms ease-out width and alpha transitions.
- * - Compact sliding window for >8 slides.
- * - Accurate 1-based accessibility descriptions ("Slide X of Y").
- * - Zero layout re-measure passes: widths and fills are rendered on GPU Canvas via drawRoundRect.
+ * Vertical right-edge Hero slide indicator:
+ * - Vertically flowing 2dp-wide segments stacked top-to-bottom (4dp gap, 10dp unselected, 22dp active).
+ * - Compact sliding window of 7 segments when >8 slides.
+ * - Individual crisp dark segment backings for legibility over bright artwork without hazy grey boxes.
+ * - Active segment auto-advance fills top-to-bottom.
  */
 @Composable
 private fun HeroPagination(
@@ -888,67 +898,74 @@ private fun HeroPagination(
 ) {
     if (itemsCount <= 1) return
 
-    val activeIndex = if (itemsCount > 0) {
-        ((currentVirtualPage % itemsCount) + itemsCount) % itemsCount
-    } else 0
-
+    val activeIndex = ((currentVirtualPage % itemsCount) + itemsCount) % itemsCount
     val density = LocalDensity.current
-    val gapPx = with(density) { 5.dp.toPx() }
-    val heightPx = with(density) { 2.dp.toPx() }
-    val selectedWidthPx = with(density) { 28.dp.toPx() }
-    val unselectedSizePx = with(density) { 16.dp.toPx() }
-    val cornerRadius = CornerRadius(heightPx / 2f, heightPx / 2f)
+    val widthPx = with(density) { 2.dp.toPx() }
+    val gapPx = with(density) { 4.dp.toPx() }
+    val selectedHeightPx = with(density) { 22.dp.toPx() }
+    val unselectedHeightPx = with(density) { 10.dp.toPx() }
+    val inflatePx = with(density) { 0.75.dp.toPx() }
+    val backingWidthPx = widthPx + inflatePx * 2f
+    val cornerRadius = CornerRadius(widthPx / 2f, widthPx / 2f)
+    val backingCornerRadius = CornerRadius(backingWidthPx / 2f, backingWidthPx / 2f)
+    val backingColor = Color.Black.copy(alpha = 0.32f)
+    val trackColor = Color.White.copy(alpha = 0.32f)
+    val slideDescription = stringResource(R.string.hero_slide_of_total, activeIndex + 1, itemsCount)
+
+    val trackModifier = modifier
+        .wrapContentHeight()
+        .padding(horizontal = 2.dp, vertical = 4.dp)
 
     if (itemsCount <= 8) {
-        val dotWidths = remember(itemsCount) { FloatArray(itemsCount) }
+        val dotHeights = remember(itemsCount) { FloatArray(itemsCount) }
         val dotAlphas = remember(itemsCount) { FloatArray(itemsCount) }
+        val trackHeightDp = ((itemsCount - 1) * 14 + 22).dp
+
         Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(24.dp),
+            modifier = trackModifier,
             contentAlignment = Alignment.Center
         ) {
             Canvas(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
+                    .width(2.dp)
+                    .height(trackHeightDp)
                     .semantics {
-                        contentDescription = "Slide ${activeIndex + 1} of $itemsCount"
+                        contentDescription = slideDescription
                     }
             ) {
                 val offsetFraction = currentPageOffsetFractionProvider().coerceIn(-1f, 1f)
                 val continuousPage = ((activeIndex.toFloat() + offsetFraction) % itemsCount + itemsCount) % itemsCount
-                var totalWidthPx = (itemsCount - 1) * gapPx
-
-
-
-
+                var totalHeightPx = (itemsCount - 1) * gapPx
 
                 for (index in 0 until itemsCount) {
-
                     val rawDiff = kotlin.math.abs(index.toFloat() - continuousPage)
                     val dist = minOf(rawDiff, itemsCount.toFloat() - rawDiff)
                     val sel = (1f - dist).coerceIn(0f, 1f)
-                    val dotWidthPx = unselectedSizePx + (selectedWidthPx - unselectedSizePx) * sel
-                    val dotAlpha = 0.22f + (0.90f - 0.22f) * sel
-                    dotWidths[index] = dotWidthPx
+                    val segHeightPx = unselectedHeightPx + (selectedHeightPx - unselectedHeightPx) * sel
+                    val dotAlpha = 0.32f + (0.95f - 0.32f) * sel
+                    dotHeights[index] = segHeightPx
                     dotAlphas[index] = dotAlpha
-                    totalWidthPx += dotWidthPx
+                    totalHeightPx += segHeightPx
                 }
 
-                var startX = (size.width - totalWidthPx) / 2f
+                var startY = (size.height - totalHeightPx) / 2f
 
                 for (index in 0 until itemsCount) {
-
-                    val segWidthPx = dotWidths[index]
+                    val segHeightPx = dotHeights[index]
                     val dotAlpha = dotAlphas[index]
                     val isActive = index == activeIndex
 
-                    // Background segment pill
                     drawRoundRect(
-                        color = Color.White.copy(alpha = if (isActive) 0.35f else dotAlpha.coerceAtMost(0.35f)),
-                        topLeft = Offset(startX, 0f),
-                        size = Size(segWidthPx, heightPx),
+                        color = backingColor,
+                        topLeft = Offset(-inflatePx, startY - inflatePx),
+                        size = Size(backingWidthPx, segHeightPx + inflatePx * 2f),
+                        cornerRadius = backingCornerRadius
+                    )
+
+                    drawRoundRect(
+                        color = trackColor,
+                        topLeft = Offset(0f, startY),
+                        size = Size(widthPx, segHeightPx),
                         cornerRadius = cornerRadius
                     )
 
@@ -957,91 +974,106 @@ private fun HeroPagination(
                         if (fraction > 0f) {
                             drawRoundRect(
                                 color = Color.White.copy(alpha = dotAlpha),
-                                topLeft = Offset(startX, 0f),
-                                size = Size(segWidthPx * fraction, heightPx),
+                                topLeft = Offset(0f, startY),
+                                size = Size(widthPx, segHeightPx * fraction),
                                 cornerRadius = cornerRadius
                             )
                         }
                     }
 
-                    startX += segWidthPx + gapPx
+                    startY += segHeightPx + gapPx
                 }
             }
         }
     } else {
-        // Compact sliding window for >8 slides
         val maxVisible = 7
         val windowStart = (activeIndex - maxVisible / 2).coerceIn(0, itemsCount - maxVisible)
-
-        val slotData = (0 until maxVisible).map { slot ->
+        val heightsPx = remember(maxVisible) { FloatArray(maxVisible) }
+        val slotAlphas = remember(maxVisible) { FloatArray(maxVisible) }
+        val slotActive = remember(maxVisible) { BooleanArray(maxVisible) }
+        val slotStates = (0 until maxVisible).map { slot ->
             val slideIndex = windowStart + slot
             val isActive = slideIndex == activeIndex
             val isEdge = (slot == 0 && windowStart > 0) || (slot == maxVisible - 1 && windowStart + maxVisible < itemsCount)
-            val targetWidth = when {
-                isActive -> 28.dp
-                isEdge -> 8.dp
-                else -> 16.dp
+            val targetHeight = when {
+                isActive -> 22.dp
+                isEdge -> 6.dp
+                else -> 10.dp
             }
-            val targetAlpha = if (isActive) 0.90f else 0.35f
-            val animWidth by animateDpAsState(
-                targetValue = targetWidth,
+            val targetAlpha = if (isActive) 0.95f else 0.32f
+            val animHeight by animateDpAsState(
+                targetValue = targetHeight,
                 animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationEnter, easing = Motion.EaseOutQuint),
-                label = "compactPaginationWidth_$slot"
+                label = "compactPaginationHeight_$slot"
             )
             val animAlpha by animateFloatAsState(
                 targetValue = targetAlpha,
                 animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationEnter, easing = Motion.EaseOutQuint),
                 label = "compactPaginationAlpha_$slot"
             )
-            Triple(animWidth, animAlpha, isActive)
+            Triple(animHeight, animAlpha, isActive)
         }
+        val trackHeightDp = ((maxVisible - 1) * 14 + 22).dp
 
         Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .height(24.dp),
+            modifier = trackModifier,
             contentAlignment = Alignment.Center
         ) {
             Canvas(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
+                    .width(2.dp)
+                    .height(trackHeightDp)
                     .semantics {
-                        contentDescription = "Slide ${activeIndex + 1} of $itemsCount"
+                        contentDescription = slideDescription
                     }
             ) {
-            val widthsPx = slotData.map { with(density) { it.first.toPx() } }
-            val totalWidthPx = widthsPx.sum() + (maxVisible - 1) * gapPx
-            var startX = (size.width - totalWidthPx) / 2f
-
-            for (slot in 0 until maxVisible) {
-                val segWidthPx = widthsPx[slot]
-                val (_, alpha, isActive) = slotData[slot]
-
-                drawRoundRect(
-                    color = Color.White.copy(alpha = if (isActive) 0.35f else alpha),
-                    topLeft = Offset(startX, 0f),
-                    size = Size(segWidthPx, heightPx),
-                    cornerRadius = cornerRadius
-                )
-
-                if (isActive) {
-                    val fraction = if (!reduceMotion) progressProvider().coerceIn(0f, 1f) else 1f
-                    if (fraction > 0f) {
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = alpha),
-                            topLeft = Offset(startX, 0f),
-                            size = Size(segWidthPx * fraction, heightPx),
-                            cornerRadius = cornerRadius
-                        )
-                    }
+                var totalHeightPx = (maxVisible - 1) * gapPx
+                for (slot in 0 until maxVisible) {
+                    val item = slotStates[slot]
+                    val hPx = with(density) { item.first.toPx() }
+                    heightsPx[slot] = hPx
+                    slotAlphas[slot] = item.second
+                    slotActive[slot] = item.third
+                    totalHeightPx += hPx
                 }
+                var startY = (size.height - totalHeightPx) / 2f
 
-                startX += segWidthPx + gapPx
+                for (slot in 0 until maxVisible) {
+                    val segHeightPx = heightsPx[slot]
+                    val alpha = slotAlphas[slot]
+                    val isActive = slotActive[slot]
+
+                    drawRoundRect(
+                        color = backingColor,
+                        topLeft = Offset(-inflatePx, startY - inflatePx),
+                        size = Size(backingWidthPx, segHeightPx + inflatePx * 2f),
+                        cornerRadius = backingCornerRadius
+                    )
+
+                    drawRoundRect(
+                        color = trackColor,
+                        topLeft = Offset(0f, startY),
+                        size = Size(widthPx, segHeightPx),
+                        cornerRadius = cornerRadius
+                    )
+
+                    if (isActive) {
+                        val fraction = if (!reduceMotion) progressProvider().coerceIn(0f, 1f) else 1f
+                        if (fraction > 0f) {
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = alpha),
+                                topLeft = Offset(0f, startY),
+                                size = Size(widthPx, segHeightPx * fraction),
+                                cornerRadius = cornerRadius
+                            )
+                        }
+                    }
+
+                    startY += segHeightPx + gapPx
+                }
             }
         }
     }
-}
 }
 
 @Composable
@@ -1080,7 +1112,7 @@ private fun androidx.compose.foundation.layout.BoxScope.HeroScrimsOverlay(
     val hudScrimStops = remember(baseBg) {
         calculateHudScrimColorStops(baseBg)
     }
-    val hudScrimHeight = (carouselHeight * 0.58f).coerceAtLeast(300.dp)
+    val hudScrimHeight = (carouselHeight * 0.55f).coerceIn(210.dp, 320.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1135,6 +1167,8 @@ private fun HeroBackdropLayer(
     item: MediaItem,
     heroWidthPx: Float,
     isCurrentItem: Boolean,
+    isOffScreen: Boolean,
+    isFeedScrolling: () -> Boolean,
     reduceMotion: Boolean,
     scrollOffsetPx: () -> Float,
 ) {
@@ -1160,8 +1194,8 @@ private fun HeroBackdropLayer(
         }
     }
 
-    // Settling scale on slide change: settles from 104% (1.04f) down to 100% (1.00f)
-    val settleScaleAnim = remember(layer.page) { Animatable(if (reduceMotion) 1.0f else 1.04f) }
+    // Settling scale on slide change: settles from 102% (1.02f) down to 100% (1.00f)
+    val settleScaleAnim = remember(layer.page) { Animatable(if (reduceMotion) 1.0f else 1.02f) }
     LaunchedEffect(layer.page, isCurrentItem, reduceMotion) {
         if (isCurrentItem && !reduceMotion) {
             settleScaleAnim.animateTo(
@@ -1171,17 +1205,23 @@ private fun HeroBackdropLayer(
         }
     }
 
-    // Ken Burns subtle cinematic zoom in: starts at 1.0f and gently drifts forward
+    // Ken Burns subtle cinematic zoom in: pauses when scrolled offscreen, while feed is scrolling, or backgrounded
     val kenBurnsScale = remember(layer.page) { Animatable(1.0f) }
-    LaunchedEffect(layer.page, isCurrentItem, reduceMotion) {
-        if (isCurrentItem && !reduceMotion) {
-            kenBurnsScale.animateTo(
-                targetValue = 1.055f,
-                animationSpec = tween(
-                    durationMillis = 9600,
-                    easing = LinearEasing
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(layer.page, isCurrentItem, isOffScreen, reduceMotion, lifecycleOwner) {
+        if (isCurrentItem && !isOffScreen && !reduceMotion) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { isFeedScrolling() }.first { !it }
+                val remaining = ((1.024f - kenBurnsScale.value) / 0.024f).coerceIn(0f, 1f)
+                val durationMs = (9600f * remaining).roundToInt().coerceAtLeast(1)
+                kenBurnsScale.animateTo(
+                    targetValue = 1.024f,
+                    animationSpec = tween(
+                        durationMillis = durationMs,
+                        easing = LinearEasing
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -1230,7 +1270,7 @@ private fun HeroBackdropLayer(
             model = imageRequest,
             contentDescription = item.title,
             contentScale = ContentScale.Crop,
-            alignment = if (isLandscapeOrLarge) Alignment.Center else Alignment.TopCenter,
+            alignment = if (isLandscapeOrLarge) Alignment.Center else androidx.compose.ui.BiasAlignment(0f, -0.58f),
             onError = { isImageError = true },
             modifier = Modifier
                 .fillMaxSize()

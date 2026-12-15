@@ -4,6 +4,14 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.euthopiar.data.preferences.PreferencesRepository
+import com.euthopiar.ui.player.subtitles.CaptionAnimationStyle
+import com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle
+import com.euthopiar.ui.player.subtitles.CaptionEdgeStyle
+import com.euthopiar.ui.player.subtitles.CaptionFontStyle
+import com.euthopiar.ui.player.subtitles.CaptionHorizontalAlign
+import com.euthopiar.ui.player.subtitles.CaptionStyleConfig
+import com.euthopiar.ui.player.subtitles.CaptionVerticalPosition
+import com.euthopiar.ui.player.subtitles.SubtitlePreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +59,9 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
 
     private val _subtitleOutline = MutableStateFlow(true)
     val subtitleOutline: StateFlow<Boolean> = _subtitleOutline.asStateFlow()
+
+    private val _captionStyle = MutableStateFlow(CaptionStyleConfig())
+    val captionStyle: StateFlow<CaptionStyleConfig> = _captionStyle.asStateFlow()
 
     private val _externalSubtitlesEnabled = MutableStateFlow(true)
     val externalSubtitlesEnabled: StateFlow<Boolean> = _externalSubtitlesEnabled.asStateFlow()
@@ -110,10 +121,15 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
         viewModelScope.launch { prefs.skipOutroDurationSeconds.collect { _skipOutroDuration.value = it } }
         viewModelScope.launch { prefs.countdownNextEpisodeSeconds.collect { _countdownDuration.value = it } }
         viewModelScope.launch { prefs.seekIntervalSeconds.collect { _seekInterval.value = it } }
-        viewModelScope.launch { prefs.subtitleSizeSp.collect { _subtitleSize.value = it } }
-        viewModelScope.launch { prefs.subtitleBackgroundEnabled.collect { _subtitleBgEnabled.value = it } }
-        viewModelScope.launch { prefs.subtitleColor.collect { _subtitleColor.value = it } }
-        viewModelScope.launch { prefs.subtitleOutline.collect { _subtitleOutline.value = it } }
+        viewModelScope.launch {
+            prefs.captionStyleConfig.collect { config ->
+                _captionStyle.value = config
+                _subtitleSize.value = config.safeFontSizeSp
+                _subtitleBgEnabled.value = config.backgroundEnabled
+                _subtitleColor.value = config.color
+                _subtitleOutline.value = config.outlineEnabled
+            }
+        }
         viewModelScope.launch { prefs.externalSubtitlesEnabled.collect { _externalSubtitlesEnabled.value = it } }
         viewModelScope.launch { prefs.playbackBufferSizeMb.collect { _bufferSizeMb.value = it } }
         viewModelScope.launch { prefs.hardwareAccelerationEnabled.collect { _hardwareAcceleration.value = it } }
@@ -162,23 +178,100 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun setSubtitleSize(sizeSp: Int) {
-        _subtitleSize.value = sizeSp
-        viewModelScope.launch { prefs.setSubtitleSizeSp(sizeSp) }
+        val clamped = sizeSp.coerceIn(CaptionStyleConfig.MIN_FONT_SIZE_SP, CaptionStyleConfig.MAX_FONT_SIZE_SP)
+        _subtitleSize.value = clamped
+        _captionStyle.value = _captionStyle.value.copy(fontSizeSp = clamped)
+        viewModelScope.launch { prefs.setSubtitleSizeSp(clamped) }
     }
 
     fun setSubtitleBgEnabled(enabled: Boolean) {
         _subtitleBgEnabled.value = enabled
+        val nextBg = if (enabled) {
+            if (_captionStyle.value.backgroundStyle == CaptionBackgroundStyle.NONE) CaptionBackgroundStyle.SOFT_PILL
+            else _captionStyle.value.backgroundStyle
+        } else {
+            CaptionBackgroundStyle.NONE
+        }
+        _captionStyle.value = _captionStyle.value.copy(backgroundStyle = nextBg)
         viewModelScope.launch { prefs.setSubtitleBackgroundEnabled(enabled) }
     }
 
     fun setSubtitleColor(color: String) {
-        _subtitleColor.value = color
-        viewModelScope.launch { prefs.setSubtitleColor(color) }
+        val clean = color.trim().uppercase()
+        _subtitleColor.value = clean
+        _captionStyle.value = _captionStyle.value.copy(color = clean)
+        viewModelScope.launch { prefs.setSubtitleColor(clean) }
     }
 
     fun setSubtitleOutline(enabled: Boolean) {
         _subtitleOutline.value = enabled
+        val nextEdge = if (enabled) {
+            if (_captionStyle.value.edgeStyle == CaptionEdgeStyle.NONE) CaptionEdgeStyle.DROP_SHADOW
+            else _captionStyle.value.edgeStyle
+        } else {
+            CaptionEdgeStyle.NONE
+        }
+        _captionStyle.value = _captionStyle.value.copy(edgeStyle = nextEdge)
         viewModelScope.launch { prefs.setSubtitleOutline(enabled) }
+    }
+
+    fun applyCaptionPreset(preset: SubtitlePreset) {
+        val updated = preset.toConfigPreservingPlacement(_captionStyle.value)
+        _captionStyle.value = updated
+        _subtitleSize.value = updated.safeFontSizeSp
+        _subtitleColor.value = updated.color
+        _subtitleBgEnabled.value = updated.backgroundEnabled
+        _subtitleOutline.value = updated.outlineEnabled
+        viewModelScope.launch { prefs.applyCaptionPreset(preset) }
+    }
+
+    fun setCaptionFontStyle(style: CaptionFontStyle) {
+        _captionStyle.value = _captionStyle.value.copy(fontStyle = style)
+        viewModelScope.launch { prefs.setCaptionFontStyle(style) }
+    }
+
+    fun setCaptionBold(bold: Boolean) {
+        _captionStyle.value = _captionStyle.value.copy(isBold = bold)
+        viewModelScope.launch { prefs.setCaptionBold(bold) }
+    }
+
+    fun setCaptionEdgeStyle(style: CaptionEdgeStyle) {
+        _captionStyle.value = _captionStyle.value.copy(edgeStyle = style)
+        _subtitleOutline.value = style != CaptionEdgeStyle.NONE
+        viewModelScope.launch { prefs.setCaptionEdgeStyle(style) }
+    }
+
+    fun setCaptionBackgroundStyle(style: CaptionBackgroundStyle) {
+        _captionStyle.value = _captionStyle.value.copy(backgroundStyle = style)
+        _subtitleBgEnabled.value = style != CaptionBackgroundStyle.NONE
+        viewModelScope.launch { prefs.setCaptionBackgroundStyle(style) }
+    }
+
+    fun setCaptionBackgroundOpacity(opacityPercent: Int) {
+        val clamped = opacityPercent.coerceIn(0, 100)
+        _captionStyle.value = _captionStyle.value.copy(backgroundOpacityPercent = clamped)
+        viewModelScope.launch { prefs.setCaptionBackgroundOpacity(clamped) }
+    }
+
+    fun setCaptionAnimationStyle(style: CaptionAnimationStyle) {
+        _captionStyle.value = _captionStyle.value.copy(animationStyle = style)
+        viewModelScope.launch { prefs.setCaptionAnimationStyle(style) }
+    }
+
+    fun setCaptionVerticalPosition(position: CaptionVerticalPosition) {
+        _captionStyle.value = _captionStyle.value.copy(verticalPosition = position)
+        viewModelScope.launch { prefs.setCaptionVerticalPosition(position) }
+    }
+
+    fun setCaptionHorizontalAlign(align: CaptionHorizontalAlign) {
+        _captionStyle.value = _captionStyle.value.copy(horizontalAlign = align)
+        viewModelScope.launch { prefs.setCaptionHorizontalAlign(align) }
+    }
+
+    fun setCaptionVerticalOffsetPercent(offsetPercent: Int) {
+        val clamped = offsetPercent.coerceIn(0, CaptionStyleConfig.MAX_VERTICAL_OFFSET_PERCENT)
+        _captionStyle.value = _captionStyle.value.copy(verticalOffsetPercent = clamped)
+        viewModelScope.launch { prefs.setCaptionVerticalOffsetPercent(clamped) }
     }
 
     fun setExternalSubtitlesEnabled(enabled: Boolean) {
@@ -218,10 +311,13 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
         setSkipIntroDuration(85)
         setSkipOutroDuration(90)
         setCountdownDuration(10)
-        setSubtitleSize(18)
-        setSubtitleColor("WHITE")
-        setSubtitleBgEnabled(true)
-        setSubtitleOutline(true)
+        val def = CaptionStyleConfig()
+        _captionStyle.value = def
+        _subtitleSize.value = def.safeFontSizeSp
+        _subtitleColor.value = def.color
+        _subtitleBgEnabled.value = def.backgroundEnabled
+        _subtitleOutline.value = def.outlineEnabled
+        viewModelScope.launch { prefs.resetCaptionStyleDefaults() }
         setExternalSubtitlesEnabled(true)
     }
 }

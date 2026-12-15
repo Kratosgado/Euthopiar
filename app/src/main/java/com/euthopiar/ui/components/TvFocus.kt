@@ -14,13 +14,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.theme.LocalWindowDimensions
 import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.TextPrimary
 
@@ -31,6 +34,7 @@ import com.euthopiar.ui.theme.TextPrimary
  * - Respects LocalReduceMotion
  * - Crisp 2dp focus ring when focused (zero glow shadow slop)
  * - Full D-pad Center / Enter click event forwarding
+ * - Zero overhead on touch-mode phones/tablets: short-circuits immediately unless on TV or keyboard/D-pad input.
  */
 fun Modifier.tvFocusable(
     shape: Shape = ShapeS,
@@ -39,6 +43,9 @@ fun Modifier.tvFocusable(
     enabled: Boolean = true,
     focusedBorderColor: Color = TextPrimary
 ): Modifier = composed {
+    if (!LocalWindowDimensions.current.isTV && LocalInputModeManager.current.inputMode == InputMode.Touch) {
+        return@composed this
+    }
     var isFocused by remember { mutableStateOf(false) }
     val reduceMotion = LocalReduceMotion.current
 

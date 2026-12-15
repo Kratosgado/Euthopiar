@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.euthopiar.R
 import com.euthopiar.core.model.MediaType
 import com.euthopiar.data.local.PlaybackHistoryEntity
 import com.euthopiar.download.DownloadItem
@@ -174,16 +176,18 @@ fun SavedWallTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val sortPairs = LibrarySortOrder.entries.map { it to stringResource(it.labelRes) }
+                    val selectedSortLabel = sortPairs.firstOrNull { it.first == sortOrder }?.second ?: sortOrder.label
                     LibraryGlassDropdown(
-                        selectedLabel = sortOrder.label,
-                        options = LibrarySortOrder.entries.map { it.label },
+                        selectedLabel = selectedSortLabel,
+                        options = sortPairs.map { it.second },
                         onSelect = { label ->
-                            LibrarySortOrder.entries.firstOrNull { it.label == label }?.let(onSelectSortOrder)
+                            sortPairs.firstOrNull { it.second == label }?.first?.let(onSelectSortOrder)
                         },
                         isExpanded = showSortMenu,
                         onToggleExpand = { showSortMenu = !showSortMenu },
                         onDismiss = { showSortMenu = false },
-                        hazeState = hazeState
+                        hazeState = null
                     )
 
                     Row(
@@ -198,7 +202,7 @@ fun SavedWallTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Offline only",
+                            text = stringResource(R.string.library_offline_only),
                             style = TextStyle(
                                 fontFamily = AppFontFamily,
                                 fontWeight = FontWeight.Normal,
@@ -223,10 +227,10 @@ fun SavedWallTab(
                 span = { GridItemSpan(maxLineSpan) }
             ) {
                 val filterCategories = listOf(
-                    LibraryFilter.ALL to "All",
-                    LibraryFilter.WATCHLIST to "Watchlist",
-                    LibraryFilter.FAVORITES to "Favorites",
-                    LibraryFilter.COMPLETED to "Completed"
+                    LibraryFilter.ALL to stringResource(R.string.library_filter_all),
+                    LibraryFilter.WATCHLIST to stringResource(R.string.library_filter_watchlist),
+                    LibraryFilter.FAVORITES to stringResource(R.string.library_filter_favorites),
+                    LibraryFilter.COMPLETED to stringResource(R.string.library_filter_completed)
                 )
                 Row(
                     modifier = Modifier
@@ -342,14 +346,14 @@ fun SavedWallTab(
                     Spacer(modifier = Modifier.height(Dimens.spacing16))
 
                     Text(
-                        text = "No saved titles are downloaded",
+                        text = stringResource(R.string.library_empty_offline_title),
                         style = LibraryTypography.title15,
                         color = LibraryColors.TextWhite,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(Dimens.spacing8))
                     Text(
-                        text = "Turn off Offline only to view all saved titles.",
+                        text = stringResource(R.string.library_empty_offline_subtitle),
                         style = LibraryTypography.metadata11,
                         color = EuthopiarColors.TextWhite54,
                         textAlign = TextAlign.Center
@@ -362,10 +366,22 @@ fun SavedWallTab(
                 span = { GridItemSpan(maxLineSpan) }
             ) {
                 val (emptyTitle, emptySubtitle) = when (selectedFilter) {
-                    LibraryFilter.WATCHLIST -> "Nothing in your watchlist" to "Add movies and series to watch later."
-                    LibraryFilter.FAVORITES -> "No favorites yet" to "Mark titles as favorites to find them quickly."
-                    LibraryFilter.COMPLETED -> "No completed titles" to "Titles you finish watching appear here."
-                    else -> "Your library is empty" to "Save movies and series to build your collection."
+                    LibraryFilter.WATCHLIST -> {
+                        stringResource(R.string.library_empty_watchlist_title) to
+                            stringResource(R.string.library_empty_watchlist_subtitle)
+                    }
+                    LibraryFilter.FAVORITES -> {
+                        stringResource(R.string.library_empty_favorites_title) to
+                            stringResource(R.string.library_empty_favorites_subtitle)
+                    }
+                    LibraryFilter.COMPLETED -> {
+                        stringResource(R.string.library_empty_completed_title) to
+                            stringResource(R.string.library_empty_completed_subtitle)
+                    }
+                    else -> {
+                        stringResource(R.string.library_empty_saved_title) to
+                            stringResource(R.string.library_empty_saved_subtitle)
+                    }
                 }
                 Column(
                     modifier = Modifier
@@ -402,7 +418,7 @@ fun SavedWallTab(
                     if (onExploreClick != null && selectedFilter == LibraryFilter.ALL) {
                         Spacer(modifier = Modifier.height(Dimens.spacing20))
                         LibraryGlassPill(
-                            text = "Explore titles",
+                            text = stringResource(R.string.library_explore_titles),
                             onClick = onExploreClick,
                             hazeState = hazeState
                         )
@@ -587,6 +603,7 @@ private fun StaggeredPosterItem(
 
             Spacer(modifier = Modifier.height(Dimens.spacing2))
 
+            val movieTypeLabel = stringResource(R.string.library_type_movie)
             val subline = buildString {
                 if (item.mediaType == MediaType.TV_SERIES) {
                     val s = item.seasonNumber ?: 1
@@ -597,7 +614,7 @@ private fun StaggeredPosterItem(
                         append(" · $pct%")
                     }
                 } else {
-                    append("Movie")
+                    append(movieTypeLabel)
                     if (item.year != null) {
                         append(" · ${item.year}")
                     }

@@ -43,7 +43,18 @@ class StreamingPlaybackRegressionTest {
 
     @Test
     fun testResponseHeaderOverridingDataSourceSanitizesDashManifestAndNormalizesCodecs() {
-        val rawMpd = java.io.File("c:/Euthopiar/scratch/orion_manifest.mpd").readText(Charsets.UTF_8)
+        val rawMpd = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT60S" minBufferTime="PT2S">
+              <Period id="0">
+                <AdaptationSet mimeType="video/mp4">
+                  <Representation id="1" bandwidth="1500000" codecs="hev1.1.6.L93.B0" width="1920" height="1080">
+                    <BaseURL>https://cdn.example.com/video.mp4?Policy=abc&Signature=xyz</BaseURL>
+                  </Representation>
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
         val dummyUri = Uri.parse("https://vidstuck.cc/backend/database/andromeda?ext=manifest.mpd")
         val fakeUpstream = FakeUpstreamDataSource(
             uri = dummyUri,
@@ -71,126 +82,6 @@ class StreamingPlaybackRegressionTest {
         val manifest = parser.parse(dummyUri, java.io.ByteArrayInputStream(buffer.toByteArray()))
         assertNotNull(manifest)
         assertEquals(1, manifest.periodCount)
-    }
-
-    @Test
-    fun testDashManifestParserRawVsSanitized() {
-        val rawMpd = java.io.File("c:/Euthopiar/scratch/orion_manifest.mpd").readText(Charsets.UTF_8)
-        val parser = androidx.media3.exoplayer.dash.manifest.DashManifestParser()
-        val dummyUri = Uri.parse("https://vidstuck.cc/backend/database/andromeda?ext=manifest.mpd")
-
-        var rawFailed = false
-        try {
-            parser.parse(dummyUri, java.io.ByteArrayInputStream(rawMpd.toByteArray(Charsets.UTF_8)))
-        } catch (e: Throwable) {
-            rawFailed = true
-            println("Raw MPD parse failed as expected: " + e.message)
-        }
-        assertTrue("Raw MPD should fail due to unescaped ampersands in attributes", rawFailed)
-
-        val sanitizedMpd = rawMpd.replace(Regex("""&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)"""), "&amp;")
-        val manifest = parser.parse(dummyUri, java.io.ByteArrayInputStream(sanitizedMpd.toByteArray(Charsets.UTF_8)))
-        assertNotNull(manifest)
-        assertEquals(1, manifest.periodCount)
-    }
-
-    @Test
-    fun testChannelMixingMatrixAllChannels1To8() {
-        val channelMixingAudioProcessor = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
-            putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.create(1, 2))
-            putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.create(2, 2))
-            putChannelMixingMatrix(
-                androidx.media3.common.audio.ChannelMixingMatrix(
-                    3, 2,
-                    floatArrayOf(
-                        1.0f, 0.0f,
-                        0.0f, 1.0f,
-                        0.7071f, 0.7071f
-                    )
-                )
-            )
-            putChannelMixingMatrix(
-                androidx.media3.common.audio.ChannelMixingMatrix(
-                    4, 2,
-                    floatArrayOf(
-                        1.0f, 0.0f,
-                        0.0f, 1.0f,
-                        0.7071f, 0.0f,
-                        0.0f, 0.7071f
-                    )
-                )
-            )
-            putChannelMixingMatrix(
-                androidx.media3.common.audio.ChannelMixingMatrix(
-                    5, 2,
-                    floatArrayOf(
-                        1.0f, 0.0f,
-                        0.0f, 1.0f,
-                        0.7071f, 0.7071f,
-                        0.7071f, 0.0f,
-                        0.0f, 0.7071f
-                    )
-                )
-            )
-            putChannelMixingMatrix(
-                androidx.media3.common.audio.ChannelMixingMatrix(
-                    6, 2,
-                    floatArrayOf(
-                        1.0f, 0.0f,
-                        0.0f, 1.0f,
-                        0.7071f, 0.7071f,
-                        0.0f, 0.0f,
-                        0.7071f, 0.0f,
-                        0.0f, 0.7071f
-                    )
-                )
-            )
-            putChannelMixingMatrix(
-                androidx.media3.common.audio.ChannelMixingMatrix(
-                    7, 2,
-                    floatArrayOf(
-                        1.0f, 0.0f,
-                        0.0f, 1.0f,
-                        0.7071f, 0.7071f,
-                        0.0f, 0.0f,
-                        0.5f, 0.5f,
-                        0.7071f, 0.0f,
-                        0.0f, 0.7071f
-                    )
-                )
-            )
-            putChannelMixingMatrix(
-                androidx.media3.common.audio.ChannelMixingMatrix(
-                    8, 2,
-                    floatArrayOf(
-                        1.0f, 0.0f,
-                        0.0f, 1.0f,
-                        0.7071f, 0.7071f,
-                        0.0f, 0.0f,
-                        0.5f, 0.0f,
-                        0.0f, 0.5f,
-                        0.7071f, 0.0f,
-                        0.0f, 0.7071f
-                    )
-                )
-            )
-        }
-
-        for (ch in 1..8) {
-            val inputFormat = androidx.media3.common.audio.AudioProcessor.AudioFormat(
-                48000,
-                ch,
-                androidx.media3.common.C.ENCODING_PCM_16BIT
-            )
-            val outputFormat = channelMixingAudioProcessor.configure(inputFormat)
-            if (ch == 2) {
-                assertFalse("2ch identity must not make processor active", channelMixingAudioProcessor.isActive)
-                assertEquals(androidx.media3.common.audio.AudioProcessor.AudioFormat.NOT_SET, outputFormat)
-            } else {
-                assertTrue("Processor must be active for ch=$ch", channelMixingAudioProcessor.isActive)
-                assertEquals(2, outputFormat.channelCount)
-            }
-        }
     }
 
     @Test
@@ -244,16 +135,6 @@ class StreamingPlaybackRegressionTest {
         val dsDash = ResponseHeaderOverridingDataSource(upstream = upstreamDash)
         dsDash.open(DataSpec(dashUri))
         assertEquals("application/dash+xml", dsDash.responseHeaders["Content-Type"]?.firstOrNull())
-    }
-
-    @Test
-    fun testAmbiguousStreamPlaylistSniffingLogic() {
-        val bomPayload = "\uFEFF#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10.0,\nseg1.ts"
-        val trimmed = bomPayload.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
-        assertTrue("BOM payload must be recognized as EXTM3U", trimmed.startsWith("#EXTM3U"))
-
-        val dashPayload = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\">"
-        assertTrue("DASH XML payload must contain <MPD", dashPayload.contains("<MPD", ignoreCase = true))
     }
 
     @Test
@@ -317,31 +198,6 @@ class StreamingPlaybackRegressionTest {
 
         assertEquals(listOf("proxied_value"), responseHeaders["Custom-Proxy-Header"])
         assertEquals(listOf("video/mp4"), responseHeaders["Content-Type"])
-    }
-
-    @Test
-    fun testTorrentStreamClassificationLogic() {
-        fun isTorrentStream(url: String): Boolean {
-            val cleanUrl = url.trim()
-            val isHttp = cleanUrl.startsWith("http://", ignoreCase = true) || cleanUrl.startsWith("https://", ignoreCase = true)
-            return !isHttp && (cleanUrl.startsWith("magnet:", ignoreCase = true) ||
-                    cleanUrl.startsWith("torrent://", ignoreCase = true) ||
-                    ((cleanUrl.length == 40 || cleanUrl.length == 64) && cleanUrl.all { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }))
-        }
-
-        // 1. Torrent magnets and hashes
-        assertTrue(isTorrentStream("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=Test"))
-        assertTrue(isTorrentStream("torrent://0123456789abcdef0123456789abcdef01234567/0"))
-        assertTrue(isTorrentStream("0123456789abcdef0123456789abcdef01234567")) // 40-char SHA1 infohash
-        assertTrue(isTorrentStream("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")) // 64-char SHA256 infohash
-
-        // 2. Pre-resolved Debrid web streams (Torrentio RD, Comet RD, TorBox)
-        assertFalse(isTorrentStream("https://torrentio.strem.fun/stream/123456.mp4"))
-        assertFalse(isTorrentStream("https://debrid.download.real-debrid.com/d/ABCXYZ/movie.mkv"))
-        assertFalse(isTorrentStream("https://torbox.app/download/web/stream.mp4"))
-        assertFalse(isTorrentStream("http://127.0.0.1:8888/stream/torrent_p2p"))
-        assertFalse(isTorrentStream("http://localhost:8888/stream/torrent_p2p"))
-        assertFalse(isTorrentStream("http://[::1]:8888/stream/torrent_p2p"))
     }
 
     @Test

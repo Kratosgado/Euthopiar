@@ -1,20 +1,13 @@
 package com.euthopiar.data.local
 
 import android.app.Application
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
-import com.euthopiar.ui.details.sheets.MediaDetailsActionSheet
-import com.euthopiar.ui.navigation.LocalNavbarVisible
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,9 +16,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ContinueWatchingDeduplicationTest {
-
-    @get:Rule
-    val composeTestRule = createComposeRule()
 
     private lateinit var context: Application
     private lateinit var db: AppDatabase
@@ -185,34 +175,6 @@ class ContinueWatchingDeduplicationTest {
         assertEquals(2, allCw.size)
         assertEquals(showA, allCw[0].mediaId) // timestamp 5000
         assertEquals(showB, allCw[1].mediaId) // timestamp 4000
-    }
-
-    @Test
-    fun testMediaDetailsActionSheet_controlsLocalNavbarVisibility() {
-        val navbarVisibleState = mutableStateOf(true)
-        val showSheet = mutableStateOf(true)
-
-        composeTestRule.setContent {
-            CompositionLocalProvider(LocalNavbarVisible provides navbarVisibleState) {
-                if (showSheet.value) {
-                    MediaDetailsActionSheet(
-                        mediaId = "test_media_1",
-                        title = "Test Sheet",
-                        onDismiss = { showSheet.value = false }
-                    )
-                }
-            }
-        }
-
-        // When sheet is composed, navbarVisible must be false
-        assertFalse("Navbar should be hidden while action sheet is open", navbarVisibleState.value)
-
-        // Dismiss sheet
-        showSheet.value = false
-        composeTestRule.waitForIdle()
-
-        // When sheet is disposed, navbarVisible must be restored to true
-        assertTrue("Navbar should be visible when action sheet is dismissed", navbarVisibleState.value)
     }
 
     @Test

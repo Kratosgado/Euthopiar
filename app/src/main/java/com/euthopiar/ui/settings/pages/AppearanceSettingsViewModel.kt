@@ -6,9 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.euthopiar.core.model.ContentRegionPreset
 import com.euthopiar.data.preferences.*
 import com.euthopiar.ui.longpress.LongPressSheetStyle
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(application) {

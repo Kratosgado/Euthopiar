@@ -226,6 +226,67 @@ class DownloadEngine(private val context: Context) {
                 uri.path ?: uri.toString()
             }
         }
+
+        private val NEGATIVE_HLS_START_REGEX =
+            Regex("^#EXT-X-START:.*TIME-OFFSET\\s*=\\s*-", RegexOption.IGNORE_CASE)
+
+        /**
+         * Ensures a local HLS playlist uses VOD semantics with `#EXT-X-ENDLIST` and without
+         * negative live-edge `#EXT-X-START` offsets so downloaded HLS videos seek freely.
+         */
+        internal fun normalizeDownloadedHlsPlaylistToVod(rawContent: String): String {
+            val normalizedLines = mutableListOf<String>()
+            var seenHeader = false
+            var hasPlaylistType = false
+            var hasEndList = false
+
+            rawContent.replace("\r\n", "\n").replace("\r", "\n").split("\n").forEach { rawLine ->
+                val trimmed = rawLine.trim()
+                when {
+                    trimmed.equals("#EXTM3U", ignoreCase = true) -> {
+                        if (!seenHeader) {
+                            normalizedLines.add("#EXTM3U")
+                            seenHeader = true
+                        }
+                    }
+                    trimmed.startsWith("#EXT-X-PLAYLIST-TYPE", ignoreCase = true) -> {
+                        if (!hasPlaylistType) {
+                            normalizedLines.add("#EXT-X-PLAYLIST-TYPE:VOD")
+                            hasPlaylistType = true
+                        }
+                    }
+                    trimmed.equals("#EXT-X-ENDLIST", ignoreCase = true) -> {
+                        if (!hasEndList) {
+                            normalizedLines.add("#EXT-X-ENDLIST")
+                            hasEndList = true
+                        }
+                    }
+                    NEGATIVE_HLS_START_REGEX.containsMatchIn(trimmed) -> {
+                        // Omit negative live-edge offset tags on downloaded VOD playlists
+                    }
+                    else -> {
+                        normalizedLines.add(rawLine)
+                    }
+                }
+            }
+
+            while (normalizedLines.isNotEmpty() && normalizedLines.last().isEmpty()) {
+                normalizedLines.removeAt(normalizedLines.lastIndex)
+            }
+
+            if (!seenHeader) {
+                normalizedLines.add(0, "#EXTM3U")
+            }
+            if (!hasPlaylistType) {
+                val headerIdx = normalizedLines.indexOfFirst { it.equals("#EXTM3U", ignoreCase = true) }
+                normalizedLines.add(if (headerIdx >= 0) headerIdx + 1 else 0, "#EXT-X-PLAYLIST-TYPE:VOD")
+            }
+            if (!hasEndList) {
+                normalizedLines.add("#EXT-X-ENDLIST")
+            }
+
+            return normalizedLines.joinToString("\n") + "\n"
+        }
     }
 
     private fun resolveCustomDownloadPath(rawPath: String): String {
@@ -994,16 +1055,8 @@ class DownloadEngine(private val context: Context) {
         }
         totalBytesDownloaded = downloadedBytesAtomic.get()
 
-        // Finalize index.m3u8 playlist
-        if (!outPlaylist.contains("#EXT-X-ENDLIST")) {
-            outPlaylist.appendLine("#EXT-X-ENDLIST")
-        }
-        val rawContent = outPlaylist.toString()
-        val finalPlaylistContent = if (!rawContent.contains("#EXT-X-PLAYLIST-TYPE")) {
-            rawContent.replaceFirst(Regex("#EXTM3U\\r?\\n"), "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n")
-        } else {
-            rawContent
-        }
+        // Finalize index.m3u8 playlist as seekable VOD
+        val finalPlaylistContent = normalizeDownloadedHlsPlaylistToVod(outPlaylist.toString())
 
         val playlistFile = File(itemDir, "index.m3u8")
         val tmpPlaylist = File(itemDir, "index.m3u8.tmp")

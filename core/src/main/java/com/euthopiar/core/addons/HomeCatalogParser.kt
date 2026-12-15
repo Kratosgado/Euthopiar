@@ -97,7 +97,9 @@ object HomeCatalogParser {
                 val year = meta.string("releaseInfo")?.take(4)?.toIntOrNull()
                     ?: meta.string("year")?.take(4)?.toIntOrNull()
                     ?: meta.string("released")?.take(4)?.toIntOrNull()
-                val rating = meta.string("imdbRating") ?: meta.string("rating")
+                val rating = meta.addonString("imdbRating") ?: meta.addonString("rating")
+                val parsedGenres = meta.parseAddonGenres()
+                val parsedContentRating = meta.parseAddonContentRating()
 
                 val stableKey = "$typeStr:$id"
                 if (seenKeys.add(stableKey)) {
@@ -112,7 +114,9 @@ object HomeCatalogParser {
                             year = year,
                             rating = rating,
                             provider = addonName,
-                            logoUrl = logo
+                            logoUrl = logo,
+                            contentRating = parsedContentRating,
+                            genres = parsedGenres
                         )
                     )
                 }
@@ -132,13 +136,7 @@ object HomeCatalogParser {
         )
     }
 
-    private fun JsonObject.string(name: String): String? {
-        val primitive = this[name] as? JsonPrimitive ?: return null
-        if (primitive is kotlinx.serialization.json.JsonNull) return null
-        if (!primitive.isString && primitive.content.equals("null", ignoreCase = true)) return null
-        val content = primitive.contentOrNull?.trim()
-        return if (content.isNullOrBlank()) null else content
-    }
+    private fun JsonObject.string(name: String): String? = addonString(name)
 
     private fun JsonObject.boolean(name: String): Boolean? {
         val primitive = this[name] as? JsonPrimitive ?: return null
@@ -155,3 +153,39 @@ object HomeCatalogParser {
     private fun JsonObject.array(name: String): JsonArray =
         this[name] as? JsonArray ?: JsonArray(emptyList())
 }
+
+internal fun JsonObject.addonString(name: String): String? {
+    val primitive = this[name] as? JsonPrimitive ?: return null
+    if (primitive is kotlinx.serialization.json.JsonNull) return null
+    val content = primitive.contentOrNull?.trim() ?: return null
+    if (content.isBlank() || content.equals("null", ignoreCase = true)) return null
+    return content
+}
+
+internal fun JsonObject.parseAddonGenres(): List<String> = buildList {
+    fun addFromElem(elem: kotlinx.serialization.json.JsonElement?) {
+        when (elem) {
+            is JsonArray -> {
+                for (it in elem) {
+                    val p = it as? JsonPrimitive
+                    val s = if (p != null && p !is kotlinx.serialization.json.JsonNull) p.contentOrNull?.trim() else null
+                    if (!s.isNullOrBlank() && !s.equals("null", ignoreCase = true)) add(s)
+                }
+            }
+            is JsonPrimitive -> {
+                if (elem !is kotlinx.serialization.json.JsonNull) {
+                    elem.contentOrNull?.split(",")?.forEach {
+                        val s = it.trim()
+                        if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) add(s)
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+    addFromElem(this@parseAddonGenres["genres"])
+    addFromElem(this@parseAddonGenres["genre"])
+}.distinct()
+
+internal fun JsonObject.parseAddonContentRating(): String? =
+    addonString("ageRating") ?: addonString("contentRating") ?: addonString("certification")

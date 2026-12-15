@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,10 +19,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.euthopiar.ui.theme.*
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellableContinuation
@@ -142,7 +145,8 @@ val LocalSnackbarController = staticCompositionLocalOf<SnackbarController> {
 }
 
 /**
- * Standard token-based Snackbar presentation component (SurfaceMid, ShapeM, hairline border).
+ * Compact, content-hugging Liquid / Frosted Glass toast bar used across the entire app
+ * (including all Undo, Saved, and Retry prompts).
  */
 @Composable
 fun AppSnackbar(
@@ -151,44 +155,61 @@ fun AppSnackbar(
     hazeState: HazeState? = null
 ) {
     val isAmoled = LocalAmoledMode.current
+    val hasAction = snackbarData.actionLabel != null
+    val toastShape = RoundedCornerShape(13.dp)
+    val actionShape = RoundedCornerShape(9.dp)
 
     Row(
         modifier = modifier
-            .widthIn(max = 460.dp)
-            .fillMaxWidth()
-            .glassElevationShadow(cornerRadius = 16.dp)
+            .widthIn(min = 148.dp, max = 332.dp)
+            .glassElevationShadow(cornerRadius = 13.dp)
             .euthopiarGlassCard(
-                shape = ShapeM,
+                shape = toastShape,
                 hazeState = hazeState,
                 isAmoled = isAmoled,
                 blurRadius = EuthopiarGlassTokens.BlurRadiusCompact,
                 useSpecularBrush = true,
-                cornerRadius = 16.dp,
+                cornerRadius = 13.dp,
                 useLiveRefraction = true,
                 surfaceRole = GlassSurfaceRole.COMPACT_PILL
             )
-            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12)
+            .padding(
+                start = 14.dp,
+                end = if (hasAction) 6.dp else 14.dp,
+                top = 4.dp,
+                bottom = 4.dp
+            )
             .semantics {
                 liveRegion = LiveRegionMode.Polite
             },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
             text = snackbarData.message,
-            style = AppTypography.bodyMedium,
-            color = EuthopiarColors.TextWhite96,
+            style = AppTypography.bodySmall.copy(
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = EuthopiarColors.TextWhite96
+            ),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(vertical = 6.dp)
         )
 
         if (snackbarData.actionLabel != null) {
-            Spacer(modifier = Modifier.width(Dimens.spacing12))
             Box(
                 modifier = Modifier
-                    .clip(ShapeS)
-                    .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                    .width(Dimens.HairlineWidth)
+                    .height(16.dp)
+                    .background(EuthopiarColors.HairlineDivider)
+            )
+            Box(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(actionShape)
                     .adaptiveGlassPressable(
                         liquidSwellScale = 1.04f,
                         frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
@@ -198,16 +219,19 @@ fun AppSnackbar(
                         snackbarData.performAction()
                     }
                     .tvFocusable(
-                        shape = ShapeS,
+                        shape = actionShape,
                         focusedScale = 1.0f
                     )
-                    .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8),
+                    .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = snackbarData.actionLabel,
-                    style = AppTypography.labelLarge,
-                    color = Accent,
+                    style = AppTypography.labelMedium.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EuthopiarColors.TextWhite96
+                    ),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis
@@ -248,6 +272,7 @@ fun AppSnackbarHost(
         modifier = modifier
             .fillMaxSize()
             .navigationBarsPadding()
+            .imePadding()
             .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16)
             .padding(bottom = bottomPadding),
         contentAlignment = Alignment.BottomCenter

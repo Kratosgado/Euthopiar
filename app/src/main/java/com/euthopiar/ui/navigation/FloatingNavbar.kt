@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -45,6 +47,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +74,8 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -84,14 +90,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.euthopiar.R
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.NavbarStyle
 import com.euthopiar.ui.components.LocalActiveHazeState
@@ -99,6 +109,7 @@ import com.euthopiar.ui.components.registerAsOverlayHazeSource
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.icons.EuthopiarIcons
 import com.euthopiar.ui.icons.NavIconSet
+import com.euthopiar.ui.profile.ProfileAvatarImage
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
@@ -108,35 +119,52 @@ import com.euthopiar.ui.theme.EuthopiarRadii
 import com.euthopiar.ui.theme.GlassDefaults
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.LiquidGlassBackdropLayer
+import com.euthopiar.ui.theme.LiquidGlassPreset
+import com.euthopiar.ui.theme.LiquidGlassVariant
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalGlassStyle
+import com.euthopiar.ui.theme.LocalLiquidLightState
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.Motion
+import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
 import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.isLowEndHardware
+import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
+import com.euthopiar.ui.theme.rememberLiquidPressState
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class NavTab(
     val route: String,
-    val title: String,
+    @StringRes val labelRes: Int,
     val iconSet: NavIconSet
 ) {
-    HOME("home", "Home", EuthopiarIcons.Home),
-    SEARCH("search", "Search", EuthopiarIcons.Search),
-    LIBRARY("library", "Library", EuthopiarIcons.Library),
-    PROFILE("profile", "Profile", EuthopiarIcons.Profile);
+    HOME("home", R.string.nav_home, EuthopiarIcons.Home),
+    SEARCH("search", R.string.nav_search, EuthopiarIcons.Search),
+    DISCOVER("recommender", R.string.nav_discover, EuthopiarIcons.Discover),
+    LIBRARY("library", R.string.nav_library, EuthopiarIcons.Library),
+    PROFILE("profile", R.string.nav_profile, EuthopiarIcons.Profile);
 
     val selectedIcon: ImageVector get() = iconSet.filled
     val unselectedIcon: ImageVector get() = iconSet.outlined
 }
+
+val PRIMARY_PILL_TABS: List<NavTab> = listOf(
+    NavTab.HOME,
+    NavTab.SEARCH,
+    NavTab.DISCOVER,
+    NavTab.LIBRARY
+)
 
 /**
  * Normalizes a navigation route for matching against [NavTab] items.
@@ -146,6 +174,7 @@ fun normalizeNavTabRoute(route: String?): String {
     if (route.isNullOrBlank()) return NavTab.HOME.route
     val base = route.substringBefore('?').trim().trim('/')
     return when {
+        base == "recommender" || base.startsWith("recommender/") -> NavTab.DISCOVER.route
         base == "settings" || base.startsWith("settings/") || base == "profile" || base.startsWith("profile/") -> NavTab.PROFILE.route
         base == "downloads" || base.startsWith("downloads/") || base == "library" || base.startsWith("library/") -> NavTab.LIBRARY.route
         base == "search" || base.startsWith("search/") -> NavTab.SEARCH.route
@@ -175,7 +204,9 @@ fun FloatingNavbar(
     onTabReselected: ((NavTab) -> Unit)? = null,
     style: NavbarStyle = NavbarStyle.FLOATING,
     modifier: Modifier = Modifier,
-    isVisible: Boolean = true
+    isVisible: Boolean = true,
+    profileAvatarId: String = com.euthopiar.data.profile.DEFAULT_AVATAR_ID,
+    profileName: String = "",
 ) {
     val hazeState = LocalNavbarHazeState.current
     val reduceMotion = LocalReduceMotion.current
@@ -184,7 +215,7 @@ fun FloatingNavbar(
     val effectivelyVisible = isVisible && !isImeVisible
 
     val isLiquidChrome = LocalGlassStyle.current == GlassStyle.LIQUID && style == NavbarStyle.FLOATING
-    val barHeightForHide = if (isLiquidChrome) Dimens.spacing64 else Dimens.spacing72
+    val barHeightForHide = Dimens.spacing56
     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val hideDistancePx = with(density) {
         val clearance = when (style) {
@@ -204,9 +235,11 @@ fun FloatingNavbar(
         label = "navbarVisibilityProgress"
     )
 
-    val tabs = NavTab.entries
+    val tabs = if (style == NavbarStyle.FLOATING) PRIMARY_PILL_TABS else NavTab.entries
     val normalizedRoute = normalizeNavTabRoute(currentRoute)
-    val selectedIndex = tabs.indexOfFirst { it.route == normalizedRoute }.coerceAtLeast(0)
+    val isProfileSelected = normalizedRoute == NavTab.PROFILE.route
+    val rawSelectedIndex = tabs.indexOfFirst { it.route == normalizedRoute }
+    val selectedIndexForPill = if (rawSelectedIndex >= 0) rawSelectedIndex else 0
 
     val shape = when (style) {
         NavbarStyle.FLOATING -> RoundedCornerShape(EuthopiarRadii.pill)
@@ -220,21 +253,31 @@ fun FloatingNavbar(
     val isLiquidGlass = glassStyle == GlassStyle.LIQUID
 
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val pillAnim = remember { Animatable(selectedIndex.toFloat()) }
+    val pillAnim = remember { Animatable(selectedIndexForPill.toFloat()) }
     var isScrubbing by remember { mutableStateOf(false) }
     var pendingSlideTargetIdx by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(selectedIndex, reduceMotion, isLiquidGlass) {
-        if (pendingSlideTargetIdx == selectedIndex) {
+    val pillIndicatorAlpha by animateFloatAsState(
+        targetValue = if (rawSelectedIndex >= 0 || isScrubbing) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationMicro),
+        label = "pillIndicatorAlpha"
+    )
+
+    LaunchedEffect(rawSelectedIndex, reduceMotion, isLiquidGlass) {
+        if (rawSelectedIndex < 0) {
+            pendingSlideTargetIdx = null
+            return@LaunchedEffect
+        }
+        if (pendingSlideTargetIdx == rawSelectedIndex) {
             pendingSlideTargetIdx = null
         }
         val lockedTarget = pendingSlideTargetIdx
-        if (!isScrubbing && lockedTarget == null && abs(pillAnim.targetValue - selectedIndex.toFloat()) > 0.001f) {
+        if (!isScrubbing && lockedTarget == null && abs(pillAnim.targetValue - rawSelectedIndex.toFloat()) > 0.001f) {
             if (reduceMotion) {
-                pillAnim.snapTo(selectedIndex.toFloat())
+                pillAnim.snapTo(rawSelectedIndex.toFloat())
             } else {
                 pillAnim.animateTo(
-                    targetValue = selectedIndex.toFloat(),
+                    targetValue = rawSelectedIndex.toFloat(),
                     animationSpec = if (isLiquidGlass) {
                         EuthopiarMotionTokens.SpringNavbarLiquidSlide
                     } else {
@@ -256,16 +299,22 @@ fun FloatingNavbar(
     var navAnyTabPressed by remember { mutableStateOf(false) }
     var rippleCenterX by remember {
         mutableFloatStateOf(
-            ((selectedIndex + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f).let {
+            ((selectedIndexForPill + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f).let {
                 if (rtl) 1f - it else it
             }
         )
     }
     val rippleProgressAnim = remember { Animatable(0f) }
     val rippleScope = rememberCoroutineScope()
+    var lastRippleIdx by remember { mutableIntStateOf(-1) }
+    var lastRippleTimeMs by remember { mutableLongStateOf(0L) }
     val triggerTabRipple: (Int) -> Unit = remember(tabs.size, rtl, isLiquidGlass, reduceMotion) {
         { idx: Int ->
-            if (isLiquidGlass && !reduceMotion && tabs.isNotEmpty()) {
+            val nowMs = System.currentTimeMillis()
+            val isDuplicate = idx == lastRippleIdx && (nowMs - lastRippleTimeMs) < 250L
+            if (!isDuplicate && isLiquidGlass && !reduceMotion && tabs.isNotEmpty()) {
+                lastRippleIdx = idx
+                lastRippleTimeMs = nowMs
                 val rawX = ((idx + 0.5f) / tabs.size).coerceIn(0.08f, 0.92f)
                 rippleCenterX = if (rtl) 1f - rawX else rawX
                 rippleScope.launch {
@@ -283,11 +332,11 @@ fun FloatingNavbar(
         }
     }
     var hasInitializedTabRipple by remember { mutableStateOf(false) }
-    LaunchedEffect(selectedIndex, isLiquidGlass, reduceMotion) {
+    LaunchedEffect(rawSelectedIndex, isLiquidGlass, reduceMotion) {
         if (!hasInitializedTabRipple) {
             hasInitializedTabRipple = true
-        } else if (isLiquidGlass && !reduceMotion) {
-            triggerTabRipple(selectedIndex)
+        } else if (rawSelectedIndex >= 0 && isLiquidGlass && !reduceMotion) {
+            triggerTabRipple(rawSelectedIndex)
         } else {
             rippleProgressAnim.snapTo(0f)
         }
@@ -302,13 +351,13 @@ fun FloatingNavbar(
     } else {
         0f
     }
-    val visualTargetIdx = pendingSlideTargetIdx ?: selectedIndex
-    val flightEnergy = if (isLiquidGlass && !reduceMotion) {
+    val visualTargetIdx = pendingSlideTargetIdx ?: selectedIndexForPill
+    val flightEnergy = if (isLiquidGlass && !reduceMotion && rawSelectedIndex >= 0) {
         maxOf((abs(visualTargetIdx - pillAnim.value) * 1.25f).coerceIn(0f, 1f), speedEnergy)
     } else {
         0f
     }
-    val effectiveBarHeight = if (isLiquidGlass && style == NavbarStyle.FLOATING) Dimens.spacing64 else Dimens.spacing72
+    val effectiveBarHeight = Dimens.spacing56
 
     Box(
         modifier = modifier
@@ -333,16 +382,9 @@ fun FloatingNavbar(
             },
         contentAlignment = Alignment.BottomCenter
     ) {
-        val placementModifier = when (style) {
-            NavbarStyle.FLOATING -> {
-                Modifier
-                    .navigationBarsPadding()
-                    .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12)
-                    .widthIn(min = 280.dp, max = 336.dp)
-            }
-            NavbarStyle.DOCKED -> {
-                Modifier.fillMaxWidth()
-            }
+        val barVerticalMargin = when (style) {
+            NavbarStyle.FLOATING -> Dimens.spacing12
+            NavbarStyle.DOCKED -> 0.dp
         }
         val contentPaddingModifier = when (style) {
             NavbarStyle.FLOATING -> Modifier
@@ -361,56 +403,297 @@ fun FloatingNavbar(
         }
 
         val overlayHaze = LocalActiveHazeState.current
-        Box(
-            modifier = placementModifier
-                .registerAsOverlayHazeSource(
-                    hazeState = overlayHaze,
-                    zIndex = 2f,
-                    active = visibilityProgress > 0.01f
-                )
-                .then(
-                    if (isLiquidGlass) {
-                        shadowModifier.clip(shape)
-                    } else {
-                        Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
+        if (style == NavbarStyle.FLOATING) {
+            Row(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = Dimens.spacing16, vertical = barVerticalMargin)
+                    .widthIn(max = 420.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(min = 216.dp, max = 284.dp)
+                        .registerAsOverlayHazeSource(
+                            hazeState = overlayHaze,
+                            zIndex = 2f,
+                            active = visibilityProgress > 0.01f
+                        )
+                        .then(
+                            if (isLiquidGlass) {
+                                shadowModifier.clip(shape)
+                            } else {
+                                Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
+                            }
+                        )
+                ) {
+                    if (isLiquidGlass && visibilityProgress > 0.01f) {
+                        val activeLensIdx = pillAnim.value
+                        val rawNormX = ((activeLensIdx + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
+                        val normX = if (rtl) 1f - rawNormX else rawNormX
+                        val lensVel = (pillAnim.velocity / 3.5f).coerceIn(-1f, 1f) * (if (rtl) -1f else 1f)
+                        LiquidGlassBackdropLayer(
+                            shape = shape,
+                            cornerRadius = outerCornerRadius,
+                            hazeState = hazeState,
+                            lensCenterNormalized = Offset(normX, 0.5f),
+                            lensVelocity = lensVel,
+                            pressProgress = maxOf(navPressProgress, flightEnergy * 0.45f),
+                            rippleCenterNormalized = Offset(rippleCenterX, 0.5f),
+                            rippleProgress = rippleProgressAnim.value,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                    Box(modifier = contentPaddingModifier) {
+                        NavbarRow(
+                            tabs = tabs,
+                            selectedIndex = rawSelectedIndex,
+                            indicatorAlpha = pillIndicatorAlpha,
+                            height = effectiveBarHeight,
+                            reduceMotion = reduceMotion,
+                            style = style,
+                            glassStyle = glassStyle,
+                            pillAnim = pillAnim,
+                            isScrubbing = isScrubbing,
+                            profileAvatarId = profileAvatarId,
+                            onScrubbingChanged = { isScrubbing = it },
+                            onPendingSlideTargetChanged = { pendingSlideTargetIdx = it },
+                            onAnyTabPressedChanged = { navAnyTabPressed = it },
+                            onTabRipple = triggerTabRipple,
+                            onTabSelected = onTabSelected,
+                            onTabReselected = onTabReselected
+                        )
+                    }
+                }
+
+                DetachedProfileAvatarOrb(
+                    orbDiameter = effectiveBarHeight,
+                    isSelected = isProfileSelected,
+                    profileAvatarId = profileAvatarId,
+                    profileName = profileName,
+                    hazeState = hazeState,
+                    overlayHaze = overlayHaze,
+                    visibilityProgress = visibilityProgress,
+                    isLiquidGlass = isLiquidGlass,
+                    reduceMotion = reduceMotion,
+                    onClick = {
+                        if (isProfileSelected) {
+                            onTabReselected?.invoke(NavTab.PROFILE)
+                        } else {
+                            onTabSelected(NavTab.PROFILE)
+                        }
                     }
                 )
+            }
+        } else {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = barVerticalMargin)
+                        .fillMaxWidth()
+                        .registerAsOverlayHazeSource(
+                            hazeState = overlayHaze,
+                            zIndex = 2f,
+                            active = visibilityProgress > 0.01f
+                        )
+                        .then(
+                            if (isLiquidGlass) {
+                                Modifier.clip(shape)
+                            } else {
+                                Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
+                            }
+                        )
+                ) {
+                    if (isLiquidGlass && visibilityProgress > 0.01f) {
+                        val activeLensIdx = pillAnim.value
+                        val rawNormX = ((activeLensIdx + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
+                        val normX = if (rtl) 1f - rawNormX else rawNormX
+                        val lensVel = (pillAnim.velocity / 3.5f).coerceIn(-1f, 1f) * (if (rtl) -1f else 1f)
+                        LiquidGlassBackdropLayer(
+                            shape = shape,
+                            cornerRadius = outerCornerRadius,
+                            hazeState = hazeState,
+                            lensCenterNormalized = Offset(normX, 0.5f),
+                            lensVelocity = lensVel,
+                            pressProgress = maxOf(navPressProgress, flightEnergy * 0.45f),
+                            rippleCenterNormalized = Offset(rippleCenterX, 0.5f),
+                            rippleProgress = rippleProgressAnim.value,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                    Box(modifier = contentPaddingModifier) {
+                        NavbarRow(
+                            tabs = tabs,
+                            selectedIndex = rawSelectedIndex,
+                            indicatorAlpha = pillIndicatorAlpha,
+                            height = effectiveBarHeight,
+                            reduceMotion = reduceMotion,
+                            style = style,
+                            glassStyle = glassStyle,
+                            pillAnim = pillAnim,
+                            isScrubbing = isScrubbing,
+                            profileAvatarId = profileAvatarId,
+                            onScrubbingChanged = { isScrubbing = it },
+                            onPendingSlideTargetChanged = { pendingSlideTargetIdx = it },
+                            onAnyTabPressedChanged = { navAnyTabPressed = it },
+                            onTabRipple = triggerTabRipple,
+                            onTabSelected = onTabSelected,
+                            onTabReselected = onTabReselected
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetachedProfileAvatarOrb(
+    orbDiameter: androidx.compose.ui.unit.Dp,
+    isSelected: Boolean,
+    profileAvatarId: String,
+    profileName: String,
+    hazeState: HazeState?,
+    overlayHaze: HazeState?,
+    visibilityProgress: Float,
+    isLiquidGlass: Boolean,
+    reduceMotion: Boolean,
+    reportWalkthroughTarget: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val isAmoled = LocalAmoledMode.current
+    val lightState = LocalLiquidLightState.current
+    val interaction = remember { MutableInteractionSource() }
+    val isPressed by interaction.collectIsPressedAsState()
+    val liquidPressState = rememberLiquidPressState()
+    val orbPressProgress = animateLiquidPressProgress(
+        isPressed = isPressed || liquidPressState.isPressed,
+        enabled = isLiquidGlass && !reduceMotion
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if ((isPressed || liquidPressState.isPressed) && !reduceMotion) 0.94f else 1f,
+        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
+        label = "profileOrbScale"
+    )
+
+    val navProfileLabel = stringResource(R.string.nav_profile)
+    val a11yLabel = if (profileName.isNotBlank()) "$navProfileLabel · $profileName" else navProfileLabel
+    val cornerRadius = orbDiameter / 2f
+    val innerAvatarSize = (orbDiameter - 10.dp).coerceAtLeast(36.dp)
+
+    val walkthroughModifier = if (reportWalkthroughTarget) {
+        Modifier.onGloballyPositioned { coordinates ->
+            val bounds = coordinates.boundsInRoot()
+            com.euthopiar.ui.walkthrough.WalkthroughCoordinator.instance.reportTarget(
+                step = com.euthopiar.ui.walkthrough.WalkthroughStep.STEP_1_PROFILE,
+                bounds = bounds,
+                cornerRadiusPx = with(density) { cornerRadius.toPx() },
+                isInteractive = false
+            )
+        }
+    } else Modifier
+
+    val handleActivate = {
+        try {
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+        } catch (_: Exception) {}
+        com.euthopiar.ui.walkthrough.WalkthroughCoordinator.instance.onTargetTapped(
+            com.euthopiar.ui.walkthrough.WalkthroughStep.STEP_1_PROFILE
+        )
+        onClick()
+    }
+
+    Box(
+        modifier = Modifier
+            .size(orbDiameter)
+            .then(walkthroughModifier)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(
+                if (isLiquidGlass) {
+                    Modifier.glassElevationShadow(
+                        cornerRadius = cornerRadius,
+                        elevationAlpha = if (isSelected) 0.28f else 0.20f,
+                        pressProgress = orbPressProgress
+                    )
+                } else Modifier
+            )
+            .registerAsOverlayHazeSource(
+                hazeState = overlayHaze,
+                zIndex = 2f,
+                active = visibilityProgress > 0.01f
+            )
+            .clip(CircleShape)
+            .then(
+                if (!isLiquidGlass) {
+                    Modifier.frostedGlassSurface(shape = CircleShape, hazeState = hazeState)
+                } else Modifier
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLiquidGlass && visibilityProgress > 0.01f) {
+            LiquidGlassBackdropLayer(
+                shape = CircleShape,
+                cornerRadius = cornerRadius,
+                hazeState = hazeState,
+                lensCenterNormalized = Offset(0.5f, 0.5f),
+                pressProgress = orbPressProgress,
+                preset = LiquidGlassPreset.COMPACT_PILL,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .then(
+                    if (isLiquidGlass) {
+                        Modifier.liquidGlassButtonEdgeOverlay(
+                            shape = CircleShape,
+                            isAmoled = isAmoled,
+                            variant = LiquidGlassVariant.DARK_CRYSTAL,
+                            pressProgress = orbPressProgress,
+                            lightState = lightState
+                        )
+                    } else Modifier
+                )
+                .semantics {
+                    this.role = Role.Tab
+                    this.selected = isSelected
+                    this.contentDescription = a11yLabel
+                }
+                .selectable(
+                    selected = isSelected,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Tab,
+                    onClick = handleActivate
+                )
+                .tvFocusable(
+                    shape = CircleShape,
+                    focusedScale = 1.04f,
+                    onClick = handleActivate
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            if (isLiquidGlass && visibilityProgress > 0.01f) {
-                val activeLensIdx = pillAnim.value
-                val rawNormX = ((activeLensIdx + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
-                val normX = if (rtl) 1f - rawNormX else rawNormX
-                val lensVel = (pillAnim.velocity / 3.5f).coerceIn(-1f, 1f) * (if (rtl) -1f else 1f)
-                LiquidGlassBackdropLayer(
-                    shape = shape,
-                    cornerRadius = outerCornerRadius,
-                    hazeState = hazeState,
-                    lensCenterNormalized = Offset(normX, 0.5f),
-                    lensVelocity = lensVel,
-                    pressProgress = maxOf(navPressProgress, flightEnergy * 0.45f),
-                    rippleCenterNormalized = Offset(rippleCenterX, 0.5f),
-                    rippleProgress = rippleProgressAnim.value,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
-            Box(modifier = contentPaddingModifier) {
-                NavbarRow(
-                    tabs = tabs,
-                    selectedIndex = selectedIndex,
-                    height = effectiveBarHeight,
-                    reduceMotion = reduceMotion,
-                    style = style,
-                    glassStyle = glassStyle,
-                    pillAnim = pillAnim,
-                    isScrubbing = isScrubbing,
-                    onScrubbingChanged = { isScrubbing = it },
-                    onPendingSlideTargetChanged = { pendingSlideTargetIdx = it },
-                    onAnyTabPressedChanged = { navAnyTabPressed = it },
-                    onTabRipple = triggerTabRipple,
-                    onTabSelected = onTabSelected,
-                    onTabReselected = onTabReselected
-                )
-            }
+            ProfileAvatarImage(
+                avatarId = profileAvatarId,
+                size = innerAvatarSize,
+                borderColor = if (isSelected) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.18f),
+                borderWidth = if (isSelected) 2.dp else 0.75.dp,
+                contentDescription = null,
+                animate = false,
+                modifier = Modifier.clip(CircleShape)
+            )
         }
     }
 }
@@ -419,12 +702,14 @@ fun FloatingNavbar(
 private fun NavbarRow(
     tabs: List<NavTab>,
     selectedIndex: Int,
+    indicatorAlpha: Float = 1f,
     height: androidx.compose.ui.unit.Dp,
     reduceMotion: Boolean,
     style: NavbarStyle = NavbarStyle.FLOATING,
     glassStyle: GlassStyle = GlassStyle.LIQUID,
     pillAnim: Animatable<Float, *>,
     isScrubbing: Boolean = false,
+    profileAvatarId: String = com.euthopiar.data.profile.DEFAULT_AVATAR_ID,
     onScrubbingChanged: (Boolean) -> Unit = {},
     onPendingSlideTargetChanged: (Int?) -> Unit = {},
     onAnyTabPressedChanged: (Boolean) -> Unit = {},
@@ -447,6 +732,7 @@ private fun NavbarRow(
     val pillVelocity = pillAnim.velocity
     val isInteracting = anyTabPressed || isScrubbing
     val highlightedIndex = activeIndicatorPos.roundToInt().coerceIn(0, (count - 1).coerceAtLeast(0))
+    val hasActiveHighlight = selectedIndex >= 0 || isScrubbing
 
     val dropletSwell by animateFloatAsState(
         targetValue = if (isInteracting && !reduceMotion && isLiquidGlass) 1f else 0f,
@@ -607,8 +893,9 @@ private fun NavbarRow(
         Box(
             Modifier
                 .matchParentSize()
+                .graphicsLayer { alpha = indicatorAlpha }
                 .drawBehind {
-                    if (count == 0 || size.width <= 0f) return@drawBehind
+                    if (count == 0 || size.width <= 0f || indicatorAlpha <= 0.01f) return@drawBehind
                     val tabW = size.width / count
                     val delta = abs(highlightedIndex - activeIndicatorPos).coerceIn(0f, 1.5f)
                     val speedNorm = if (isLiquidGlass && !reduceMotion) {
@@ -674,7 +961,7 @@ private fun NavbarRow(
         ) {
             tabs.forEachIndexed { i, tab ->
                 val isSelected = i == selectedIndex
-                val isHighlighted = i == highlightedIndex
+                val isHighlighted = hasActiveHighlight && i == highlightedIndex
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 LaunchedEffect(pressed) {
@@ -703,24 +990,34 @@ private fun NavbarRow(
                     animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationMicro),
                     label = "tint_${tab.name}"
                 )
-                var wasHighlighted by remember { mutableStateOf(isHighlighted) }
+                var wasSelected by remember { mutableStateOf(isSelected) }
                 val iconPopScale = remember { Animatable(1f) }
                 val iconShineAlpha = remember { Animatable(0f) }
-                LaunchedEffect(isHighlighted, isLiquidGlass, reduceMotion) {
-                    if (isHighlighted && !wasHighlighted && !reduceMotion) {
-                        launch {
-                            iconPopScale.snapTo(if (isLiquidGlass) 1.22f else 1.12f)
-                            iconPopScale.animateTo(1f, EuthopiarMotionTokens.SpringLiquidButtonRelease)
+                LaunchedEffect(isSelected, isLiquidGlass, reduceMotion) {
+                    val shouldPulse = isSelected && !wasSelected && !reduceMotion
+                    wasSelected = isSelected
+                    if (shouldPulse) {
+                        try {
+                            coroutineScope {
+                                launch {
+                                    iconPopScale.snapTo(if (isLiquidGlass) 1.16f else 1.10f)
+                                    iconPopScale.animateTo(1f, EuthopiarMotionTokens.SpringLiquidButtonRelease)
+                                }
+                                launch {
+                                    iconShineAlpha.snapTo(if (isLiquidGlass) 0.26f else 0.15f)
+                                    iconShineAlpha.animateTo(0f, tween(durationMillis = 210, easing = FastOutSlowInEasing))
+                                }
+                            }
+                        } finally {
+                            withContext(NonCancellable) {
+                                iconPopScale.snapTo(1f)
+                                iconShineAlpha.snapTo(0f)
+                            }
                         }
-                        launch {
-                            iconShineAlpha.snapTo(if (isLiquidGlass) 0.44f else 0.24f)
-                            iconShineAlpha.animateTo(0f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
-                        }
-                    } else if (reduceMotion) {
+                    } else {
                         iconPopScale.snapTo(1f)
                         iconShineAlpha.snapTo(0f)
                     }
-                    wasHighlighted = isHighlighted
                 }
 
                 val tabOuterRadius = when (style) {
@@ -752,6 +1049,8 @@ private fun NavbarRow(
                     }
                 } else Modifier
 
+                val tabLabel = stringResource(tab.labelRes)
+
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -760,6 +1059,9 @@ private fun NavbarRow(
                         .graphicsLayer {
                             scaleX = scale.value
                             scaleY = scale.value
+                        }
+                        .semantics {
+                            this.contentDescription = tabLabel
                         }
                         .selectable(
                             selected = isSelected,
@@ -803,7 +1105,7 @@ private fun NavbarRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isLiquidGlass && style == NavbarStyle.FLOATING) Dimens.spacing24 else 28.dp)
+                            .size(28.dp)
                             .drawBehind {
                                 val sAlpha = iconShineAlpha.value
                                 if (sAlpha > 0.01f) {
@@ -825,33 +1127,25 @@ private fun NavbarRow(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = tab.iconSet.forState(isHighlighted),
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(Dimens.iconL)
-                        )
+                        if (tab == NavTab.PROFILE && style == NavbarStyle.DOCKED) {
+                            ProfileAvatarImage(
+                                avatarId = profileAvatarId,
+                                size = 28.dp,
+                                borderColor = if (isSelected) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.24f),
+                                borderWidth = if (isSelected) 1.75.dp else 0.75.dp,
+                                contentDescription = null,
+                                animate = false,
+                                modifier = Modifier.clip(CircleShape)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = tab.iconSet.forState(isHighlighted),
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier.size(Dimens.iconL)
+                            )
+                        }
                     }
-
-                    Spacer(modifier = Modifier.height(if (isLiquidGlass && style == NavbarStyle.FLOATING) Dimens.spacing2 else Dimens.spacing4))
-
-                    val fontScale = LocalDensity.current.fontScale
-                    val effectiveFontSize = if (fontScale > 1.15f) {
-                        (11f / fontScale.coerceAtMost(1.35f)).sp
-                    } else {
-                        11.sp
-                    }
-
-                    Text(
-                        text = tab.title,
-                        color = tint,
-                        style = AppTypography.labelSmall,
-                        fontSize = effectiveFontSize,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (isLiquidGlass && isHighlighted) FontWeight.SemiBold else FontWeight.Medium
-                    )
                 }
             }
         }
@@ -1167,7 +1461,9 @@ fun FrostedNavigationRail(
     style: NavbarStyle = NavbarStyle.FLOATING,
     isCompactHeight: Boolean = false,
     isVisible: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    profileAvatarId: String = com.euthopiar.data.profile.DEFAULT_AVATAR_ID,
+    profileName: String = "",
 ) {
     val hazeState = LocalNavbarHazeState.current
     val reduceMotion = LocalReduceMotion.current
@@ -1193,9 +1489,11 @@ fun FrostedNavigationRail(
         label = "railVisibilityProgress"
     )
 
-    val tabs = NavTab.entries
+    val tabs = PRIMARY_PILL_TABS
     val normalizedRoute = normalizeNavTabRoute(currentRoute)
-    val selectedIndex = tabs.indexOfFirst { it.route == normalizedRoute }.coerceAtLeast(0)
+    val isProfileSelected = normalizedRoute == NavTab.PROFILE.route
+    val rawSelectedIndex = tabs.indexOfFirst { it.route == normalizedRoute }
+    val selectedIndexForRail = if (rawSelectedIndex >= 0) rawSelectedIndex else 0
 
     val shape = when (style) {
         NavbarStyle.FLOATING -> RoundedCornerShape(EuthopiarRadii.pill)
@@ -1209,13 +1507,18 @@ fun FrostedNavigationRail(
     val isLiquidGlass = glassStyle == GlassStyle.LIQUID
 
     val railIndicatorIndex by animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
+        targetValue = selectedIndexForRail.toFloat(),
         animationSpec = when {
             reduceMotion -> snap()
             isLiquidGlass -> EuthopiarMotionTokens.SpringNavbarLiquidSlide
             else -> spring(dampingRatio = 0.76f, stiffness = 420f)
         },
         label = "railLiquidLensIndex"
+    )
+    val railIndicatorAlpha by animateFloatAsState(
+        targetValue = if (rawSelectedIndex >= 0) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationMicro),
+        label = "railIndicatorAlpha"
     )
     var railAnyTabPressed by remember { androidx.compose.runtime.mutableStateOf(false) }
     val railPressProgress by animateFloatAsState(
@@ -1281,65 +1584,103 @@ fun FrostedNavigationRail(
 
         val overlayHaze = LocalActiveHazeState.current
         Box(
-            modifier = placementModifier
-                .registerAsOverlayHazeSource(
-                    hazeState = overlayHaze,
-                    zIndex = 2f,
-                    active = visibilityProgress > 0.01f
-                )
-                .then(
-                    if (isLiquidGlass) {
-                        railShadowModifier.clip(shape)
-                    } else {
-                        Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
-                    }
-                )
+            contentAlignment = if (style == NavbarStyle.DOCKED) Alignment.TopCenter else Alignment.Center
         ) {
-            if (isLiquidGlass && visibilityProgress > 0.01f) {
-                val normY = ((railIndicatorIndex + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
-                LiquidGlassBackdropLayer(
-                    shape = shape,
-                    cornerRadius = outerCornerRadius,
-                    hazeState = hazeState,
-                    lensCenterNormalized = Offset(0.5f, normY),
-                    pressProgress = railPressProgress,
-                    preset = com.euthopiar.ui.theme.LiquidGlassPreset.RAIL,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
-
             Box(
-                modifier = innerContentPadding.let { base ->
-                    if (isCompactHeight) base.verticalScroll(rememberScrollState()) else base
-                },
-                contentAlignment = Alignment.Center
+                modifier = placementModifier
+                    .registerAsOverlayHazeSource(
+                        hazeState = overlayHaze,
+                        zIndex = 2f,
+                        active = visibilityProgress > 0.01f
+                    )
+                    .then(
+                        if (isLiquidGlass) {
+                            railShadowModifier.clip(shape)
+                        } else {
+                            Modifier.frostedGlassSurface(shape = shape, hazeState = hazeState)
+                        }
+                    )
             ) {
-                if (style == NavbarStyle.DOCKED && !isCompactHeight) {
-                    Text(
-                        text = "E",
-                        style = AppTypography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = EuthopiarColors.TextWhite88,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = Dimens.spacing12)
+                if (isLiquidGlass && visibilityProgress > 0.01f) {
+                    val normY = ((railIndicatorIndex + 0.5f) / tabs.size.coerceAtLeast(1)).coerceIn(0.08f, 0.92f)
+                    LiquidGlassBackdropLayer(
+                        shape = shape,
+                        cornerRadius = outerCornerRadius,
+                        hazeState = hazeState,
+                        lensCenterNormalized = Offset(0.5f, normY),
+                        pressProgress = railPressProgress,
+                        preset = com.euthopiar.ui.theme.LiquidGlassPreset.RAIL,
+                        modifier = Modifier.matchParentSize()
                     )
                 }
 
-                NavbarRailColumn(
-                    tabs = tabs,
-                    selectedIndex = selectedIndex,
-                    tabSlotHeight = if (isCompactHeight) Dimens.spacing56 else Dimens.spacing64,
-                    showLabels = !isCompactHeight,
-                    reduceMotion = reduceMotion,
-                    style = style,
-                    glassStyle = glassStyle,
-                    indicatorIndex = railIndicatorIndex,
-                    onAnyTabPressedChanged = { railAnyTabPressed = it },
-                    onTabSelected = onTabSelected,
-                    onTabReselected = onTabReselected,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(
+                    modifier = innerContentPadding.let { base ->
+                        val sized = if (style == NavbarStyle.DOCKED) base.fillMaxHeight() else base.padding(vertical = Dimens.spacing8)
+                        if (isCompactHeight) sized.verticalScroll(rememberScrollState()) else sized
+                    },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (style == NavbarStyle.DOCKED && !isCompactHeight) {
+                        Text(
+                            text = "E",
+                            style = AppTypography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = EuthopiarColors.TextWhite88,
+                            modifier = Modifier.padding(top = Dimens.spacing8, bottom = Dimens.spacing12)
+                        )
+                    }
+
+                    NavbarRailColumn(
+                        tabs = tabs,
+                        selectedIndex = rawSelectedIndex,
+                        indicatorAlpha = railIndicatorAlpha,
+                        tabSlotHeight = if (isCompactHeight) Dimens.spacing48 else 52.dp,
+                        showLabels = false,
+                        reduceMotion = reduceMotion,
+                        style = style,
+                        glassStyle = glassStyle,
+                        indicatorIndex = railIndicatorIndex,
+                        onAnyTabPressedChanged = { railAnyTabPressed = it },
+                        onTabSelected = onTabSelected,
+                        onTabReselected = onTabReselected,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (style == NavbarStyle.DOCKED && !isCompactHeight) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    } else {
+                        Spacer(modifier = Modifier.height(Dimens.spacing8))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.56f)
+                            .height(Dimens.HairlineWidth)
+                            .background(Color.White.copy(alpha = 0.14f))
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    DetachedProfileAvatarOrb(
+                        orbDiameter = if (isCompactHeight) 46.dp else 50.dp,
+                        isSelected = isProfileSelected,
+                        profileAvatarId = profileAvatarId,
+                        profileName = profileName,
+                        hazeState = null,
+                        overlayHaze = null,
+                        visibilityProgress = visibilityProgress,
+                        isLiquidGlass = isLiquidGlass,
+                        reduceMotion = reduceMotion,
+                        reportWalkthroughTarget = true,
+                        onClick = {
+                            if (isProfileSelected) {
+                                onTabReselected?.invoke(NavTab.PROFILE)
+                            } else {
+                                onTabSelected(NavTab.PROFILE)
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -1349,12 +1690,13 @@ fun FrostedNavigationRail(
 private fun NavbarRailColumn(
     tabs: List<NavTab>,
     selectedIndex: Int,
+    indicatorAlpha: Float = 1f,
     tabSlotHeight: androidx.compose.ui.unit.Dp,
     showLabels: Boolean,
     reduceMotion: Boolean,
     style: NavbarStyle,
     glassStyle: GlassStyle = GlassStyle.LIQUID,
-    indicatorIndex: Float = selectedIndex.toFloat(),
+    indicatorIndex: Float = selectedIndex.coerceAtLeast(0).toFloat(),
     onAnyTabPressedChanged: (Boolean) -> Unit = {},
     onTabSelected: (NavTab) -> Unit,
     onTabReselected: ((NavTab) -> Unit)?,
@@ -1379,10 +1721,11 @@ private fun NavbarRailColumn(
         Box(
             Modifier
                 .matchParentSize()
+                .graphicsLayer { alpha = indicatorAlpha }
                 .drawBehind {
-                    if (count == 0 || size.height <= 0f) return@drawBehind
+                    if (count == 0 || size.height <= 0f || indicatorAlpha <= 0.01f) return@drawBehind
                     val tabH = size.height / count
-                    val delta = abs(selectedIndex - indicatorIndex).coerceIn(0f, 1.5f)
+                    val delta = abs(selectedIndex.coerceAtLeast(0) - indicatorIndex).coerceIn(0f, 1.5f)
                     val stretchFactor = if (reduceMotion) 0f else delta
                     val flightStretch = if (isLiquidGlass) {
                         stretchFactor * Dimens.spacing12.toPx()
@@ -1489,6 +1832,8 @@ private fun NavbarRailColumn(
                     }
                 }
 
+                val tabLabel = stringResource(tab.labelRes)
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1501,6 +1846,9 @@ private fun NavbarRailColumn(
                         .semantics {
                             this.role = Role.Tab
                             this.selected = isSelected
+                            if (!showLabels) {
+                                this.contentDescription = tabLabel
+                            }
                         }
                         .selectable(
                             selected = isSelected,
@@ -1524,7 +1872,7 @@ private fun NavbarRailColumn(
                     ) {
                         Icon(
                             imageVector = tab.iconSet.forState(isSelected),
-                            contentDescription = if (showLabels) null else tab.title,
+                            contentDescription = null,
                             tint = tint,
                             modifier = Modifier.size(if (showLabels) Dimens.iconM else Dimens.iconL)
                         )
@@ -1539,7 +1887,7 @@ private fun NavbarRailColumn(
                             10.5.sp
                         }
                         Text(
-                            text = tab.title,
+                            text = stringResource(tab.labelRes),
                             color = tint,
                             style = AppTypography.labelSmall,
                             fontSize = effectiveFontSize,
@@ -1553,28 +1901,4 @@ private fun NavbarRailColumn(
             }
         }
     }
-}
-
-/**
- * Legacy wrapper preserved for source compatibility; delegates directly to [FrostedNavigationRail].
- */
-@Composable
-fun AdaptiveNavigationRail(
-    currentRoute: String,
-    onTabSelected: (NavTab) -> Unit,
-    onTabReselected: ((NavTab) -> Unit)? = null,
-    style: NavbarStyle = NavbarStyle.FLOATING,
-    isCompactHeight: Boolean = false,
-    isVisible: Boolean = true,
-    modifier: Modifier = Modifier
-) {
-    FrostedNavigationRail(
-        currentRoute = currentRoute,
-        onTabSelected = onTabSelected,
-        onTabReselected = onTabReselected,
-        style = style,
-        isCompactHeight = isCompactHeight,
-        isVisible = isVisible,
-        modifier = modifier
-    )
 }

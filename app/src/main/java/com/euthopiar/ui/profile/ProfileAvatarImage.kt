@@ -28,6 +28,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.semantics.contentDescription as a11yContentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -259,14 +262,17 @@ private fun AnimatedPixelAvatarImage(
 
     val shouldAnimate = wantsAnimation && frames.size > 1
     val frameIndexState = remember(bundled.key, frames.size) { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     if (shouldAnimate) {
         val frameMs = bundled.frameDurationMs.toLong().coerceAtLeast(32L)
-        LaunchedEffect(bundled.key, frames.size, frameMs) {
-            delay(280L)
-            while (isActive) {
-                delay(frameMs)
-                frameIndexState.intValue = (frameIndexState.intValue + 1) % frames.size
+        LaunchedEffect(bundled.key, frames.size, frameMs, lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                delay(280L)
+                while (isActive) {
+                    delay(frameMs)
+                    frameIndexState.intValue = (frameIndexState.intValue + 1) % frames.size
+                }
             }
         }
     }

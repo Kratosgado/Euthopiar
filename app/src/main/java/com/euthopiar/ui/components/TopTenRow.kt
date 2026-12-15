@@ -65,6 +65,8 @@ import androidx.compose.ui.zIndex
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.request.bitmapConfig
 import coil3.toBitmap
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.ui.theme.rememberAdaptiveHorizontalPadding
@@ -116,6 +118,9 @@ fun rememberPosterTint(
                 val request = ImageRequest.Builder(context)
                     .data(imageUrl)
                     .size(100, 150)
+                    .allowHardware(false)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .memoryCachePolicy(coil3.request.CachePolicy.DISABLED)
                     .build()
                 val result = context.imageLoader.execute(request)
                 if (result is SuccessResult) {
@@ -125,7 +130,13 @@ fun rememberPosterTint(
                     } else {
                         rawBitmap
                     }
-                    val palette = androidx.palette.graphics.Palette.from(bitmap).generate()
+                    val palette = try {
+                        androidx.palette.graphics.Palette.from(bitmap).generate()
+                    } finally {
+                        if (bitmap !== rawBitmap && !bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
+                    }
                     val swatch = palette.vibrantSwatch
                         ?: palette.lightVibrantSwatch
                         ?: palette.darkVibrantSwatch
@@ -200,6 +211,12 @@ fun TopTenRow(
         saver = androidx.compose.foundation.lazy.LazyListState.Saver
     ) {
         androidx.compose.foundation.lazy.LazyListState()
+    }
+    val firstRankItemId = topItems.firstOrNull()?.id
+    LaunchedEffect(firstRankItemId) {
+        if (firstRankItemId != null && !topTenRowState.isScrollInProgress && topTenRowState.firstVisibleItemIndex > 0) {
+            topTenRowState.scrollToItem(0)
+        }
     }
 
     Column(

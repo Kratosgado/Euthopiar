@@ -134,47 +134,11 @@ val GlassSurfaceNavbar = Color(0xD90E1118)
 val GlassBorder = Outline
 val RefractiveGlassBorder = Outline
 
-// ============================================================================
-// Deprecated Legacy Aliases (Supported during incremental screen migrations)
-// ============================================================================
-@Deprecated("Use Background instead", ReplaceWith("Background"))
-val VelvetBlack = Background
-
-@Deprecated("Use SurfaceLow instead", ReplaceWith("SurfaceLow"))
-val ObsidianDark = SurfaceLow
-
-@Deprecated("Use SurfaceLow instead", ReplaceWith("SurfaceLow"))
-val GlassSurface = SurfaceLow
-
-@Deprecated("Use SurfaceHigh instead", ReplaceWith("SurfaceHigh"))
-val GlassSurfacePill = SurfaceHigh
-
 @Deprecated("Use TextPrimary instead", ReplaceWith("TextPrimary"))
 val PureWhite = TextPrimary
-
-@Deprecated("Use Background instead", ReplaceWith("Background"))
-val PureBlack = Color(0xFF000000)
 
 @Deprecated("Use TextTertiary instead", ReplaceWith("TextTertiary"))
 val TextMuted = TextTertiary
 
 @Deprecated("Use Warning or TextPrimary instead", ReplaceWith("Warning"))
 val StarGold = Color(0xFFFFD700)
-
-@Deprecated("Use Background instead", ReplaceWith("Background"))
-val BackgroundDark = Background
-
-@Deprecated("Use SurfaceLow instead", ReplaceWith("SurfaceLow"))
-val SurfaceDark = SurfaceLow
-
-@Deprecated("Use SurfaceMid instead", ReplaceWith("SurfaceMid"))
-val SurfaceGlass = SurfaceMid
-
-@Deprecated("Use Outline instead", ReplaceWith("Outline"))
-val SurfaceGlassBorder = Outline
-
-@Deprecated("Use Error instead", ReplaceWith("Error"))
-val CrimsonAlert = Error
-
-@Deprecated("Use Success instead", ReplaceWith("Success"))
-val EmeraldGreen = Success

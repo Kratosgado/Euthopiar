@@ -2,6 +2,7 @@ package com.euthopiar.ui.navigation
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -22,11 +23,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -315,7 +320,7 @@ fun AppNavHost(
     val visibleEntries by navController.visibleEntries.collectAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: NavTab.HOME.route
     val isFullscreenRoute: (String?) -> Boolean = { route ->
-        route != null && (route.startsWith("details") || route.startsWith("player") || route.startsWith("plugin_manager") || route.startsWith("settings/"))
+        route != null && (route.startsWith("details") || route.startsWith("player") || route.startsWith("settings/") || route.startsWith("recommender"))
     }
     val isFullscreen = isFullscreenRoute(currentRoute)
     val isAnyFullscreenVisible = isFullscreen || visibleEntries.any { isFullscreenRoute(it.destination.route) }
@@ -345,7 +350,9 @@ fun AppNavHost(
     val glassOverlayHostState = remember { GlassOverlayHostState() }
     val liquidBackdropController = com.euthopiar.ui.theme.rememberLiquidBackdropController()
     val tiltLightState = rememberLiquidTiltLightState(
-        enabled = glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID && !reduceMotion
+        enabled = glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID &&
+            !reduceMotion &&
+            !currentRoute.startsWith("player")
     )
 
     CompositionLocalProvider(
@@ -536,15 +543,21 @@ fun AppNavHost(
 
         val onSelectNavTab: (NavTab) -> Unit = { tab ->
             navbarVisible.value = true
-            if (tab == NavTab.HOME) {
-                navController.popBackStack(NavTab.HOME.route, inclusive = false)
-            } else {
-                navController.navigate(tab.route) {
-                    popUpTo(navController.graph.startDestinationId) {
-                        saveState = true
+            when (tab) {
+                NavTab.HOME -> {
+                    navController.popBackStack(NavTab.HOME.route, inclusive = false)
+                }
+                NavTab.DISCOVER -> {
+                    navController.navigateSafely("recommender")
+                }
+                else -> {
+                    navController.navigate(tab.route) {
+                        popUpTo(navController.graph.startDestinationId) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
                     }
-                    launchSingleTop = true
-                    restoreState = true
                 }
             }
         }
@@ -651,11 +664,27 @@ fun AppNavHost(
                 }
                 val isLiquidStyleActive = glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID
                 val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                val activeConnectedTvEarly = connectedTv
+                val showTvQuickPillEarly = activeConnectedTvEarly != null &&
+                    tvConnState == com.euthopiar.data.tv.TvConnectionState.CONNECTED &&
+                    !currentRoute.startsWith("player") &&
+                    currentRoute != "settings/tv_companion" &&
+                    dismissedPillForTvId != activeConnectedTvEarly.id
+                val needsOverlayHaze = glassOverlayHostState.hasEntries ||
+                    snackbarHostState.currentSnackbarData != null ||
+                    showTvQuickPillEarly ||
+                    WalkthroughCoordinator.instance.isActive
+                val needsNavbarHaze = isUiBlurEnabled &&
+                    !isLowEndDevice &&
+                    !captureLiquidBackdrop &&
+                    !isAnyFullscreenVisible &&
+                    navbarVisible.value
+                val navbarHazeModifier = if (needsNavbarHaze) Modifier.hazeSource(state = navbarHazeState) else Modifier
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(state = overlayHazeState, zIndex = 0f)
+                            .then(if (needsOverlayHaze) Modifier.hazeSource(state = overlayHazeState, zIndex = 0f) else Modifier)
                     ) {
                     NavHost(
                         navController = navController,
@@ -742,9 +771,10 @@ fun AppNavHost(
                 HomeScreen(
                     registry = registry,
                     liquidBackdropController = if (captureLiquidBackdrop && isHomeActiveRoute) liquidBackdropController else null,
+                    onOpenRecommender = { navController.navigateSafely("recommender") },
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = navbarHazeState),
+                        .then(navbarHazeModifier),
                     onMediaClick = { item: MediaItem ->
                         navController.navigateSafely(
                             buildDetailsRoute(
@@ -850,7 +880,7 @@ fun AppNavHost(
                 SearchScreen(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = navbarHazeState),
+                        .then(navbarHazeModifier),
                     onMediaClick = { item: MediaItem ->
                         navController.navigateSafely(
                             buildDetailsRoute(
@@ -883,6 +913,9 @@ fun AppNavHost(
                     },
                     onNavigateToPluginManager = {
                         navController.navigateSafely("settings/plugins")
+                    },
+                    onOpenRecommender = {
+                        navController.navigateSafely("recommender")
                     }
                 )
             }
@@ -993,6 +1026,9 @@ fun AppNavHost(
                     },
                     onNavigateToPluginManager = {
                         navController.navigateSafely("settings/plugins")
+                    },
+                    onOpenRecommender = {
+                        navController.navigateSafely("recommender")
                     }
                 )
             }
@@ -1174,7 +1210,7 @@ fun AppNavHost(
                 com.euthopiar.ui.library.LibraryScreen(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = navbarHazeState),
+                        .then(navbarHazeModifier),
                     onMediaClick = { mediaId, type, prov ->
                         val providerName = prov ?: registry.activePlugin.value.name
                         navController.navigateSafely(
@@ -1290,7 +1326,7 @@ fun AppNavHost(
                 com.euthopiar.ui.library.LibraryScreen(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = navbarHazeState),
+                        .then(navbarHazeModifier),
                     onMediaClick = { mediaId, type, prov ->
                         val providerName = prov ?: registry.activePlugin.value.name
                         navController.navigateSafely(
@@ -1405,7 +1441,7 @@ fun AppNavHost(
                 com.euthopiar.ui.profile.ProfileScreen(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = navbarHazeState),
+                        .then(navbarHazeModifier),
                     onNavigateToPage = { route -> navController.navigateSafely(route) }
                 )
             }
@@ -1452,7 +1488,7 @@ fun AppNavHost(
                 com.euthopiar.ui.profile.ProfileScreen(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(state = navbarHazeState),
+                        .then(navbarHazeModifier),
                     onNavigateToPage = { route -> navController.navigateSafely(route) }
                 )
             }
@@ -1601,14 +1637,53 @@ fun AppNavHost(
             }
 
             composable(
-                route = "plugin_manager",
-                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
-                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
-                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
-                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+                route = "recommender",
+                enterTransition = {
+                    if (reduceMotion) {
+                        fadeIn(snap())
+                    } else {
+                        fadeIn(tween(400, easing = Motion.EaseOutQuint)) +
+                            scaleIn(initialScale = 0.985f, animationSpec = tween(420, easing = Motion.EaseOutQuint))
+                    }
+                },
+                exitTransition = {
+                    if (reduceMotion) {
+                        fadeOut(snap())
+                    } else {
+                        fadeOut(tween(220, easing = Motion.EaseOutQuint)) +
+                            scaleOut(targetScale = 1.012f, animationSpec = tween(220))
+                    }
+                },
+                popEnterTransition = {
+                    if (reduceMotion) {
+                        fadeIn(snap())
+                    } else {
+                        fadeIn(tween(300, easing = Motion.EaseOutQuint))
+                    }
+                },
+                popExitTransition = {
+                    if (reduceMotion) {
+                        fadeOut(snap())
+                    } else {
+                        fadeOut(tween(220, easing = Motion.EaseOutQuint)) +
+                            scaleOut(targetScale = 0.985f, animationSpec = tween(220))
+                    }
+                }
             ) {
-                com.euthopiar.ui.settings.PluginManagerScreen(
-                    onBack = { navController.popBackStack() }
+                com.euthopiar.ui.recommender.RecommenderScreen(
+                    onBack = { navController.popBackStack() },
+                    onMediaClick = { item: MediaItem ->
+                        navController.navigateSafely(
+                            buildDetailsRoute(
+                                mediaId = item.id,
+                                provider = item.provider ?: "tmdb",
+                                type = item.type.name,
+                                title = item.title,
+                                posterUrl = item.posterUrl ?: item.backdropUrl,
+                                logoUrl = item.logoUrl
+                            )
+                        )
+                    }
                 )
             }
                 }
@@ -1629,6 +1704,8 @@ fun AppNavHost(
                     style = navbarStyle,
                     isCompactHeight = windowDimensions.isCompactHeight,
                     isVisible = navbarVisible.value && !isAnyFullscreenVisible,
+                    profileAvatarId = activeProfile.avatarId,
+                    profileName = activeProfile.name,
                     onTabSelected = onSelectNavTab,
                     onTabReselected = onReselectNavTab,
                     modifier = Modifier
@@ -1644,6 +1721,8 @@ fun AppNavHost(
                     onTabSelected = onSelectNavTab,
                     onTabReselected = onReselectNavTab,
                     isVisible = navbarVisible.value && !isAnyFullscreenVisible,
+                    profileAvatarId = activeProfile.avatarId,
+                    profileName = activeProfile.name,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .then(ignitionNavModifier)
@@ -1955,41 +2034,6 @@ private fun TvQuickRemotePill(
                 modifier = Modifier.size(14.dp)
             )
         }
-        }
-    }
-}
-
-@Composable
-fun PlaceholderScreen(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = Dimens.spacing24, vertical = Dimens.spacing24)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = title,
-                style = AppTypography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
-            )
-            Spacer(modifier = Modifier.height(Dimens.spacing8))
-            Text(
-                text = subtitle,
-                style = AppTypography.bodyMedium,
-                color = TextTertiary
-            )
         }
     }
 }

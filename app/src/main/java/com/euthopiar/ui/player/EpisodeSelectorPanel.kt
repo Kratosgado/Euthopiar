@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -1564,19 +1565,19 @@ private fun PlayingEqualizerBars(reduceMotion: Boolean) {
     }
 
     val transition = rememberInfiniteTransition(label = "playingEqBars")
-    val b1 by transition.animateFloat(
+    val b1 = transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "eqBar1"
     )
-    val b2 by transition.animateFloat(
+    val b2 = transition.animateFloat(
         initialValue = 0.95f,
         targetValue = 0.30f,
         animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "eqBar2"
     )
-    val b3 by transition.animateFloat(
+    val b3 = transition.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.85f,
         animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
@@ -1591,21 +1592,33 @@ private fun PlayingEqualizerBars(reduceMotion: Boolean) {
         Box(
             modifier = Modifier
                 .width(2.dp)
-                .height((9f * b1).dp)
+                .height(9.dp)
+                .graphicsLayer {
+                    scaleY = b1.value
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                }
                 .clip(ShapeFull)
                 .background(Color.White)
         )
         Box(
             modifier = Modifier
                 .width(2.dp)
-                .height((9f * b2).dp)
+                .height(9.dp)
+                .graphicsLayer {
+                    scaleY = b2.value
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                }
                 .clip(ShapeFull)
                 .background(Color.White)
         )
         Box(
             modifier = Modifier
                 .width(2.dp)
-                .height((9f * b3).dp)
+                .height(9.dp)
+                .graphicsLayer {
+                    scaleY = b3.value
+                    transformOrigin = TransformOrigin(0.5f, 1f)
+                }
                 .clip(ShapeFull)
                 .background(Color.White)
         )

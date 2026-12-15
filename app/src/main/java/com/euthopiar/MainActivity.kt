@@ -30,12 +30,17 @@ import com.euthopiar.data.preferences.PreferencesRepository
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.MaterialTheme
 import com.euthopiar.core.registry.PluginRegistry
@@ -164,36 +169,45 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {}
         }
         setContent {
-            EuthopiarTheme {
-                var showSplash by rememberSaveable { mutableStateOf(!isWarmStart) }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
+                    appLanguageTag = "en",
+                    regionPresets = com.euthopiar.core.util.TmdbBridge.activeRegionPresets
+                )
+            }
 
-                androidx.compose.runtime.LaunchedEffect(showSplash) {
-                    if (!showSplash) {
-                        hasShownSplashInProcess = true
-                        com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
-                    } else {
-                        // Safety watchdog prevents any OS frame/animator stall from holding a black splash curtain.
-                        delay(com.euthopiar.ui.splash.AppIgnitionTokens.OpticalHoldSafetyCeilingMs + 2_500L)
-                        hasShownSplashInProcess = true
-                        com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
-                        showSplash = false
+            run {
+                EuthopiarTheme {
+                    var showSplash by rememberSaveable { mutableStateOf(!isWarmStart) }
+
+                    androidx.compose.runtime.LaunchedEffect(showSplash) {
+                        if (!showSplash) {
+                            hasShownSplashInProcess = true
+                            com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
+                        } else {
+                            // Safety watchdog prevents any OS frame/animator stall from holding a black splash curtain.
+                            delay(com.euthopiar.ui.splash.AppIgnitionTokens.OpticalHoldSafetyCeilingMs + 2_500L)
+                            hasShownSplashInProcess = true
+                            com.euthopiar.ui.splash.AppLaunchCoordinator.notifyIgnitionFinished()
+                            showSplash = false
+                        }
                     }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                ) {
-                    AppNavHost(registry = PluginRegistry.Default)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        AppNavHost(registry = PluginRegistry.Default)
 
-                    if (showSplash) {
-                        AppIgnitionSequence(
-                            onIgnitionFinished = {
-                                hasShownSplashInProcess = true
-                                showSplash = false
-                            }
-                        )
+                        if (showSplash) {
+                            AppIgnitionSequence(
+                                onIgnitionFinished = {
+                                    hasShownSplashInProcess = true
+                                    showSplash = false
+                                }
+                            )
+                        }
                     }
                 }
             }

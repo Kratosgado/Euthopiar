@@ -8,8 +8,10 @@ import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.transformations
 import com.euthopiar.ui.util.TrimTransparentTransformation
+import com.euthopiar.core.addons.CatalogMetadataMediator
 import com.euthopiar.core.model.CatalogRow
 import com.euthopiar.core.model.MediaItem
+import com.euthopiar.core.model.MediaType
 import com.euthopiar.core.repository.ProviderRepository
 import com.euthopiar.core.util.AppSessionManager
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -44,12 +47,15 @@ import com.euthopiar.ui.theme.computeBatchExitStaggers
 import com.euthopiar.ui.theme.computeClearAllExitStaggers
 import kotlinx.coroutines.Job
 
-enum class HomeFilterTab(val label: String) {
-    ALL("All"),
-    MOVIES("Movies"),
-    TV_SHOWS("TV Shows"),
-    ANIME("Anime"),
-    TRENDING("Trending")
+enum class HomeFilterTab(
+    val label: String,
+    @androidx.annotation.StringRes val labelRes: Int
+) {
+    ALL("All", com.euthopiar.R.string.home_tab_all),
+    MOVIES("Movies", com.euthopiar.R.string.home_tab_movies),
+    TV_SHOWS("TV Shows", com.euthopiar.R.string.home_tab_tv_shows),
+    ANIME("Anime", com.euthopiar.R.string.home_tab_anime),
+    TRENDING("Trending", com.euthopiar.R.string.home_tab_trending)
 }
 
 sealed interface HomeUiState {
@@ -59,7 +65,8 @@ sealed interface HomeUiState {
         val catalogRows: List<CatalogRow>,
         val availableTabs: List<HomeFilterTab> = listOf(HomeFilterTab.ALL),
         val filteredRows: List<CatalogRow> = catalogRows,
-        val rowsByTab: Map<HomeFilterTab, List<CatalogRow>> = emptyMap()
+        val rowsByTab: Map<HomeFilterTab, List<CatalogRow>> = emptyMap(),
+        val heroItemsByTab: Map<HomeFilterTab, List<MediaItem>> = emptyMap()
     ) : HomeUiState
     data class Error(
         val error: UserError = UserError.Unknown,
@@ -119,12 +126,36 @@ class HomeViewModel(
         combine(_selectedTab, preferencesRepository.contentRegionPresets) { tab, presets ->
             tab to presets
         }.flatMapLatest { (tab, presets) ->
-            val mediaType = when (tab) {
-                HomeFilterTab.ANIME -> com.euthopiar.core.model.MediaType.ANIME
-                HomeFilterTab.TV_SHOWS -> com.euthopiar.core.model.MediaType.TV_SERIES
-                else -> com.euthopiar.core.model.MediaType.MOVIE
+            when (tab) {
+                HomeFilterTab.TRENDING -> flow {
+                    val isGlobal = presets == listOf(com.euthopiar.core.model.ContentRegionPreset.GLOBAL)
+                    val trendingAll = if (isGlobal) {
+                        runCatching {
+                            com.euthopiar.core.util.TmdbBridge.fetchTrendingAll(timeWindow = "day")
+                        }.getOrDefault(emptyList()).filter { isTopTenSafe(it) }
+                    } else {
+                        emptyList()
+                    }
+                    if (trendingAll.isNotEmpty()) {
+                        emit(trendingAll)
+                    } else {
+                        topTenRepository.observeTopTen(MediaType.MOVIE, presets = presets)
+                            .collect { emit(it) }
+                    }
+                }
+                HomeFilterTab.TV_SHOWS -> topTenRepository.observeTopTen(
+                    MediaType.TV_SERIES,
+                    presets = presets
+                ).map { items -> items.filter { isTopTenSafe(it) } }
+                HomeFilterTab.ANIME -> topTenRepository.observeTopTen(
+                    MediaType.ANIME,
+                    presets = presets
+                ).map { items -> items.filter { isTopTenSafe(it) } }
+                else -> topTenRepository.observeTopTen(
+                    MediaType.MOVIE,
+                    presets = presets
+                )
             }
-            topTenRepository.observeTopTen(mediaType, presets = presets)
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
@@ -242,11 +273,23 @@ class HomeViewModel(
 
     private var rawCatalogRows: List<CatalogRow> = emptyList()
     private var rawHeroItems: List<MediaItem> = emptyList()
+    private var rawHeroItemsByTab: Map<HomeFilterTab, List<MediaItem>> = emptyMap()
     private var computedTabs: List<HomeFilterTab> = listOf(HomeFilterTab.ALL)
     private var animeCatalogRows: List<CatalogRow> = emptyList()
+    private var lastHeroSeed: Long = 0L
+    private val resolvedHeroLogoCache = mutableMapOf<String, String>()
     private var animeLoadJob: kotlinx.coroutines.Job? = null
     private val _isAnimeLoading = MutableStateFlow(false)
     val isAnimeLoading: StateFlow<Boolean> = _isAnimeLoading.asStateFlow()
+
+    private fun isTopTenSafe(item: MediaItem): Boolean {
+        if ((item.episodeCount ?: 0) > MAX_HERO_EPISODE_COUNT) return false
+        if (item.genres.any { it.equals("Soap", ignoreCase = true) }) return false
+        if (item.type == MediaType.TV_SERIES &&
+            com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(item)
+        ) return false
+        return true
+    }
 
     private fun deduplicateCatalogRows(rows: List<CatalogRow>): List<CatalogRow> {
         val seen = mutableSetOf<String>()
@@ -256,34 +299,26 @@ class HomeViewModel(
         }
     }
 
-    /**
-     * Deduplicates items across the first [maxRows] catalog rows among themselves.
-     * Subsequent rows (index >= maxRows) are preserved untouched to avoid starving genre rails.
-     */
-    private fun deduplicateProminentCatalogItems(rows: List<CatalogRow>, maxRows: Int = 3): List<CatalogRow> {
-        if (rows.isEmpty()) return rows
-        val seenIds = HashSet<String>()
-        val seenTitles = HashSet<String>()
-
-        fun normTitle(t: String): String = t.lowercase().filter { it.isLetterOrDigit() }
-        fun normId(id: String): String = id.trim().removePrefix("movie_").removePrefix("tv_")
-
-        return rows.mapIndexed { index, row ->
-            if (index < maxRows) {
-                val uniqueItems = row.items.filter { item ->
-                    val cleanId = normId(item.id)
-                    val cleanTitle = normTitle(item.title)
-                    val isDup = (cleanId.isNotEmpty() && cleanId in seenIds) ||
-                            (cleanTitle.isNotEmpty() && cleanTitle in seenTitles)
-                    if (!isDup) {
-                        if (cleanId.isNotEmpty()) seenIds.add(cleanId)
-                        if (cleanTitle.isNotEmpty()) seenTitles.add(cleanTitle)
-                        true
-                    } else false
-                }
-                if (uniqueItems.size >= 3) row.copy(items = uniqueItems) else row
+    private fun buildHeroMap(
+        tabs: List<HomeFilterTab>,
+        rowsMap: Map<HomeFilterTab, List<CatalogRow>>,
+        allHeroes: List<MediaItem> = rawHeroItems
+    ): Map<HomeFilterTab, List<MediaItem>> {
+        val topTenFallback = universalTopTen.value
+        return tabs.associateWith { tab ->
+            val baseList = if (tab == HomeFilterTab.ALL && allHeroes.isNotEmpty()) {
+                allHeroes.filter { isHeroEligible(it) }.takeIf { it.isNotEmpty() }
+                    ?: buildHeroItemsForTab(tab, rowsMap[tab].orEmpty(), topTenFallback, lastHeroSeed)
             } else {
-                row
+                buildHeroItemsForTab(tab, rowsMap[tab].orEmpty(), topTenFallback, lastHeroSeed)
+            }
+            baseList.map { item ->
+                if (!item.logoUrl.isNullOrBlank()) {
+                    item
+                } else {
+                    val backfilled = resolvedHeroLogoCache[item.id]
+                    if (!backfilled.isNullOrBlank()) item.copy(logoUrl = backfilled) else item
+                }
             }
         }
     }
@@ -319,13 +354,18 @@ class HomeViewModel(
     private fun updateSuccessState() {
         if (rawCatalogRows.isEmpty()) return
         val rowsMap = computedTabs.associateWith { tab -> filterRowsForTab(tab, rawCatalogRows) }
-        val filtered = rowsMap[_selectedTab.value] ?: filterRowsForTab(_selectedTab.value, rawCatalogRows)
+        val heroMap = buildHeroMap(computedTabs, rowsMap, rawHeroItems)
+        rawHeroItemsByTab = heroMap
+        val currentTab = _selectedTab.value
+        val filtered = rowsMap[currentTab] ?: filterRowsForTab(currentTab, rawCatalogRows)
+        val activeHeroes = heroMap[currentTab]?.takeIf { it.isNotEmpty() } ?: rawHeroItems
         _uiState.value = HomeUiState.Success(
-            heroItems = rawHeroItems,
+            heroItems = activeHeroes,
             catalogRows = rawCatalogRows,
             availableTabs = computedTabs,
             filteredRows = filtered,
-            rowsByTab = rowsMap
+            rowsByTab = rowsMap,
+            heroItemsByTab = heroMap
         )
     }
 
@@ -335,7 +375,9 @@ class HomeViewModel(
             HomeFilterTab.TRENDING -> {
                 val trendingRows = rows.filter { row ->
                     val t = row.title.lowercase()
-                    t.contains("trend") || t.contains("popular") || t.contains("featured") || t.contains("top")
+                    val eb = row.eyebrow?.lowercase().orEmpty()
+                    t.contains("trend") || t.contains("popular") || t.contains("featured") || t.contains("top") ||
+                        eb == "trending" || eb == "spotlight"
                 }
                 if (trendingRows.isNotEmpty()) trendingRows else rows.take(2)
             }
@@ -372,6 +414,10 @@ class HomeViewModel(
                 .distinctUntilChanged()
                 .collect { presets ->
                     com.euthopiar.core.util.TmdbBridge.activeRegionPresets = presets
+                    com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
+                        appLanguageTag = "en",
+                        regionPresets = presets
+                    )
                     loadCatalog()
                 }
         }
@@ -722,6 +768,7 @@ class HomeViewModel(
                 val providerHash = currentProvider.hashCode().toLong()
                 val sessionIdx = AppSessionManager.getSessionIndex().toLong()
                 val combinedSeed = (providerHash * 37L) xor (sessionIdx * 10007L)
+                lastHeroSeed = combinedSeed
                 val providerRandom = kotlin.random.Random(combinedSeed)
 
                 // 3. Select hero candidates from the top regional/core rows so regional presets never get diluted by global progressive rails
@@ -735,21 +782,24 @@ class HomeViewModel(
                 }.coerceAtMost(rows.size)
 
                 val heroSourceRows = rows.take(pinnedCoreCount).ifEmpty { rows }
-                val rawCandidates = heroSourceRows.flatMap { it.items }
-                    .filter { !it.backdropUrl.isNullOrBlank() || !it.posterUrl.isNullOrBlank() }
+                val rawCandidates = heroSourceRows
+                    .filterNot { row ->
+                        val t = row.title.lowercase()
+                        val eb = row.eyebrow?.lowercase().orEmpty()
+                        t.contains("serial") || t.contains("soap") || eb.contains("serial")
+                    }
+                    .ifEmpty { heroSourceRows }
+                    .flatMap { it.items }
+                    .filter { isHeroEligible(it) }
                     .distinctBy { it.id }
 
-                val candidates = (if (activePresets.any { it.isIndianRegion }) {
-                    rawCandidates.filterNot { com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(it) }
-                } else {
-                    rawCandidates
-                }).map { item ->
+                val candidates = rawCandidates.map { item ->
                     if (!item.logoUrl.isNullOrBlank()) {
                         item
                     } else {
-                        val isTv = item.type == com.euthopiar.core.model.MediaType.TV_SERIES ||
-                            item.type == com.euthopiar.core.model.MediaType.ANIME
+                        val isTv = item.type == MediaType.TV_SERIES || item.type == MediaType.ANIME
                         val cachedLogo = com.euthopiar.core.util.TmdbBridge.getCachedLogo(item.id, isTv)
+                            ?: CatalogMetadataMediator.getCachedLogoUrl(item.id)
                         if (!cachedLogo.isNullOrBlank()) item.copy(logoUrl = cachedLogo) else item
                     }
                 }
@@ -784,12 +834,8 @@ class HomeViewModel(
                     }.awaitAll()
                 }
 
-                // Prioritize items that have verified studio clear logos (up to 6 in carousel)
-                val heroCandidatesPool = if (activePresets.any { it.isIndianRegion }) {
-                    resolvedHeroes.filterNot { com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(it) }
-                } else {
-                    resolvedHeroes
-                }
+                // Enforce global >100 episode & soap eligibility across ALL regions
+                val heroCandidatesPool = resolvedHeroes.filter { isHeroEligible(it) }
                 val heroWithLogos = heroCandidatesPool.filter { !it.logoUrl.isNullOrBlank() }
                 val heroItems = if (heroWithLogos.size >= 4) {
                     heroWithLogos.take(6)
@@ -800,6 +846,7 @@ class HomeViewModel(
                 val resolvedLogosById = heroItems
                     .mapNotNull { h -> h.logoUrl?.takeIf { it.isNotBlank() }?.let { h.id to it } }
                     .toMap()
+                resolvedHeroLogoCache.putAll(resolvedLogosById)
 
                 // 5. Keep regional/core rows pinned at the top; permute secondary discovery rows and rotate item offsets
                 val processedRows = if (rows.size > pinnedCoreCount) {
@@ -822,10 +869,10 @@ class HomeViewModel(
                         if (!item.logoUrl.isNullOrBlank()) {
                             item
                         } else {
-                            val isTv = item.type == com.euthopiar.core.model.MediaType.TV_SERIES ||
-                                item.type == com.euthopiar.core.model.MediaType.ANIME
+                            val isTv = item.type == MediaType.TV_SERIES || item.type == MediaType.ANIME
                             val cachedLogo = resolvedLogosById[item.id]
                                 ?: com.euthopiar.core.util.TmdbBridge.getCachedLogo(item.id, isTv)
+                                ?: CatalogMetadataMediator.getCachedLogoUrl(item.id)
                             if (!cachedLogo.isNullOrBlank()) item.copy(logoUrl = cachedLogo) else item
                         }
                     }
@@ -845,28 +892,38 @@ class HomeViewModel(
                 }
 
                 val distinctRowHeaders = deduplicateCatalogRows(enrichedRows)
-                rawCatalogRows = deduplicateProminentCatalogItems(distinctRowHeaders, maxRows = 3)
+                rawCatalogRows = distinctRowHeaders
                 rawHeroItems = heroItems
 
                 // Compute bulletproof self-pruning tabs (with first-class Anime tab always accessible)
-                computedTabs = computeHomeTabs(enrichedRows)
+                computedTabs = computeHomeTabs(distinctRowHeaders)
 
                 if (_selectedTab.value !in computedTabs) {
                     _selectedTab.value = HomeFilterTab.ALL
                 }
 
-                val rowsMap = computedTabs.associateWith { tab -> filterRowsForTab(tab, enrichedRows) }
-                val filtered = rowsMap[_selectedTab.value] ?: filterRowsForTab(_selectedTab.value, enrichedRows)
+                val rowsMap = computedTabs.associateWith { tab -> filterRowsForTab(tab, distinctRowHeaders) }
+                val heroMap = buildHeroMap(computedTabs, rowsMap, heroItems)
+                rawHeroItemsByTab = heroMap
+                val currentTab = _selectedTab.value
+                val filtered = rowsMap[currentTab] ?: filterRowsForTab(currentTab, distinctRowHeaders)
+                val activeHeroes = heroMap[currentTab]?.takeIf { it.isNotEmpty() } ?: heroItems
 
                 if (!coroutineContext.isActive) return
                 // 6. Emit Success IMMEDIATELY so the home feed appears instantaneously
                 _uiState.value = HomeUiState.Success(
-                    heroItems = heroItems,
-                    catalogRows = enrichedRows,
+                    heroItems = activeHeroes,
+                    catalogRows = distinctRowHeaders,
                     availableTabs = computedTabs,
                     filteredRows = filtered,
-                    rowsByTab = rowsMap
+                    rowsByTab = rowsMap,
+                    heroItemsByTab = heroMap
                 )
+
+                // Preload anime catalog quietly in background so swiping to Anime renders Hero + rows immediately
+                if (animeCatalogRows.isEmpty()) {
+                    loadAnimeCatalogIfNeeded()
+                }
 
                 // Non-blocking backfill for any hero slide whose logo timed out during initial paint
                 val missingHeroLogos = heroItems.filter { it.logoUrl.isNullOrBlank() }
@@ -888,6 +945,7 @@ class HomeViewModel(
                             }.awaitAll().filterNotNull().toMap()
                         }
                         if (backfilled.isNotEmpty() && isActive) {
+                            resolvedHeroLogoCache.putAll(backfilled)
                             rawHeroItems = rawHeroItems.map { hero ->
                                 val logo = backfilled[hero.id]
                                 if (!logo.isNullOrBlank() && hero.logoUrl.isNullOrBlank()) hero.copy(logoUrl = logo) else hero
@@ -917,17 +975,27 @@ class HomeViewModel(
                         try {
                             val req = ImageRequest.Builder(app)
                                 .data(logoUrl)
+                                .size(600, 260)
                                 .transformations(TrimTransparentTransformation())
                                 .build()
                             imageLoader.enqueue(req)
                         } catch (_: Exception) {}
                     }
 
-                    val allPreloadUrls = (heroBackdropUrls + visiblePosterUrls).distinct()
-                    for (url in allPreloadUrls) {
+                    for (url in heroBackdropUrls.distinct()) {
                         try {
                             val req = ImageRequest.Builder(app)
                                 .data(url)
+                                .size(1080, 608)
+                                .build()
+                            imageLoader.enqueue(req)
+                        } catch (_: Exception) {}
+                    }
+                    for (url in visiblePosterUrls.distinct()) {
+                        try {
+                            val req = ImageRequest.Builder(app)
+                                .data(url)
+                                .size(342, 513)
                                 .build()
                             imageLoader.enqueue(req)
                         } catch (_: Exception) {}
@@ -969,18 +1037,95 @@ internal fun classifyCatalogItem(item: MediaItem, rowTitle: String): HomeFilterT
     return HomeFilterTab.MOVIES
 }
 
+internal const val MAX_HERO_EPISODE_COUNT = 100
+
+internal fun isHeroEligible(
+    item: MediaItem,
+    isSoapCheck: (MediaItem) -> Boolean = { com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(it) }
+): Boolean {
+    if (item.backdropUrl.isNullOrBlank() && item.posterUrl.isNullOrBlank()) return false
+    if ((item.episodeCount ?: 0) > MAX_HERO_EPISODE_COUNT) return false
+    if (item.genres.any { it.equals("Soap", ignoreCase = true) }) return false
+    if (item.type == MediaType.TV_SERIES && isSoapCheck(item)) return false
+    return true
+}
+
+internal fun buildHeroItemsForTab(
+    tab: HomeFilterTab,
+    tabRows: List<CatalogRow>,
+    topTenFallback: List<MediaItem>,
+    seed: Long,
+    isSoapCheck: (MediaItem) -> Boolean = { com.euthopiar.core.util.TmdbBridge.isIndianTvSerial(it) }
+): List<MediaItem> {
+    val cleanRows = tabRows.filterNot { row ->
+        val t = row.title.lowercase()
+        val eb = row.eyebrow?.lowercase().orEmpty()
+        t.contains("serial") || t.contains("soap") || eb.contains("serial")
+    }
+
+    val rawPool = when (tab) {
+        HomeFilterTab.MOVIES -> (cleanRows.flatMap { it.items } + topTenFallback)
+            .filter { it.type == MediaType.MOVIE }
+        HomeFilterTab.TV_SHOWS -> (cleanRows.flatMap { it.items } + topTenFallback)
+            .filter { it.type == MediaType.TV_SERIES }
+        HomeFilterTab.ANIME -> {
+            val combined = cleanRows.flatMap { row ->
+                row.items.filter { it.type == MediaType.ANIME || classifyCatalogItem(it, row.title) == HomeFilterTab.ANIME }
+            } + topTenFallback
+            val animeTyped = combined.filter { it.type == MediaType.ANIME }
+            if (animeTyped.isNotEmpty()) animeTyped else combined
+        }
+        HomeFilterTab.TRENDING -> {
+            val trendingRows = cleanRows.filter { row ->
+                val t = row.title.lowercase()
+                val eb = row.eyebrow?.lowercase().orEmpty()
+                t.contains("trend") || t.contains("popular") || t.contains("spotlight") ||
+                    eb == "trending" || eb == "spotlight"
+            }
+            (trendingRows.ifEmpty { cleanRows }.flatMap { it.items } + topTenFallback)
+        }
+        HomeFilterTab.ALL -> cleanRows.flatMap { it.items } + topTenFallback
+    }
+
+    val eligible = rawPool
+        .distinctBy { it.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").lowercase(java.util.Locale.US) }
+        .filter { isHeroEligible(it, isSoapCheck) }
+        .map { item ->
+            if (!item.logoUrl.isNullOrBlank()) {
+                item
+            } else {
+                val isTv = item.type == MediaType.TV_SERIES || item.type == MediaType.ANIME
+                val cachedLogo = com.euthopiar.core.util.TmdbBridge.getCachedLogo(item.id, isTv)
+                    ?: CatalogMetadataMediator.getCachedLogoUrl(item.id)
+                if (!cachedLogo.isNullOrBlank()) item.copy(logoUrl = cachedLogo) else item
+            }
+        }
+
+    val tabRandom = kotlin.random.Random(seed xor (tab.ordinal.toLong() * 7919L))
+    val withLogos = eligible.filter { !it.logoUrl.isNullOrBlank() }.shuffled(tabRandom)
+    val withoutLogos = eligible.filter { it.logoUrl.isNullOrBlank() }.shuffled(tabRandom)
+    return if (withLogos.size >= 4) {
+        withLogos.take(6)
+    } else {
+        (withLogos + withoutLogos).take(6)
+    }
+}
+
 internal fun computeHomeTabs(rows: List<CatalogRow>): List<HomeFilterTab> {
     val hasMovies = rows.any { row -> row.items.any { classifyCatalogItem(it, row.title) == HomeFilterTab.MOVIES } }
     val hasTv = rows.any { row -> row.items.any { classifyCatalogItem(it, row.title) == HomeFilterTab.TV_SHOWS } }
     val hasTrending = rows.any {
         val t = it.title.lowercase()
-        t.contains("trend") || t.contains("popular") || t.contains("featured") || t.contains("top")
+        val eb = it.eyebrow?.lowercase().orEmpty()
+        t.contains("trend") || t.contains("popular") || t.contains("featured") || t.contains("top") ||
+            eb == "trending" || eb == "spotlight"
     }
 
-    val tabs = mutableListOf(HomeFilterTab.ALL)
+    val tabs = mutableListOf<HomeFilterTab>()
+    if (hasTrending) tabs.add(HomeFilterTab.TRENDING)
+    tabs.add(HomeFilterTab.ANIME)
+    tabs.add(HomeFilterTab.ALL)
     if (hasMovies) tabs.add(HomeFilterTab.MOVIES)
     if (hasTv) tabs.add(HomeFilterTab.TV_SHOWS)
-    tabs.add(HomeFilterTab.ANIME)
-    if (hasTrending) tabs.add(HomeFilterTab.TRENDING)
     return tabs
 }

@@ -8,6 +8,27 @@
 
 ---
 
+### What's New in Euthopiar v1.9.0
+
+**Discover — Interactive AI Movie & Series Recommender**
+- Added a dedicated **Discover** tab right on the bottom navigation bar powered by your own free Google AI Studio API key, with guided setup and automatic free-tier model detection.
+- Explore recommendations through animated **Sakura** and **Winter** canopies with gentle wind physics, hanging cinema cards, mood/era/tone controls, and **"Similar to"** matching directly from any movie or series page.
+
+**Caption Style, Animation & Placement Studio**
+- Customize captions live while watching (via the in-player **Subtitles → Style & Place** tab) or from **Settings → Playback** with an interactive preview stage and animation replay button.
+- Includes 5 one-tap presets (`Cinema`, `Netflix`, `Apple Glass`, `Anime Crisp`, `High Contrast`), 4 font styles, Bold toggle, 6 cinema text colors, vector Crisp Outline / Soft Shadow / Soft Glow edges, Dark Pill / Glass Pill / Solid Box backdrops with adjustable opacity, and 6 smooth GPU cue animations (`Off`, `Soft Fade`, `Slide Up`, `Soft Pop`, `Cinema Focus`, `Smooth Wipe`).
+- Place captions anywhere with **Bottom**, **Lower Third**, or **Top** zones, **Left / Center / Right** alignment, and a `0–40%` height slider that stays clear of player controls while respecting embedded anime sign positioning by default. All caption preferences sync and back up automatically.
+
+**Editorial Home Redesign, 5-Step Onboarding & Unified Navbar**
+- Rebuilt onboarding into 5 focused steps (**Welcome**, **Profile**, **Content Regions**, **Look & Feel** with live Dark/AMOLED & Liquid/Frosted preview, and **Playback & Ready**).
+- Refreshed the Home screen with a vertical right-edge hero slide indicator, cleaner shadowed hero metadata, a centered **All** category wheel, dedicated per-tab Hero carousels, a 100-episode filter keeping long-running daily soaps out of the Hero banner, full Top-10-to-bottom deduplication, redesigned Continue Watching cards with clear logos, and calibrated Large poster scaling.
+- Unified Liquid and Frosted navbars into a sleeker `56dp` icon-only pill with a detached circular Profile avatar orb, and fixed occasional stuck icon glow states and Top 10 scroll position jumps.
+
+**Offline Seeking, Search Speed & Stability**
+- Fixed forward and backward seeking on downloaded cloud videos (`MKV` without cues, unindexed/fragmented `MP4`, `MPEG-TS`, and event `HLS` streams) using background indexers with zero UI stutter.
+- Upgraded Search and Media Details with faster locale-aware metadata routing, deeper regional series catalogs, and tighter undo confirmation dialogs across the app.
+---
+
 ### What's New in Euthopiar v1.8.1
 
 **Playback & Player Polish**

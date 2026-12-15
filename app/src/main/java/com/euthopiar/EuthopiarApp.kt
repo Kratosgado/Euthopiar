@@ -29,34 +29,14 @@ import java.util.concurrent.TimeUnit
 class EuthopiarApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
-        val prefs = getSharedPreferences("euthopiar_session", Context.MODE_PRIVATE)
-        val lastIndex = prefs.getInt("launch_session_index", 0)
-        val nextIndex = lastIndex + 1
-        prefs.edit().putInt("launch_session_index", nextIndex).apply()
-        AppSessionManager.initialize(nextIndex)
-
-        // Initialize 50MB HTTP disk cache and connection pool immediately
-        DohDns.initHttpCache(cacheDir)
+        com.euthopiar.data.gifts.OfficialVaultBootstrap.registerIfPresent(this)
+        // Lightweight non-blocking reference wiring on main thread
         com.euthopiar.core.util.TmdbBridge.initDiskCache(cacheDir)
         com.euthopiar.core.util.TmdbBridge.configureStaticCatalog(com.euthopiar.core.BuildConfig.STATIC_CATALOG_BASE_URL)
-
-        // Immediately warm DNS in parallel for all critical media, poster CDN, and metadata hosts
-        // BEFORE any UI, catalog, or Coil image requests fire!
-        DohDns.DEFAULT.prefetch(
-            "euthopiar-vault.sehgalvansh716.workers.dev",
-            "thearcreactorguy.github.io",
-            "image.tmdb.org",
-            "api.themoviedb.org",
-            "graphql.anilist.co"
-        )
-
-        // Synchronously initialize JsPluginStorage, AddonRepository, and P2P engine instances
         com.euthopiar.core.js.JsPluginStorage.getInstance(this)
         com.euthopiar.core.addons.AddonRepository.getInstance(this)
         com.euthopiar.core.p2p.P2pStreamingEngine.initialize(this)
-        com.euthopiar.core.p2p.P2pSettingsRepository.initialize(this)
         com.euthopiar.core.browser.HeadlessWebResolver.getInstance(this)
-        com.euthopiar.data.tv.TvCompanionManager.getInstance(this)
 
         val appScope = CoroutineScope(Dispatchers.IO)
 
@@ -73,6 +53,35 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
                     .collect { (d, k) -> com.euthopiar.core.util.TmdbBridge.configureSource(d, k) }
             }
         } catch (_: Exception) {}
+        // Offload blocking SharedPreferences, 50MB OkHttp disk cache creation, DNS prefetch,
+        // and companion network callback registration off the cold-start UI thread
+        appScope.launch {
+            try {
+                val prefs = getSharedPreferences("euthopiar_session", Context.MODE_PRIVATE)
+                val nextIndex = prefs.getInt("launch_session_index", 0) + 1
+                prefs.edit().putInt("launch_session_index", nextIndex).apply()
+                AppSessionManager.initialize(nextIndex)
+            } catch (_: Exception) {}
+
+            try {
+                DohDns.initHttpCache(cacheDir)
+                DohDns.DEFAULT.prefetch(
+                    "euthopiar-vault.sehgalvansh716.workers.dev",
+                    "thearcreactorguy.github.io",
+                    "image.tmdb.org",
+                    "api.themoviedb.org",
+                    "graphql.anilist.co"
+                )
+            } catch (_: Exception) {}
+
+            try {
+                com.euthopiar.core.p2p.P2pSettingsRepository.initialize(this@EuthopiarApp)
+            } catch (_: Exception) {}
+
+            try {
+                com.euthopiar.data.tv.TvCompanionManager.getInstance(this@EuthopiarApp)
+            } catch (_: Exception) {}
+        }
 
         // Critical startup path: initialize plugins & restore active provider immediately
         appScope.launch {
@@ -155,6 +164,14 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
                         }
                     }.collect { }
                 }
+            } catch (_: Exception) {}
+        }
+
+        // Deferred pre-warm for Discover Sakura/Winter botanical atlas after startup completes
+        CoroutineScope(Dispatchers.Default).launch {
+            delay(2_500L)
+            try {
+                com.euthopiar.ui.recommender.SeasonalBotanicalAtlas.preloadAsync()
             } catch (_: Exception) {}
         }
 

@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.LocalDensity
 import com.euthopiar.ui.util.findActivity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -324,7 +325,7 @@ fun PlayerTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = stringResource(R.string.onboarding_back),
                         tint = Color.White,
                         modifier = Modifier.size(PlayerTokens.IconBackArrow)
                     )
@@ -354,7 +355,7 @@ fun PlayerTopBar(
                                 .padding(horizontal = Dimens.spacing8, vertical = Dimens.spacing2)
                         ) {
                             Text(
-                                text = "LIVE",
+                                text = stringResource(R.string.player_live_badge),
                                 color = Color.White,
                                 style = AppTypography.badge,
                                 maxLines = 1,
@@ -404,13 +405,13 @@ fun PlayerTopBar(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Outlined.DownloadDone,
-                                        contentDescription = "Offline playback",
+                                        contentDescription = stringResource(R.string.player_offline_desc),
                                         tint = Color.White,
                                         modifier = Modifier.size(Dimens.iconXS)
                                     )
                                     Spacer(modifier = Modifier.width(Dimens.spacing4))
                                     Text(
-                                        text = "Offline",
+                                        text = stringResource(R.string.player_offline_badge),
                                         style = PlayerTokens.TooltipLabel,
                                         color = Color.White,
                                         maxLines = 1,
@@ -458,7 +459,7 @@ fun PlayerTopBar(
                         ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_player_pip),
-                                contentDescription = "Picture in Picture",
+                                contentDescription = stringResource(R.string.player_pip_desc),
                                 tint = Color.White,
                                 modifier = Modifier.size(PlayerTokens.IconHeader)
                             )
@@ -468,6 +469,7 @@ fun PlayerTopBar(
 
                 val castPressState = rememberLiquidPressState()
                 val castPressProgress = animateLiquidPressProgress(castPressState.isPressed)
+                val castExternalDesc = stringResource(R.string.player_cast_external_desc)
                 Box(
                     modifier = Modifier
                         .size(Dimens.minTouchTarget)
@@ -475,7 +477,7 @@ fun PlayerTopBar(
                             pressState = castPressState,
                             liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                             role = Role.Button,
-                            onClickLabel = "Cast and External Playback",
+                            onClickLabel = castExternalDesc,
                             onClick = onCastClick
                         )
                         .tvFocusable(shape = PlayerTokens.RadiusCircle),
@@ -493,7 +495,7 @@ fun PlayerTopBar(
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_player_cast),
-                            contentDescription = "Cast and External Playback",
+                            contentDescription = castExternalDesc,
                             tint = Color.White,
                             modifier = Modifier.size(PlayerTokens.IconHeader)
                         )
@@ -503,6 +505,9 @@ fun PlayerTopBar(
                 if (onToggleLock != null) {
                     val lockPressState = rememberLiquidPressState()
                     val lockPressProgress = animateLiquidPressProgress(lockPressState.isPressed)
+                    val lockToggleDesc = stringResource(
+                        if (isScreenLocked) R.string.player_unlock_desc else R.string.player_lock_desc
+                    )
                     Box(
                         modifier = Modifier
                             .size(Dimens.minTouchTarget)
@@ -510,7 +515,7 @@ fun PlayerTopBar(
                                 pressState = lockPressState,
                                 liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                 role = Role.Button,
-                                onClickLabel = if (isScreenLocked) "Unlock Player" else "Lock Player",
+                                onClickLabel = lockToggleDesc,
                                 onClick = onToggleLock
                             )
                             .tvFocusable(shape = PlayerTokens.RadiusCircle),
@@ -530,68 +535,12 @@ fun PlayerTopBar(
                                 painter = painterResource(
                                     id = if (isScreenLocked) R.drawable.ic_player_unlock else R.drawable.ic_player_lock
                                 ),
-                                contentDescription = if (isScreenLocked) "Unlock Player" else "Lock Player",
+                                contentDescription = lockToggleDesc,
                                 tint = Color.White,
                                 modifier = Modifier.size(PlayerTokens.IconHeader)
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Modern Format Badges (4K, Dolby Vision, Atmos, HDR).
- */
-@Composable
-fun PlayerFormatBadges(
-    formatInfo: MediaFormatInfo,
-    visible: Boolean,
-    modifier: Modifier = Modifier
-) {
-    if (!formatInfo.hasAnyBadge) return
-    val reduceMotion = LocalReduceMotion.current
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else PlayerTokens.ControlsShowDuration)),
-        exit = fadeOut(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else PlayerTokens.ControlsHideDuration)),
-        modifier = modifier
-    ) {
-        val badges = remember(formatInfo) {
-            val list = mutableListOf<String>()
-            formatInfo.resolutionBadge?.let { list.add(it) }
-            formatInfo.dynamicRangeBadge?.let { list.add(it) }
-            formatInfo.audioBadge?.let { list.add(it) }
-            list
-        }
-
-        if (badges.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
-                    .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-            ) {
-                badges.forEachIndexed { index, badge ->
-                    if (index > 0) {
-                        Box(
-                            modifier = Modifier
-                                .height(Dimens.spacing12)
-                                .width(HairlineWidth)
-                                .background(EuthopiarColors.HairlineBorder)
-                        )
-                    }
-                    Text(
-                        text = badge,
-                        style = PlayerTokens.PillText,
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
             }
         }
@@ -704,7 +653,7 @@ fun PlayerCenterCluster(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SkipPrevious,
-                                contentDescription = "Previous Episode",
+                                contentDescription = stringResource(R.string.player_prev_episode_desc),
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -738,6 +687,9 @@ fun PlayerCenterCluster(
                     }
 
                     // Solid White Play/Pause Circle (THE ONLY solid white element)
+                    val playPauseLabel = stringResource(
+                        if (isPlaying) R.string.library_action_pause else R.string.details_play
+                    )
                     Box(
                         modifier = Modifier
                             .size(playSize)
@@ -745,7 +697,7 @@ fun PlayerCenterCluster(
                                 enabled = !showBufferingSpinner,
                                 isWhiteElement = true,
                                 role = Role.Button,
-                                onClickLabel = if (isPlaying) "Pause" else "Play",
+                                onClickLabel = playPauseLabel,
                                 onClick = onTogglePlayPause
                             )
                             .tvFocusable(shape = CircleShape)
@@ -769,7 +721,9 @@ fun PlayerCenterCluster(
                             ) { playing ->
                                 Icon(
                                     imageVector = if (playing) LucideIcons.Pause else LucideIcons.Play,
-                                    contentDescription = if (playing) "Pause" else "Play",
+                                    contentDescription = stringResource(
+                                        if (playing) R.string.library_action_pause else R.string.details_play
+                                    ),
                                     tint = PlayerTokens.LabelDark,
                                     modifier = Modifier.size(PlayerTokens.IconPlayPause)
                                 )
@@ -791,6 +745,7 @@ fun PlayerCenterCluster(
                     if (hasNextEpisode) {
                         val nextPressState = rememberLiquidPressState()
                         val nextPressProgress = animateLiquidPressProgress(nextPressState.isPressed, enabled = !isSpinning)
+                        val nextEpDesc = stringResource(R.string.player_next_episode_desc)
                         Box(
                             modifier = Modifier
                                 .size(sideSize)
@@ -799,7 +754,7 @@ fun PlayerCenterCluster(
                                     pressState = nextPressState,
                                     liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                     role = Role.Button,
-                                    onClickLabel = "Next Episode",
+                                    onClickLabel = nextEpDesc,
                                     onClick = onNextEpisode
                                 )
                                 .tvFocusable(shape = PlayerTokens.RadiusCircle)
@@ -812,7 +767,7 @@ fun PlayerCenterCluster(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SkipNext,
-                                contentDescription = "Next Episode",
+                                contentDescription = nextEpDesc,
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -864,7 +819,10 @@ private fun SeekIntervalButton(
         label = "seekDimmedAlpha"
     )
 
-    val labelText = if (isForward) "Forward $intervalSeconds seconds" else "Rewind $intervalSeconds seconds"
+    val labelText = stringResource(
+        if (isForward) R.string.player_forward_seconds_desc else R.string.player_rewind_seconds_desc,
+        intervalSeconds
+    )
     val shortLabel = if (isForward) "Forward ${intervalSeconds}s" else "Rewind ${intervalSeconds}s"
 
     val seekPressState = rememberLiquidPressState()
@@ -1032,7 +990,7 @@ fun P2pSwarmTelemetryBadge(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(Dimens.spacing4)
         ) {
-            val phase = phaseLabel ?: "Searching DHT and trackers for peers"
+            val phase = phaseLabel ?: stringResource(R.string.player_torrent_searching)
             Text(
                 text = phase,
                 style = PlayerTokens.RowMeta.copy(
@@ -1045,7 +1003,7 @@ fun P2pSwarmTelemetryBadge(
             )
             val speedStr = com.euthopiar.core.p2p.formatP2pSpeed(downloadSpeed)
             Text(
-                text = "$peers peers, $seeds seeds ($speedStr)",
+                text = stringResource(R.string.player_torrent_peers_status, peers, seeds, speedStr),
                 style = PlayerTokens.RowMeta.copy(fontSize = 11.sp).tabularNumbers(),
                 color = EuthopiarColors.TextWhite72,
                 textAlign = TextAlign.Center,
@@ -1054,25 +1012,6 @@ fun P2pSwarmTelemetryBadge(
             )
         }
     }
-}
-
-/**
- * Compatibility alias for SeekIntervalGlyph.
- */
-@Composable
-fun SeekIntervalGlyph(
-    isForward: Boolean,
-    intervalSeconds: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    SeekIntervalButton(
-        isForward = isForward,
-        size = 48.dp,
-        intervalSeconds = intervalSeconds,
-        dimmed = false,
-        onClick = onClick
-    )
 }
 
 /**
@@ -1189,6 +1128,11 @@ fun PlayerScrubber(
             }
         }
 
+        val progressDesc = stringResource(
+            R.string.player_progress_desc,
+            formatTimecode(displayPositionMs),
+            formatTimecode(effectiveDuration)
+        )
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1196,7 +1140,7 @@ fun PlayerScrubber(
                 .onSizeChanged { componentWidthPx = it.width.toFloat() }
                 .semantics {
                     this.progressBarRangeInfo = ProgressBarRangeInfo(activeFraction, 0f..1f)
-                    this.contentDescription = "Playback progress, ${formatTimecode(displayPositionMs)} of ${formatTimecode(effectiveDuration)}"
+                    this.contentDescription = progressDesc
                 }
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -1336,7 +1280,7 @@ fun PlayerActionDock(
             // 1. Audio Button
             DockBareIcon(
                 iconRes = R.drawable.ic_player_audio,
-                contentDescription = "Audio Tracks",
+                contentDescription = stringResource(R.string.player_audio_tracks_desc),
                 hasDot = activeSidePanel == PlayerSidePanelType.AUDIO,
                 onClick = {
                     isExpanded = false
@@ -1347,7 +1291,7 @@ fun PlayerActionDock(
             // 2. Subtitles Button
             DockBareIcon(
                 iconRes = R.drawable.ic_player_subtitles,
-                contentDescription = "Subtitles",
+                contentDescription = stringResource(R.string.player_subtitles_desc),
                 hasDot = activeSidePanel == PlayerSidePanelType.SUBTITLES || subtitlesActive,
                 onClick = {
                     isExpanded = false
@@ -1360,7 +1304,7 @@ fun PlayerActionDock(
                 val (qIcon, _) = resolveQualityIconAndLabel(selectedQuality)
                 DockBareIcon(
                     iconRes = qIcon,
-                    contentDescription = "Video Quality",
+                    contentDescription = stringResource(R.string.player_video_quality_desc),
                     hasDot = activeSidePanel == PlayerSidePanelType.VIDEO_QUALITY,
                     onClick = {
                         isExpanded = false
@@ -1372,7 +1316,7 @@ fun PlayerActionDock(
             // 3. Sources ("Stream") Button
             DockBareIcon(
                 iconRes = R.drawable.ic_player_sources,
-                contentDescription = "Stream Sources",
+                contentDescription = stringResource(R.string.player_stream_sources_desc),
                 hasDot = activeSidePanel == PlayerSidePanelType.SOURCES,
                 onClick = {
                     isExpanded = false
@@ -1396,7 +1340,7 @@ fun PlayerActionDock(
             // 5. Settings / Tuning
             DockBareIcon(
                 iconRes = R.drawable.ic_player_tuning,
-                contentDescription = "Player Settings",
+                contentDescription = stringResource(R.string.player_settings_desc),
                 hasDot = activeSidePanel == PlayerSidePanelType.SETTINGS ||
                         activeSidePanel == PlayerSidePanelType.SLEEP_TIMER,
                 onClick = {
@@ -1454,7 +1398,7 @@ fun PlayerActionDock(
                     if (onOpenExternalPlayer != null) {
                         DockBareIcon(
                             iconRes = R.drawable.ic_player_external,
-                            contentDescription = "Open in external player",
+                            contentDescription = stringResource(R.string.player_open_external_desc),
                             hasDot = false,
                             onClick = onOpenExternalPlayer
                         )
@@ -1463,7 +1407,7 @@ fun PlayerActionDock(
                     if (onOpenInfo != null) {
                         DockBareIcon(
                             icon = Icons.Outlined.Info,
-                            contentDescription = "Info",
+                            contentDescription = stringResource(R.string.player_info_desc),
                             hasDot = false,
                             onClick = onOpenInfo
                         )
@@ -1935,16 +1879,16 @@ fun PlayerBottomControls(
                                     ) {
                                         Icon(
                                             imageVector = LucideIcons.AspectRatio,
-                                            contentDescription = "Aspect Ratio",
+                                            contentDescription = stringResource(R.string.player_aspect_ratio_desc),
                                             tint = Color.White,
                                             modifier = Modifier.size(Dimens.iconS)
                                         )
                                     }
                                     val modes = listOf(
-                                        AspectRatioMode.FIT to "Fit",
-                                        AspectRatioMode.ZOOM to "Fill",
+                                        AspectRatioMode.FIT to stringResource(R.string.player_aspect_fit),
+                                        AspectRatioMode.ZOOM to stringResource(R.string.player_aspect_fill),
                                         AspectRatioMode.FIXED_16_9 to "16:9",
-                                        AspectRatioMode.STRETCH to "Stretch"
+                                        AspectRatioMode.STRETCH to stringResource(R.string.player_aspect_stretch)
                                     )
                                     modes.forEach { (mode, label) ->
                                         val isSelected = aspectRatioMode == mode
@@ -1983,7 +1927,7 @@ fun PlayerBottomControls(
                                 ) {
                                     Icon(
                                         imageVector = LucideIcons.AspectRatio,
-                                        contentDescription = "Aspect Ratio",
+                                        contentDescription = stringResource(R.string.player_aspect_ratio_desc),
                                         tint = Color.White,
                                         modifier = Modifier.size(Dimens.iconS)
                                     )
@@ -2064,7 +2008,7 @@ fun PlayerBottomControls(
                                     ) {
                                         Icon(
                                             imageVector = LucideIcons.Speed,
-                                            contentDescription = "Speed",
+                                            contentDescription = stringResource(R.string.player_speed),
                                             tint = Color.White,
                                             modifier = Modifier.size(Dimens.iconS)
                                         )
@@ -2106,7 +2050,7 @@ fun PlayerBottomControls(
                                 ) {
                                     Icon(
                                         imageVector = LucideIcons.Speed,
-                                        contentDescription = "Speed",
+                                        contentDescription = stringResource(R.string.player_speed),
                                         tint = Color.White,
                                         modifier = Modifier.size(Dimens.iconS)
                                     )
@@ -2138,6 +2082,7 @@ fun PlayerBottomControls(
                             isPressed = decoderPressState.isPressed,
                             enabled = !isDecoderExpanded
                         )
+                        val decoderClickDesc = stringResource(R.string.player_decoder_desc, decoderCollapsedLabel)
                         Box(
                             modifier = Modifier
                                 .heightIn(min = 38.dp)
@@ -2266,7 +2211,7 @@ fun PlayerBottomControls(
                             )
                             Spacer(modifier = Modifier.width(Dimens.spacing8))
                             Text(
-                                text = "LIVE",
+                                text = stringResource(R.string.player_live_badge),
                                 color = Color.White,
                                 style = AppTypography.badge,
                                 maxLines = 1,
@@ -2338,6 +2283,7 @@ fun PlayerUnlockCircle(
     ) {
         val unlockPressState = rememberLiquidPressState()
         val unlockPressProgress = animateLiquidPressProgress(unlockPressState.isPressed)
+        val unlockPlayerDesc = stringResource(R.string.player_unlock_desc)
         Box(
             modifier = Modifier
                 .size(PlayerTokens.SizeLockCircle)
@@ -2345,7 +2291,7 @@ fun PlayerUnlockCircle(
                     pressState = unlockPressState,
                     liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                     role = Role.Button,
-                    onClickLabel = "Unlock Player",
+                    onClickLabel = unlockPlayerDesc,
                     onClick = {
                         isUnlockedState = true
                         try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
@@ -2366,7 +2312,7 @@ fun PlayerUnlockCircle(
         ) {
             Icon(
                 imageVector = if (isUnlockedState) LucideIcons.Unlock else LucideIcons.Lock,
-                contentDescription = "Unlock",
+                contentDescription = stringResource(R.string.player_unlock_short),
                 tint = Color.White,
                 modifier = Modifier.size(PlayerTokens.IconHeader)
             )
@@ -2539,16 +2485,16 @@ fun PinchAspectBadge(
 
         val (badgeIconRes, formattedLabel) = when {
             rawUpper.contains("FIT") -> {
-                R.drawable.ic_player_aspect to "Fit to Screen"
+                R.drawable.ic_player_aspect to stringResource(R.string.player_aspect_fit_badge)
             }
             rawUpper.contains("FILL") || rawUpper.contains("ZOOM") -> {
-                R.drawable.ic_player_aspect to "Fill Screen"
+                R.drawable.ic_player_aspect to stringResource(R.string.player_aspect_fill_badge)
             }
             rawUpper.contains("16:9") -> {
-                R.drawable.ic_player_aspect_styled to "16:9 Widescreen"
+                R.drawable.ic_player_aspect_styled to stringResource(R.string.player_aspect_16_9_badge)
             }
             rawUpper.contains("STRETCH") -> {
-                R.drawable.ic_player_aspect to "Stretch to Fill"
+                R.drawable.ic_player_aspect to stringResource(R.string.player_aspect_stretch_badge)
             }
             rawUpper.contains("4K") || rawUpper.contains("2160") -> {
                 R.drawable.ic_quality_4k to raw
@@ -2678,13 +2624,14 @@ fun ResumeNoticeSnackbar(
                 modifier = Modifier.weight(1f, fill = false)
             )
             Spacer(Modifier.width(Dimens.spacing12))
+            val startOverLabel = stringResource(R.string.player_start_over)
             Box(
                 modifier = Modifier
                     .heightIn(min = Dimens.minTouchTarget)
                     .playerPressable(
                         isWhiteElement = true,
                         role = Role.Button,
-                        onClickLabel = "Start Over",
+                        onClickLabel = startOverLabel,
                         onClick = onStartOver
                     ),
                 contentAlignment = Alignment.Center
@@ -2697,7 +2644,7 @@ fun ResumeNoticeSnackbar(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Start Over",
+                        text = startOverLabel,
                         style = PlayerTokens.PillText,
                         color = PlayerTokens.LabelDark,
                         maxLines = 1,

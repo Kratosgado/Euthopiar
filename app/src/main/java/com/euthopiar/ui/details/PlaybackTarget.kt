@@ -1,5 +1,8 @@
 package com.euthopiar.ui.details
 
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.euthopiar.R
 import com.euthopiar.core.model.EpisodeItem
 import com.euthopiar.core.model.MediaDetail
 import com.euthopiar.core.model.MediaItem
@@ -9,19 +12,39 @@ import com.euthopiar.data.local.PlaybackHistoryEntity
 sealed interface PlaybackActionState {
     val label: String
 
-    data class Play(override val label: String = "Play") : PlaybackActionState
+    data class Play(
+        override val label: String = "Play",
+        val isLive: Boolean = false
+    ) : PlaybackActionState
 
     data class Resume(
         override val label: String,
         val progress: Float,
         val minutesLeft: Int,
-        val history: PlaybackHistoryEntity
+        val history: PlaybackHistoryEntity,
+        val seasonNumber: Int? = null,
+        val episodeNumber: Int? = null
     ) : PlaybackActionState
 
     data class Completed(
         override val label: String = "Watch again",
         val history: PlaybackHistoryEntity
     ) : PlaybackActionState
+}
+
+@Composable
+fun PlaybackActionState.localizedLabel(): String = when (this) {
+    is PlaybackActionState.Play -> {
+        if (isLive) stringResource(R.string.playback_watch_live) else stringResource(R.string.details_play)
+    }
+    is PlaybackActionState.Completed -> stringResource(R.string.playback_watch_again)
+    is PlaybackActionState.Resume -> {
+        if (seasonNumber != null && episodeNumber != null && seasonNumber > 0 && episodeNumber > 0) {
+            stringResource(R.string.playback_resume_episode, seasonNumber, episodeNumber)
+        } else {
+            stringResource(R.string.details_resume)
+        }
+    }
 }
 
 object PlaybackTargetHelper {
@@ -34,7 +57,7 @@ object PlaybackTargetHelper {
         mediaType: MediaType? = null
     ): PlaybackActionState {
         if (mediaType == MediaType.LIVE_TV) {
-            return PlaybackActionState.Play("Watch Live")
+            return PlaybackActionState.Play(label = "Watch Live", isLive = true)
         }
         if (history == null) {
             return PlaybackActionState.Play("Play")
@@ -51,7 +74,8 @@ object PlaybackTargetHelper {
 
             val sNum = history.seasonNumber
             val eNum = history.episodeNumber
-            val label = if (isTv && sNum != null && eNum != null && sNum > 0 && eNum > 0) {
+            val hasEpisodeNumbers = isTv && sNum != null && eNum != null && sNum > 0 && eNum > 0
+            val label = if (hasEpisodeNumbers) {
                 "Resume S$sNum E$eNum"
             } else {
                 "Resume"
@@ -68,7 +92,9 @@ object PlaybackTargetHelper {
                 label = label,
                 progress = progress,
                 minutesLeft = minutesLeft,
-                history = history
+                history = history,
+                seasonNumber = if (hasEpisodeNumbers) sNum else null,
+                episodeNumber = if (hasEpisodeNumbers) eNum else null
             )
         }
         return PlaybackActionState.Play("Play")

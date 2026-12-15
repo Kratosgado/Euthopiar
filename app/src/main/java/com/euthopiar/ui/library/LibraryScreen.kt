@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.euthopiar.R
 import com.euthopiar.core.model.MediaType
 import com.euthopiar.data.repository.Playlist
 import com.euthopiar.download.DownloadItem
@@ -141,6 +143,7 @@ fun LibraryScreen(
     val density = LocalDensity.current
     val hapticFeedback = LocalHapticFeedback.current
     val view = LocalView.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val windowDimensions = LocalWindowDimensions.current
     val reduceMotion = LocalReduceMotion.current
     val snackbarController = LocalSnackbarController.current
@@ -322,7 +325,9 @@ fun LibraryScreen(
                         }
                     },
                     onDownloadAll = {
-                        snackbarController.show("Downloading all available titles in ${currentPlaylist.title}")
+                        snackbarController.show(
+                            context.getString(R.string.library_downloading_playlist, currentPlaylist.title)
+                        )
                     },
                     onPlayItem = { item, history ->
                         val s = history?.seasonNumber ?: (if (item.isTvSeries) 1 else null)
@@ -385,7 +390,7 @@ fun LibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Library",
+                                    text = stringResource(R.string.library_title),
                                     style = if (windowDimensions.isCompactHeight) {
                                         LibraryTypography.pageHeadline.copy(fontSize = 26.sp, lineHeight = 32.sp)
                                     } else {
@@ -402,7 +407,7 @@ fun LibraryScreen(
                                 if (canSelect) {
                                     Spacer(modifier = Modifier.width(Dimens.spacing8))
                                     LibraryGlassPill(
-                                        text = "Select",
+                                        text = stringResource(R.string.library_select),
                                         onClick = {
                                             if (!reduceMotion) {
                                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -439,7 +444,7 @@ fun LibraryScreen(
                                     modifier = Modifier.weight(1f, fill = false)
                                 ) { currentCount ->
                                     Text(
-                                        text = "$currentCount selected",
+                                        text = stringResource(R.string.library_selected_count, currentCount),
                                         style = LibraryTypography.pageHeadline.copy(
                                             fontSize = 22.sp,
                                             lineHeight = 28.sp
@@ -458,7 +463,11 @@ fun LibraryScreen(
                                 ) {
                                     if (selectableIds.isNotEmpty()) {
                                         LibraryGlassPill(
-                                            text = if (allSelected) "Deselect all" else "Select all",
+                                            text = if (allSelected) {
+                                                stringResource(R.string.library_deselect_all)
+                                            } else {
+                                                stringResource(R.string.library_select_all)
+                                            },
                                             onClick = {
                                                 if (!reduceMotion) {
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -474,7 +483,7 @@ fun LibraryScreen(
                                     }
 
                                     LibraryGlassPill(
-                                        text = "Done",
+                                        text = stringResource(R.string.action_done),
                                         onClick = { viewModel.exitSelectionMode() },
                                         hazeState = hazeState
                                     )
@@ -484,181 +493,28 @@ fun LibraryScreen(
                     }
                 }
 
-                // 2. Tabs Row: Downloads / Saved / Playlists (14sp text with 1.5dp sliding white underline)
-                val tabTitles = listOf("Downloads", "Saved", "Playlists")
-                val tabCoordinates = remember { mutableStateMapOf<Int, androidx.compose.ui.layout.LayoutCoordinates>() }
-                var tabContainerCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onGloballyPositioned { tabContainerCoordinates = it }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .adaptiveHorizontalSafePadding(
-                                    baseStart = windowDimensions.horizontalMargin,
-                                    baseEnd = windowDimensions.horizontalMargin
-                                ),
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing24),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            tabTitles.forEachIndexed { index, title ->
-                                val isSelected = pagerState.currentPage == index
-                                val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction) - index
-                                val selectionFraction = (1f - kotlin.math.abs(pageOffset)).coerceIn(0f, 1f)
-                                val textColor = androidx.compose.ui.graphics.lerp(
-                                    EuthopiarColors.TextWhite54,
-                                    Color.White,
-                                    selectionFraction
-                                )
-                                val countColor = androidx.compose.ui.graphics.lerp(
-                                    EuthopiarColors.TextWhite42,
-                                    EuthopiarColors.TextWhite72,
-                                    selectionFraction
-                                )
-
-                                Row(
-                                    modifier = Modifier
-                                        .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                                        .onGloballyPositioned { coordinates ->
-                                            tabCoordinates[index] = coordinates
-                                        }
-                                        .pressable(
-                                            scaleDown = 0.98f,
-                                            role = Role.Tab,
-                                            onClick = {
-                                                if (!isSelected) {
-                                                    if (!reduceMotion) {
-                                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    }
-                                                    coroutineScope.launch {
-                                                        if (reduceMotion) {
-                                                            pagerState.scrollToPage(index)
-                                                        } else {
-                                                            pagerState.animateScrollToPage(index)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        )
-                                        .padding(vertical = Dimens.spacing12),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = title,
-                                        style = (if (isSelected) LibraryTypography.tab14Active else LibraryTypography.tab14Inactive).copy(color = textColor),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-
-                                    // Tab counts styled small (11sp) with tabular figures
-                                    val countForTab = when (title) {
-                                        "Downloads" -> downloads.size
-                                        "Saved" -> items.size
-                                        "Playlists" -> playlists.size
-                                        else -> 0
-                                    }
-
-                                    if (countForTab > 0) {
-                                        Spacer(modifier = Modifier.width(Dimens.spacing8))
-                                        AnimatedContent(
-                                            targetState = countForTab,
-                                            transitionSpec = {
-                                                if (reduceMotion) {
-                                                    fadeIn(snap()) togetherWith fadeOut(snap())
-                                                } else {
-                                                    (fadeIn(tween(QuietRecedeMotionTokens.CountBadgeDurationMs)) +
-                                                        slideInVertically(tween(QuietRecedeMotionTokens.CountBadgeDurationMs)) { -it / 2 }) togetherWith
-                                                    (fadeOut(tween(140)) +
-                                                        slideOutVertically(tween(140)) { it / 2 })
-                                                }
-                                            },
-                                            label = "libraryTabCount"
-                                        ) { animatedCount ->
-                                            Text(
-                                                text = "$animatedCount",
-                                                style = LibraryTypography.metadata11.copy(
-                                                    fontSize = 11.sp,
-                                                    color = countColor
-                                                ).tabularNumbers(),
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-
-                                    // Downloads tab: subtle 4dp live-state dot if any active download
-                                    if (title == "Downloads") {
-                                        AnimatedVisibility(
-                                            visible = hasActiveDownloads,
-                                            enter = if (reduceMotion) fadeIn(snap()) else scaleIn(tween(Motion.DurationMicro)) + fadeIn(tween(Motion.DurationMicro)),
-                                            exit = if (reduceMotion) fadeOut(snap()) else scaleOut(tween(Motion.DurationMicro)) + fadeOut(tween(Motion.DurationMicro))
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Spacer(modifier = Modifier.width(Dimens.spacing8))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(Dimens.spacing4)
-                                                        .clip(CircleShape)
-                                                        .background(Color.White.copy(alpha = 0.85f))
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                // 2. Tabs Row: Isolated composable so pagerState.currentPageOffsetFraction never recomposes HorizontalPager tabs
+                LibraryTabBar(
+                    pagerState = pagerState,
+                    downloadsCount = downloads.size,
+                    savedCount = items.size,
+                    playlistsCount = playlists.size,
+                    hasActiveDownloads = hasActiveDownloads,
+                    horizontalMargin = windowDimensions.horizontalMargin,
+                    reduceMotion = reduceMotion,
+                    onTabClick = { index ->
+                        if (!reduceMotion) {
+                            hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        coroutineScope.launch {
+                            if (reduceMotion) {
+                                pagerState.scrollToPage(index)
+                            } else {
+                                pagerState.animateScrollToPage(index)
                             }
                         }
-
-                        // Full-width 0.5px hairline divider under the entire tab row
-                        LibraryHairlineDivider(modifier = Modifier.align(Alignment.BottomStart))
-
-                        // Sliding & Resizing 1.5dp White Underline (GPU compositor graphicsLayer, zero layout reflow)
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .height(LibraryDimens.underlineHeight)
-                                .graphicsLayer {
-                                    val continuousPosition = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
-                                    val baseIndex = continuousPosition.toInt().coerceIn(0, 2)
-                                    val nextIndex = (baseIndex + 1).coerceIn(0, 2)
-                                    val fraction = (continuousPosition - baseIndex).coerceIn(0f, 1f)
-
-                                    val parent = tabContainerCoordinates
-                                    val baseCoords = tabCoordinates[baseIndex]
-                                    val nextCoords = tabCoordinates[nextIndex]
-
-                                    if (parent != null && parent.isAttached && baseCoords != null && baseCoords.isAttached) {
-                                        val basePos = parent.localPositionOf(baseCoords, androidx.compose.ui.geometry.Offset.Zero)
-                                        val baseW = baseCoords.size.width.toFloat()
-
-                                        val nextPos = if (nextCoords != null && nextCoords.isAttached) {
-                                            parent.localPositionOf(nextCoords, androidx.compose.ui.geometry.Offset.Zero)
-                                        } else {
-                                            basePos
-                                        }
-                                        val nextW = if (nextCoords != null && nextCoords.isAttached) {
-                                            nextCoords.size.width.toFloat()
-                                        } else {
-                                            baseW
-                                        }
-
-                                        val startX = androidx.compose.ui.util.lerp(basePos.x, nextPos.x, fraction)
-                                        val targetW = androidx.compose.ui.util.lerp(baseW, nextW, fraction)
-                                        translationX = startX
-                                        scaleX = targetW / 1.dp.toPx()
-                                        alpha = 1f
-                                    } else {
-                                        alpha = 0f
-                                    }
-                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                }
-                                .width(1.dp)
-                                .background(Color.White)
-                        )
                     }
-                }
+                )
 
                 // 3. Horizontal Pager (Downloads, Saved, Playlists)
                 HorizontalPager(
@@ -800,9 +656,17 @@ fun LibraryScreen(
         ) {
             val count = selectedItemIds.size
             val actionLabel = if (pagerState.currentPage == 0) {
-                if (count == 0) "Delete downloads" else "Delete $count download${if (count != 1) "s" else ""}"
+                when (count) {
+                    0 -> stringResource(R.string.library_delete_downloads)
+                    1 -> stringResource(R.string.library_delete_downloads_one)
+                    else -> stringResource(R.string.library_delete_downloads_many, count)
+                }
             } else {
-                if (count == 0) "Remove from saved" else "Remove $count title${if (count != 1) "s" else ""}"
+                when (count) {
+                    0 -> stringResource(R.string.library_remove_saved)
+                    1 -> stringResource(R.string.library_remove_saved_one)
+                    else -> stringResource(R.string.library_remove_saved_many, count)
+                }
             }
 
             Box(
@@ -855,22 +719,22 @@ fun LibraryScreen(
                 val meta = if (!dl.subtitle.isNullOrBlank()) {
                     dl.subtitle
                 } else if (dl.seasonNumber != null && dl.episodeNumber != null) {
-                    "Season ${dl.seasonNumber}, Episode ${dl.episodeNumber}"
+                    stringResource(R.string.library_season_episode_full, dl.seasonNumber, dl.episodeNumber)
                 } else if (dl.isTvSeries) {
-                    "TV Series"
+                    stringResource(R.string.library_type_tv_series)
                 } else {
-                    "Movie"
+                    stringResource(R.string.library_type_movie)
                 }
                 Triple(dl.title, meta, dl.posterUrl)
             }
         } else {
             items.filter { it.id in selectedItemIds }.map { item ->
                 val meta = if (item.seasonNumber != null && item.episodeNumber != null) {
-                    "Season ${item.seasonNumber}, Episode ${item.episodeNumber}"
+                    stringResource(R.string.library_season_episode_full, item.seasonNumber, item.episodeNumber)
                 } else if (item.mediaType == MediaType.TV_SERIES) {
-                    "TV Series"
+                    stringResource(R.string.library_type_tv_series)
                 } else {
-                    "Movie"
+                    stringResource(R.string.library_type_movie)
                 }
                 Triple(item.title, meta, item.posterUrl)
             }
@@ -878,14 +742,27 @@ fun LibraryScreen(
 
         EuthopiarGlassDialog(
             onDismissRequest = { showConfirmDeleteDialog = false },
-            title = if (isDownloadsTab) "Delete Selected Downloads?" else "Remove from Saved?",
+            title = stringResource(
+                if (isDownloadsTab) R.string.library_dialog_delete_downloads_title
+                else R.string.library_dialog_remove_saved_title
+            ),
             message = if (isDownloadsTab) {
-                "Are you sure you want to permanently delete $count downloaded item${if (count != 1) "s" else ""} from local device storage?"
+                if (count == 1) {
+                    stringResource(R.string.library_dialog_delete_downloads_one)
+                } else {
+                    stringResource(R.string.library_dialog_delete_downloads_many, count)
+                }
             } else {
-                "Are you sure you want to remove $count selected title${if (count != 1) "s" else ""} from your saved library?"
+                if (count == 1) {
+                    stringResource(R.string.library_dialog_remove_saved_one)
+                } else {
+                    stringResource(R.string.library_dialog_remove_saved_many, count)
+                }
             },
-            confirmText = if (isDownloadsTab) "Delete" else "Remove",
-            dismissText = "Cancel",
+            confirmText = stringResource(
+                if (isDownloadsTab) R.string.library_action_delete else R.string.library_action_remove
+            ),
+            dismissText = stringResource(R.string.action_cancel),
             icon = Icons.Outlined.DeleteOutline,
             isDestructive = true,
             hazeState = hazeState,
@@ -900,7 +777,11 @@ fun LibraryScreen(
                         )
                     } else {
                         val posters = previewItems.mapNotNull { it.third }
-                        val label = "${previewItems.first().first}, +${previewItems.size - 1} more"
+                        val label = stringResource(
+                            R.string.library_multi_preview,
+                            previewItems.first().first,
+                            previewItems.size - 1
+                        )
                         EuthopiarDialogMultiItemRow(
                             posterUrls = posters,
                             label = label
@@ -912,7 +793,13 @@ fun LibraryScreen(
                 showConfirmDeleteDialog = false
                 if (isDownloadsTab) {
                     viewModel.deleteSelectedDownloads()
-                    snackbarController.show("Deleted $count download${if (count != 1) "s" else ""}")
+                    snackbarController.show(
+                        if (count == 1) {
+                            context.getString(R.string.library_deleted_downloads_one)
+                        } else {
+                            context.getString(R.string.library_deleted_downloads_many, count)
+                        }
+                    )
                 } else {
                     performQuietRemovalHaptic(view)
                     val toRemove = items.filter { it.id in selectedItemIds }
@@ -925,8 +812,12 @@ fun LibraryScreen(
                         reduceMotion = reduceMotion
                     ) { undoAction ->
                         snackbarController.show(
-                            message = "Removed $count title${if (count != 1) "s" else ""}",
-                            actionLabel = "Undo",
+                            message = if (count == 1) {
+                                context.getString(R.string.library_removed_titles_one)
+                            } else {
+                                context.getString(R.string.library_removed_titles_many, count)
+                            },
+                            actionLabel = context.getString(R.string.action_undo),
                             durationMillis = 4500L
                         ) {
                             undoAction()
@@ -944,7 +835,7 @@ fun LibraryScreen(
             onDismiss = { showCreatePlaylistDialog = false },
             onConfirm = { name ->
                 viewModel.createPlaylist(name)
-                snackbarController.show("Created playlist \"$name\"")
+                snackbarController.show(context.getString(R.string.library_created_playlist, name))
             },
             existingPlaylists = playlists,
             hazeState = hazeState
@@ -952,4 +843,182 @@ fun LibraryScreen(
     }
 }
 }
+}
+
+@Composable
+private fun LibraryTabBar(
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    downloadsCount: Int,
+    savedCount: Int,
+    playlistsCount: Int,
+    hasActiveDownloads: Boolean,
+    horizontalMargin: androidx.compose.ui.unit.Dp,
+    reduceMotion: Boolean,
+    onTabClick: (Int) -> Unit
+) {
+    val tabTitles = listOf(
+        stringResource(R.string.library_tab_downloads),
+        stringResource(R.string.library_tab_saved),
+        stringResource(R.string.library_tab_playlists)
+    )
+    val tabCoordinates = remember { mutableStateMapOf<Int, androidx.compose.ui.layout.LayoutCoordinates>() }
+    var tabContainerCoordinates by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { tabContainerCoordinates = it }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .adaptiveHorizontalSafePadding(
+                        baseStart = horizontalMargin,
+                        baseEnd = horizontalMargin
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing24),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabTitles.forEachIndexed { index, title ->
+                    val isSelected = pagerState.currentPage == index
+                    val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction) - index
+                    val selectionFraction = (1f - kotlin.math.abs(pageOffset)).coerceIn(0f, 1f)
+                    val textColor = androidx.compose.ui.graphics.lerp(
+                        EuthopiarColors.TextWhite54,
+                        Color.White,
+                        selectionFraction
+                    )
+                    val countColor = androidx.compose.ui.graphics.lerp(
+                        EuthopiarColors.TextWhite42,
+                        EuthopiarColors.TextWhite72,
+                        selectionFraction
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                            .onGloballyPositioned { coordinates ->
+                                tabCoordinates[index] = coordinates
+                            }
+                            .pressable(
+                                scaleDown = 0.98f,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (!isSelected) {
+                                        onTabClick(index)
+                                    }
+                                }
+                            )
+                            .padding(vertical = Dimens.spacing12),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = title,
+                            style = (if (isSelected) LibraryTypography.tab14Active else LibraryTypography.tab14Inactive).copy(color = textColor),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        val countForTab = when (index) {
+                            0 -> downloadsCount
+                            1 -> savedCount
+                            2 -> playlistsCount
+                            else -> 0
+                        }
+
+                        if (countForTab > 0) {
+                            Spacer(modifier = Modifier.width(Dimens.spacing8))
+                            AnimatedContent(
+                                targetState = countForTab,
+                                transitionSpec = {
+                                    if (reduceMotion) {
+                                        fadeIn(snap()) togetherWith fadeOut(snap())
+                                    } else {
+                                        (fadeIn(tween(QuietRecedeMotionTokens.CountBadgeDurationMs)) +
+                                            slideInVertically(tween(QuietRecedeMotionTokens.CountBadgeDurationMs)) { -it / 2 }) togetherWith
+                                        (fadeOut(tween(140)) +
+                                            slideOutVertically(tween(140)) { it / 2 })
+                                    }
+                                },
+                                label = "libraryTabCount"
+                            ) { animatedCount ->
+                                Text(
+                                    text = "$animatedCount",
+                                    style = LibraryTypography.metadata11.copy(
+                                        fontSize = 11.sp,
+                                        color = countColor
+                                    ).tabularNumbers(),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        if (index == 0) {
+                            AnimatedVisibility(
+                                visible = hasActiveDownloads,
+                                enter = if (reduceMotion) fadeIn(snap()) else scaleIn(tween(Motion.DurationMicro)) + fadeIn(tween(Motion.DurationMicro)),
+                                exit = if (reduceMotion) fadeOut(snap()) else scaleOut(tween(Motion.DurationMicro)) + fadeOut(tween(Motion.DurationMicro))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(Dimens.spacing4)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.85f))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            LibraryHairlineDivider(modifier = Modifier.align(Alignment.BottomStart))
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .height(LibraryDimens.underlineHeight)
+                    .graphicsLayer {
+                        val continuousPosition = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
+                        val baseIndex = continuousPosition.toInt().coerceIn(0, 2)
+                        val nextIndex = (baseIndex + 1).coerceIn(0, 2)
+                        val fraction = (continuousPosition - baseIndex).coerceIn(0f, 1f)
+
+                        val parent = tabContainerCoordinates
+                        val baseCoords = tabCoordinates[baseIndex]
+                        val nextCoords = tabCoordinates[nextIndex]
+
+                        if (parent != null && parent.isAttached && baseCoords != null && baseCoords.isAttached) {
+                            val basePos = parent.localPositionOf(baseCoords, androidx.compose.ui.geometry.Offset.Zero)
+                            val baseW = baseCoords.size.width.toFloat()
+
+                            val nextPos = if (nextCoords != null && nextCoords.isAttached) {
+                                parent.localPositionOf(nextCoords, androidx.compose.ui.geometry.Offset.Zero)
+                            } else {
+                                basePos
+                            }
+                            val nextW = if (nextCoords != null && nextCoords.isAttached) {
+                                nextCoords.size.width.toFloat()
+                            } else {
+                                baseW
+                            }
+
+                            val startX = androidx.compose.ui.util.lerp(basePos.x, nextPos.x, fraction)
+                            val targetW = androidx.compose.ui.util.lerp(baseW, nextW, fraction)
+                            translationX = startX
+                            scaleX = targetW / 1.dp.toPx()
+                            alpha = 1f
+                        } else {
+                            alpha = 0f
+                        }
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
+                    .width(1.dp)
+                    .background(Color.White)
+            )
+        }
+    }
 }

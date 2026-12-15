@@ -56,30 +56,8 @@ object AddonMetaParser {
                 ?: meta.string("landscapePoster")
             val logo = meta.string("logo")
 
-            val genres = buildList {
-                fun addFromElem(elem: kotlinx.serialization.json.JsonElement?) {
-                    when (elem) {
-                        is JsonArray -> {
-                            for (it in elem) {
-                                val p = it as? JsonPrimitive
-                                val s = if (p != null && p !is kotlinx.serialization.json.JsonNull) p.contentOrNull?.trim() else null
-                                if (!s.isNullOrBlank() && !s.equals("null", ignoreCase = true)) add(s)
-                            }
-                        }
-                        is JsonPrimitive -> {
-                            if (elem !is kotlinx.serialization.json.JsonNull) {
-                                elem.contentOrNull?.split(",")?.forEach {
-                                    val s = it.trim()
-                                    if (s.isNotBlank() && !s.equals("null", ignoreCase = true)) add(s)
-                                }
-                            }
-                        }
-                        else -> {}
-                    }
-                }
-                addFromElem(meta["genres"])
-                addFromElem(meta["genre"])
-            }.distinct()
+            val genres = meta.parseAddonGenres()
+            val contentRating = meta.parseAddonContentRating()
 
             val runtime = meta.string("runtime")
 
@@ -92,18 +70,13 @@ object AddonMetaParser {
                 ?: meta.string("director")?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
                 ?: emptyList()
 
-            val castMembers = (meta["cast"] as? JsonArray)?.mapNotNull { elem ->
+            val appExtrasCast = ((meta["app_extras"] as? JsonObject)?.get("cast") as? JsonArray)?.mapNotNull { elem ->
+                (elem as? JsonObject)?.toCastMember()
+            }?.takeIf { it.isNotEmpty() }
+
+            val castMembers = appExtrasCast ?: (meta["cast"] as? JsonArray)?.mapNotNull { elem ->
                 when (elem) {
-                    is JsonObject -> {
-                        val actorName = elem.string("name") ?: elem.string("actor") ?: return@mapNotNull null
-                        val actorId = elem.string("id") ?: actorName
-                        CastMember(
-                            id = actorId,
-                            name = actorName,
-                            character = elem.string("character"),
-                            profileUrl = elem.string("profileUrl") ?: elem.string("photo")
-                        )
-                    }
+                    is JsonObject -> elem.toCastMember()
                     is JsonPrimitive -> {
                         if (elem is kotlinx.serialization.json.JsonNull) return@mapNotNull null
                         val actorName = elem.contentOrNull?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: return@mapNotNull null
@@ -237,6 +210,7 @@ object AddonMetaParser {
                 duration = runtime,
                 episodes = finalEpisodes,
                 rating = imdbRating,
+                contentRating = contentRating,
                 provider = addonName,
                 cast = castMembers,
                 logoUrl = logo,
@@ -307,6 +281,19 @@ object AddonMetaParser {
         val primitive = this[name] as? JsonPrimitive ?: return null
         if (primitive is kotlinx.serialization.json.JsonNull) return null
         return primitive.doubleOrNull ?: primitive.contentOrNull?.toDoubleOrNull()
+    }
+
+    private fun JsonObject.toCastMember(): CastMember? {
+        val actorName = addonString("name") ?: addonString("actor") ?: return null
+        val actorId = addonString("id") ?: actorName
+        return CastMember(
+            id = actorId,
+            name = actorName,
+            character = addonString("character"),
+            profileUrl = addonString("photo")
+                ?: addonString("profileUrl")
+                ?: addonString("image")
+        )
     }
 
     private fun JsonObject.stringList(name: String): List<String> =

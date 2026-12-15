@@ -23,7 +23,7 @@ enum class CardScaleMode(
     val verticalFactor: Float,
     val horizontalFactor: Float
 ) {
-    FLAGSHIP("flagship", "Large (Default)", "2.0x Vertical, 1.5x Horizontal cards", 2.0f, 1.5f),
+    FLAGSHIP("flagship", "Large (Default)", "1.74x Vertical, 1.38x Horizontal cards", 1.74f, 1.38f),
     BALANCED("balanced", "Balanced", "1.5x Vertical, 1.25x Horizontal cards", 1.5f, 1.25f),
     COMPACT("compact", "Compact (Original)", "1.0x Vertical, 1.0x Horizontal cards", 1.0f, 1.0f);
 
@@ -114,6 +114,16 @@ class PreferencesRepository private constructor(private val context: Context) {
         val SUBTITLE_BACKGROUND_ENABLED = booleanPreferencesKey("subtitle_background_enabled")
         val SUBTITLE_COLOR = stringPreferencesKey("subtitle_color")
         val SUBTITLE_OUTLINE = booleanPreferencesKey("subtitle_outline")
+        // 1.9 Caption Style, Animation & Placement Studio
+        val SUBTITLE_FONT_STYLE = stringPreferencesKey("subtitle_font_style")
+        val SUBTITLE_BOLD = booleanPreferencesKey("subtitle_bold")
+        val SUBTITLE_EDGE_STYLE = stringPreferencesKey("subtitle_edge_style")
+        val SUBTITLE_BG_STYLE = stringPreferencesKey("subtitle_bg_style")
+        val SUBTITLE_BG_OPACITY = intPreferencesKey("subtitle_bg_opacity")
+        val SUBTITLE_ANIMATION_STYLE = stringPreferencesKey("subtitle_animation_style")
+        val SUBTITLE_VERTICAL_POSITION = stringPreferencesKey("subtitle_vertical_position")
+        val SUBTITLE_HORIZONTAL_ALIGN = stringPreferencesKey("subtitle_horizontal_align")
+        val SUBTITLE_VERTICAL_OFFSET_PCT = intPreferencesKey("subtitle_vertical_offset_pct")
         val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
         val CUSTOM_DOWNLOAD_DIR = stringPreferencesKey("custom_download_dir")
         val FIRST_DOWNLOAD_ALERT_DISMISSED = booleanPreferencesKey("first_download_alert_dismissed")
@@ -512,6 +522,11 @@ class PreferencesRepository private constructor(private val context: Context) {
             preferences[PreferencesKeys.CONTENT_REGION_PRESET] = normalized.first().id
             preferences[PreferencesKeys.CONTENT_REGION_PRESETS] = ContentRegionPreset.encodeList(normalized)
         }
+        com.euthopiar.core.util.TmdbBridge.activeRegionPresets = normalized
+        com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
+            appLanguageTag = "en",
+            regionPresets = normalized
+        )
     }
 
     val cardScaleMode: Flow<CardScaleMode> = context.preferencesDataStore.data
@@ -538,6 +553,58 @@ class PreferencesRepository private constructor(private val context: Context) {
             preferences[PreferencesKeys.SUBTITLE_OUTLINE] ?: true
         }
 
+    val captionStyleConfig: Flow<com.euthopiar.ui.player.subtitles.CaptionStyleConfig> =
+        context.preferencesDataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .map { preferences ->
+                val legacyBgEnabled = preferences[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED] ?: false
+                val legacyOutline = preferences[PreferencesKeys.SUBTITLE_OUTLINE] ?: true
+                val edgeStyle = preferences[PreferencesKeys.SUBTITLE_EDGE_STYLE]
+                    ?.let { com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.fromId(it) }
+                    ?: if (legacyOutline) {
+                        com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.DROP_SHADOW
+                    } else {
+                        com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.NONE
+                    }
+                val bgStyle = preferences[PreferencesKeys.SUBTITLE_BG_STYLE]
+                    ?.let { com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.fromId(it) }
+                    ?: if (legacyBgEnabled) {
+                        com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.SOFT_PILL
+                    } else {
+                        com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.NONE
+                    }
+                com.euthopiar.ui.player.subtitles.CaptionStyleConfig(
+                    fontSizeSp = (preferences[PreferencesKeys.SUBTITLE_SIZE_SP] ?: 18)
+                        .coerceIn(
+                            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MIN_FONT_SIZE_SP,
+                            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MAX_FONT_SIZE_SP
+                        ),
+                    color = preferences[PreferencesKeys.SUBTITLE_COLOR] ?: "WHITE",
+                    fontStyle = com.euthopiar.ui.player.subtitles.CaptionFontStyle.fromId(
+                        preferences[PreferencesKeys.SUBTITLE_FONT_STYLE]
+                    ),
+                    isBold = preferences[PreferencesKeys.SUBTITLE_BOLD] ?: true,
+                    edgeStyle = edgeStyle,
+                    backgroundStyle = bgStyle,
+                    backgroundOpacityPercent = (preferences[PreferencesKeys.SUBTITLE_BG_OPACITY] ?: 60)
+                        .coerceIn(0, 100),
+                    animationStyle = com.euthopiar.ui.player.subtitles.CaptionAnimationStyle.fromId(
+                        preferences[PreferencesKeys.SUBTITLE_ANIMATION_STYLE]
+                    ),
+                    verticalPosition = com.euthopiar.ui.player.subtitles.CaptionVerticalPosition.fromId(
+                        preferences[PreferencesKeys.SUBTITLE_VERTICAL_POSITION]
+                    ),
+                    horizontalAlign = com.euthopiar.ui.player.subtitles.CaptionHorizontalAlign.fromId(
+                        preferences[PreferencesKeys.SUBTITLE_HORIZONTAL_ALIGN]
+                    ),
+                    verticalOffsetPercent = (preferences[PreferencesKeys.SUBTITLE_VERTICAL_OFFSET_PCT] ?: 6)
+                        .coerceIn(0, com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MAX_VERTICAL_OFFSET_PERCENT)
+                )
+            }
+            .distinctUntilChanged()
+
     val recentSearches: Flow<List<String>> = context.preferencesDataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
@@ -556,13 +623,121 @@ class PreferencesRepository private constructor(private val context: Context) {
 
     suspend fun setSubtitleColor(colorName: String) {
         context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUBTITLE_COLOR] = colorName
+            preferences[PreferencesKeys.SUBTITLE_COLOR] = colorName.trim().uppercase()
         }
     }
 
     suspend fun setSubtitleOutline(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.SUBTITLE_OUTLINE] = enabled
+            val currentEdge = preferences[PreferencesKeys.SUBTITLE_EDGE_STYLE]
+                ?.let { com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.fromId(it) }
+            preferences[PreferencesKeys.SUBTITLE_EDGE_STYLE] = if (enabled) {
+                if (currentEdge == null || currentEdge == com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.NONE) {
+                    com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.DROP_SHADOW.id
+                } else {
+                    currentEdge.id
+                }
+            } else {
+                com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.NONE.id
+            }
+        }
+    }
+
+    suspend fun setCaptionFontStyle(style: com.euthopiar.ui.player.subtitles.CaptionFontStyle) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_FONT_STYLE] = style.id
+        }
+    }
+
+    suspend fun setCaptionBold(bold: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_BOLD] = bold
+        }
+    }
+
+    suspend fun setCaptionEdgeStyle(style: com.euthopiar.ui.player.subtitles.CaptionEdgeStyle) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_EDGE_STYLE] = style.id
+            preferences[PreferencesKeys.SUBTITLE_OUTLINE] =
+                style != com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.NONE
+        }
+    }
+
+    suspend fun setCaptionBackgroundStyle(style: com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_BG_STYLE] = style.id
+            preferences[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED] =
+                style != com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.NONE
+        }
+    }
+
+    suspend fun setCaptionBackgroundOpacity(opacityPercent: Int) {
+        val clamped = opacityPercent.coerceIn(0, 100)
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_BG_OPACITY] = clamped
+        }
+    }
+
+    suspend fun setCaptionAnimationStyle(style: com.euthopiar.ui.player.subtitles.CaptionAnimationStyle) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_ANIMATION_STYLE] = style.id
+        }
+    }
+
+    suspend fun setCaptionVerticalPosition(position: com.euthopiar.ui.player.subtitles.CaptionVerticalPosition) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_VERTICAL_POSITION] = position.id
+        }
+    }
+
+    suspend fun setCaptionHorizontalAlign(align: com.euthopiar.ui.player.subtitles.CaptionHorizontalAlign) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_HORIZONTAL_ALIGN] = align.id
+        }
+    }
+
+    suspend fun setCaptionVerticalOffsetPercent(offsetPercent: Int) {
+        val clamped = offsetPercent.coerceIn(
+            0,
+            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MAX_VERTICAL_OFFSET_PERCENT
+        )
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_VERTICAL_OFFSET_PCT] = clamped
+        }
+    }
+
+    suspend fun applyCaptionPreset(preset: com.euthopiar.ui.player.subtitles.SubtitlePreset) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_SIZE_SP] = preset.sizeSp
+            preferences[PreferencesKeys.SUBTITLE_COLOR] = preset.color
+            preferences[PreferencesKeys.SUBTITLE_FONT_STYLE] = preset.fontStyle.id
+            preferences[PreferencesKeys.SUBTITLE_BOLD] = preset.isBold
+            preferences[PreferencesKeys.SUBTITLE_EDGE_STYLE] = preset.edgeStyle.id
+            preferences[PreferencesKeys.SUBTITLE_OUTLINE] = preset.outline
+            preferences[PreferencesKeys.SUBTITLE_BG_STYLE] = preset.backgroundStyle.id
+            preferences[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED] = preset.backgroundEnabled
+            preferences[PreferencesKeys.SUBTITLE_BG_OPACITY] = preset.backgroundOpacityPercent
+            preferences[PreferencesKeys.SUBTITLE_ANIMATION_STYLE] = preset.animationStyle.id
+        }
+    }
+
+    suspend fun resetCaptionStyleDefaults() {
+        val def = com.euthopiar.ui.player.subtitles.CaptionStyleConfig()
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SUBTITLE_SIZE_SP] = def.fontSizeSp
+            preferences[PreferencesKeys.SUBTITLE_COLOR] = def.color
+            preferences[PreferencesKeys.SUBTITLE_FONT_STYLE] = def.fontStyle.id
+            preferences[PreferencesKeys.SUBTITLE_BOLD] = def.isBold
+            preferences[PreferencesKeys.SUBTITLE_EDGE_STYLE] = def.edgeStyle.id
+            preferences[PreferencesKeys.SUBTITLE_OUTLINE] = def.outlineEnabled
+            preferences[PreferencesKeys.SUBTITLE_BG_STYLE] = def.backgroundStyle.id
+            preferences[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED] = def.backgroundEnabled
+            preferences[PreferencesKeys.SUBTITLE_BG_OPACITY] = def.backgroundOpacityPercent
+            preferences[PreferencesKeys.SUBTITLE_ANIMATION_STYLE] = def.animationStyle.id
+            preferences[PreferencesKeys.SUBTITLE_VERTICAL_POSITION] = def.verticalPosition.id
+            preferences[PreferencesKeys.SUBTITLE_HORIZONTAL_ALIGN] = def.horizontalAlign.id
+            preferences[PreferencesKeys.SUBTITLE_VERTICAL_OFFSET_PCT] = def.verticalOffsetPercent
         }
     }
 
@@ -685,14 +860,29 @@ class PreferencesRepository private constructor(private val context: Context) {
     }
 
     suspend fun setSubtitleSizeSp(sizeSp: Int) {
+        val clamped = sizeSp.coerceIn(
+            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MIN_FONT_SIZE_SP,
+            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MAX_FONT_SIZE_SP
+        )
         context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SUBTITLE_SIZE_SP] = sizeSp
+            preferences[PreferencesKeys.SUBTITLE_SIZE_SP] = clamped
         }
     }
 
     suspend fun setSubtitleBackgroundEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.SUBTITLE_BACKGROUND_ENABLED] = enabled
+            val currentBg = preferences[PreferencesKeys.SUBTITLE_BG_STYLE]
+                ?.let { com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.fromId(it) }
+            preferences[PreferencesKeys.SUBTITLE_BG_STYLE] = if (enabled) {
+                if (currentBg == null || currentBg == com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.NONE) {
+                    com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.SOFT_PILL.id
+                } else {
+                    currentBg.id
+                }
+            } else {
+                com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.NONE.id
+            }
         }
     }
 

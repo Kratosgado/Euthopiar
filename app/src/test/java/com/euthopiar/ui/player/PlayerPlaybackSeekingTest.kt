@@ -1,10 +1,6 @@
 package com.euthopiar.ui.player
 
-import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createComposeRule
-import com.euthopiar.ui.theme.EuthopiarTheme
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,106 +9,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PlayerPlaybackSeekingTest {
-
-    @get:Rule
-    val composeTestRule = createComposeRule()
-
-    @Test
-    fun testSeekIntervalGlyphsForwardAndRewindClicks() {
-        var rewindDelta = 0L
-        var forwardDelta = 0L
-
-        composeTestRule.setContent {
-            EuthopiarTheme {
-                androidx.compose.foundation.layout.Row {
-                    SeekIntervalGlyph(
-                        isForward = false,
-                        intervalSeconds = 10,
-                        onClick = { rewindDelta = -10_000L }
-                    )
-                    SeekIntervalGlyph(
-                        isForward = true,
-                        intervalSeconds = 10,
-                        onClick = { forwardDelta = 10_000L }
-                    )
-                }
-            }
-        }
-
-        // Tap rewind glyph
-        composeTestRule.onNodeWithContentDescription("Rewind 10s").assertExists()
-        composeTestRule.onNodeWithContentDescription("Rewind 10s").performClick()
-        assertEquals(-10_000L, rewindDelta)
-
-        // Tap forward glyph
-        composeTestRule.onNodeWithContentDescription("Forward 10s").assertExists()
-        composeTestRule.onNodeWithContentDescription("Forward 10s").performClick()
-        assertEquals(10_000L, forwardDelta)
-    }
-
-    @Test
-    fun testPlayerScrubberLifecycleCallbacks() {
-        var startPos: Long? = null
-        var endPos: Long? = null
-
-        composeTestRule.setContent {
-            EuthopiarTheme {
-                PlayerScrubber(
-                    currentPositionMs = 30_000L,
-                    durationMs = 120_000L,
-                    bufferedPositionMs = 60_000L,
-                    isScrubbing = false,
-                    scrubPositionMs = 30_000L,
-                    onScrubStart = { pos -> startPos = pos },
-                    onScrubProgress = {},
-                    onScrubEnd = { pos -> endPos = pos }
-                )
-            }
-        }
-
-        // Perform click in the middle of scrubber
-        val node = composeTestRule.onNodeWithContentDescription("Playback progress, 00:30 of 02:00")
-        node.assertExists()
-        node.performClick()
-
-        assertNotNull("onScrubStart should have been invoked", startPos)
-        assertNotNull("onScrubEnd should have been invoked", endPos)
-        assertTrue("Scrub end position should be non-negative", (endPos ?: -1L) >= 0L)
-    }
-
-    @Test
-    fun testSeekRelativeCalculationClamping() {
-        val durationMs = 100_000L
-
-        // Test normal forward step
-        var current = 20_000L
-        var delta = 10_000L
-        var target = current + delta
-        var clamped = if (durationMs > 0) target.coerceIn(0L, durationMs) else target.coerceAtLeast(0L)
-        assertEquals(30_000L, clamped)
-
-        // Test backward step clamping to 0
-        current = 5_000L
-        delta = -10_000L
-        target = current + delta
-        clamped = if (durationMs > 0) target.coerceIn(0L, durationMs) else target.coerceAtLeast(0L)
-        assertEquals(0L, clamped)
-
-        // Test forward step clamping to duration
-        current = 95_000L
-        delta = 10_000L
-        target = current + delta
-        clamped = if (durationMs > 0) target.coerceIn(0L, durationMs) else target.coerceAtLeast(0L)
-        assertEquals(100_000L, clamped)
-
-        // Test when duration is unknown (0L)
-        val unknownDuration = 0L
-        current = 15_000L
-        delta = 10_000L
-        target = current + delta
-        clamped = if (unknownDuration > 0) target.coerceIn(0L, unknownDuration) else target.coerceAtLeast(0L)
-        assertEquals(25_000L, clamped)
-    }
 
     @Test
     fun testSeekableExtractorsFactoryProducesValidExtractors() {

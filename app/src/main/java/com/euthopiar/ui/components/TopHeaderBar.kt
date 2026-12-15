@@ -11,13 +11,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -286,7 +293,11 @@ fun EuthopiarStickyHeaderBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Top)
+                    )
+                )
         ) {
             Box(
                 modifier = Modifier
@@ -379,7 +390,7 @@ fun TopHeaderBar(
                 style = AppTypography.titleMedium.copy(
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     letterSpacing = 0.2.em
                 ),
                 color = Color.White,
@@ -444,7 +455,7 @@ fun TopHeaderBar(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = Dimens.spacing8, end = Dimens.spacing8)
+                                .padding(top = 6.dp, end = 6.dp)
                                 .size(6.dp)
                                 .clip(CircleShape)
                                 .background(Color.White)
@@ -468,11 +479,12 @@ fun TopHeaderBar(
                     reduceMotion = reduceMotion,
                     innerPadding = Dimens.spacing2
                 ) { pressProgress ->
+                    val innerAvatarSize = EuthopiarHeaderTokens.ActionButtonSize - Dimens.spacing4
                     com.euthopiar.ui.profile.ProfileAvatarImage(
                         avatarId = activeProfile.avatarId,
-                        size = 36.dp,
+                        size = innerAvatarSize,
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(innerAvatarSize)
                             .aspectRatio(1f)
                             .liquidButtonIconMotion(
                                 pressProgress = pressProgress,

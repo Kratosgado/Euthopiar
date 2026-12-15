@@ -34,18 +34,29 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -59,7 +70,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.euthopiar.R
 import com.euthopiar.ui.components.tvFocusable
+import com.euthopiar.ui.player.subtitles.AnimatedCaptionCue
+import com.euthopiar.ui.player.subtitles.CaptionAnimationStyle
+import com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle
+import com.euthopiar.ui.player.subtitles.CaptionEdgeStyle
+import com.euthopiar.ui.player.subtitles.CaptionFontStyle
+import com.euthopiar.ui.player.subtitles.CaptionHorizontalAlign
+import com.euthopiar.ui.player.subtitles.CaptionStyleConfig
+import com.euthopiar.ui.player.subtitles.CaptionVerticalPosition
 import com.euthopiar.ui.player.subtitles.SubtitlePreset
+import com.euthopiar.ui.theme.SubtitleColors
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
@@ -130,7 +150,23 @@ fun PlayerSidePanel(
     subtitleColor: String = "WHITE",
     subtitleBackgroundEnabled: Boolean = false,
     subtitleOutline: Boolean = true,
+    captionStyle: CaptionStyleConfig = CaptionStyleConfig(
+        fontSizeSp = subtitleSizeSp,
+        color = subtitleColor
+    ),
     onApplySubtitlePreset: (SubtitlePreset) -> Unit = {},
+    onSubtitleSizeChange: (Int) -> Unit = {},
+    onSubtitleColorChange: (String) -> Unit = {},
+    onCaptionFontStyleChange: (CaptionFontStyle) -> Unit = {},
+    onCaptionBoldChange: (Boolean) -> Unit = {},
+    onCaptionEdgeStyleChange: (CaptionEdgeStyle) -> Unit = {},
+    onCaptionBackgroundStyleChange: (CaptionBackgroundStyle) -> Unit = {},
+    onCaptionBackgroundOpacityChange: (Int) -> Unit = {},
+    onCaptionAnimationStyleChange: (CaptionAnimationStyle) -> Unit = {},
+    onCaptionVerticalPositionChange: (CaptionVerticalPosition) -> Unit = {},
+    onCaptionHorizontalAlignChange: (CaptionHorizontalAlign) -> Unit = {},
+    onCaptionVerticalOffsetChange: (Int) -> Unit = {},
+    onResetCaptionStyle: () -> Unit = {},
     isSearchingStreams: Boolean = false,
     servers: List<ServerSourceOption>,
     selectedServer: ServerSourceOption?,
@@ -341,7 +377,22 @@ fun PlayerSidePanel(
                                     onAdjustSubtitleOffset = onAdjustSubtitleOffset,
                                     onResetSubtitleOffset = onResetSubtitleOffset,
                                     isSearchingExternalSubtitles = isSearchingExternalSubtitles,
-                                    onSearchExternalSubtitles = onSearchExternalSubtitles
+                                    onSearchExternalSubtitles = onSearchExternalSubtitles,
+                                    captionStyle = captionStyle,
+                                    onApplySubtitlePreset = onApplySubtitlePreset,
+                                    onSubtitleSizeChange = onSubtitleSizeChange,
+                                    onSubtitleColorChange = onSubtitleColorChange,
+                                    onCaptionFontStyleChange = onCaptionFontStyleChange,
+                                    onCaptionBoldChange = onCaptionBoldChange,
+                                    onCaptionEdgeStyleChange = onCaptionEdgeStyleChange,
+                                    onCaptionBackgroundStyleChange = onCaptionBackgroundStyleChange,
+                                    onCaptionBackgroundOpacityChange = onCaptionBackgroundOpacityChange,
+                                    onCaptionAnimationStyleChange = onCaptionAnimationStyleChange,
+                                    onCaptionVerticalPositionChange = onCaptionVerticalPositionChange,
+                                    onCaptionHorizontalAlignChange = onCaptionHorizontalAlignChange,
+                                    onCaptionVerticalOffsetChange = onCaptionVerticalOffsetChange,
+                                    onResetCaptionStyle = onResetCaptionStyle,
+                                    onInteraction = onInteraction
                                 )
                             }
                             PlayerSidePanelType.AUDIO_SUBTITLES -> {
@@ -505,7 +556,7 @@ private fun AudioOnlyTabContent(
 }
 
 /**
- * Dedicated Subtitles Only Tab Content.
+ * Dedicated Subtitles Only Tab Content with clean Tracks | Style & Place switcher.
  */
 @Composable
 private fun SubtitlesOnlyTabContent(
@@ -516,168 +567,719 @@ private fun SubtitlesOnlyTabContent(
     onAdjustSubtitleOffset: (Long) -> Unit,
     onResetSubtitleOffset: () -> Unit,
     isSearchingExternalSubtitles: Boolean,
-    onSearchExternalSubtitles: () -> Unit
+    onSearchExternalSubtitles: () -> Unit,
+    captionStyle: CaptionStyleConfig,
+    onApplySubtitlePreset: (SubtitlePreset) -> Unit,
+    onSubtitleSizeChange: (Int) -> Unit,
+    onSubtitleColorChange: (String) -> Unit,
+    onCaptionFontStyleChange: (CaptionFontStyle) -> Unit,
+    onCaptionBoldChange: (Boolean) -> Unit,
+    onCaptionEdgeStyleChange: (CaptionEdgeStyle) -> Unit,
+    onCaptionBackgroundStyleChange: (CaptionBackgroundStyle) -> Unit,
+    onCaptionBackgroundOpacityChange: (Int) -> Unit,
+    onCaptionAnimationStyleChange: (CaptionAnimationStyle) -> Unit,
+    onCaptionVerticalPositionChange: (CaptionVerticalPosition) -> Unit,
+    onCaptionHorizontalAlignChange: (CaptionHorizontalAlign) -> Unit,
+    onCaptionVerticalOffsetChange: (Int) -> Unit,
+    onResetCaptionStyle: () -> Unit,
+    onInteraction: () -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
-        contentPadding = PaddingValues(bottom = Dimens.spacing24)
-    ) {
-        item {
-            Text(
-                text = "Subtitles",
-                style = PlayerTokens.SectionLabel,
-                modifier = Modifier.padding(start = Dimens.spacing20, top = Dimens.spacing16, bottom = Dimens.spacing8)
-            )
-        }
+    var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Tracks, 1 = Style & Place
+    var previewReplayKey by remember { mutableIntStateOf(0) }
 
-        val isOffSelected = selectedSubtitle.id == "off" || selectedSubtitle.label.equals("Off", ignoreCase = true)
-        item {
-            DrawerSelectionRow(
-                title = "Off",
-                meta = "Disable subtitles",
-                isSelected = isOffSelected,
-                onClick = { onSelectSubtitle(SubtitleOption("off", "Off")) }
-            )
-        }
-
-        val displaySubs = subtitles.filter { it.id != "off" && !it.label.equals("Off", ignoreCase = true) }
-        itemsIndexed(displaySubs) { idx, sub ->
-            val isSelected = sub.id == selectedSubtitle.id
-            DrawerSelectionRow(
-                title = sub.label,
-                meta = sub.language ?: "Subtitles",
-                isSelected = isSelected,
-                onClick = { onSelectSubtitle(sub) }
-            )
-        }
-
-        // Online Subtitle Search Button (48dp touch height)
-        item {
-            val searchSubPressState = rememberLiquidPressState()
-            val searchSubPressProgress = animateLiquidPressProgress(searchSubPressState.isPressed)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing12)
-            ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Sleek 2-segment switcher: Tracks | Style & Place
+        val switcherShape = RoundedCornerShape(11.dp)
+        val activeCellShape = RoundedCornerShape(8.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing12)
+                .clip(switcherShape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(HairlineWidth, Color.White.copy(alpha = 0.12f), switcherShape)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            listOf("Tracks", "Style & Place").forEachIndexed { idx, label ->
+                val selected = activeSubTab == idx
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(Dimens.buttonHeight)
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(activeCellShape)
+                        .background(if (selected) Color.White else Color.Transparent)
                         .playerPressable(
-                            pressState = searchSubPressState,
-                            role = Role.Button,
-                            onClickLabel = "Search Online Subtitles",
-                            onClick = onSearchExternalSubtitles
-                        )
-                        .tvFocusable(shape = PlayerTokens.RadiusPill)
-                        .videoOverlayGlass(
-                            shape = PlayerTokens.RadiusPill,
-                            pressState = searchSubPressState,
-                            pressProgress = searchSubPressProgress
+                            role = Role.Tab,
+                            onClickLabel = label,
+                            onClick = {
+                                activeSubTab = idx
+                                onInteraction()
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isSearchingExternalSubtitles) {
-                        BufferingSpinnerArc(modifier = Modifier.size(Dimens.iconM))
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_player_subtitles),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(Dimens.iconM)
-                            )
-                            Text(
-                                text = "Search Online Subtitles",
-                                style = PlayerTokens.PillText,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                    Text(
+                        text = label,
+                        style = PlayerTokens.PillText.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
+                        color = if (selected) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite72,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // Subtitle Sync / Delay Adjustment
-        item {
-            Spacer(modifier = Modifier.height(Dimens.spacing16))
-            Text(
-                text = "Subtitle synchronization",
-                style = PlayerTokens.SectionLabel,
-                modifier = Modifier.padding(start = Dimens.spacing20, top = Dimens.spacing8, bottom = Dimens.spacing8)
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8)
+        if (activeSubTab == 0) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
+                contentPadding = PaddingValues(bottom = Dimens.spacing24)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                item {
                     Text(
-                        text = "Offset",
-                        style = PlayerTokens.RowTitle
-                    )
-                    Text(
-                        text = if (subtitleOffsetMs == 0L) "0 ms" else "${subtitleOffsetMs} ms",
-                        style = PlayerTokens.Timecode,
-                        color = Color.White
+                        text = "Subtitles",
+                        style = PlayerTokens.SectionLabel,
+                        modifier = Modifier.padding(start = Dimens.spacing20, top = Dimens.spacing8, bottom = Dimens.spacing8)
                     )
                 }
-                Spacer(modifier = Modifier.height(Dimens.spacing8))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                ) {
-                    listOf(
-                        "-250ms" to { onAdjustSubtitleOffset(-250L) },
-                        "-50ms" to { onAdjustSubtitleOffset(-50L) },
-                        "Reset" to onResetSubtitleOffset,
-                        "+50ms" to { onAdjustSubtitleOffset(50L) },
-                        "+250ms" to { onAdjustSubtitleOffset(250L) }
-                    ).forEach { (label, action) ->
+
+                val isOffSelected = selectedSubtitle.id == "off" || selectedSubtitle.label.equals("Off", ignoreCase = true)
+                item {
+                    DrawerSelectionRow(
+                        title = "Off",
+                        meta = "Disable subtitles",
+                        isSelected = isOffSelected,
+                        onClick = { onSelectSubtitle(SubtitleOption("off", "Off")) }
+                    )
+                }
+
+                val displaySubs = subtitles.filter { it.id != "off" && !it.label.equals("Off", ignoreCase = true) }
+                itemsIndexed(displaySubs) { _, sub ->
+                    val isSelected = sub.id == selectedSubtitle.id
+                    DrawerSelectionRow(
+                        title = sub.label,
+                        meta = sub.language ?: "Subtitles",
+                        isSelected = isSelected,
+                        leadingIcon = sub.url?.let { subUrl ->
+                            { com.euthopiar.ui.player.autosync.AutoSyncedChip(subUrl, isSelected) }
+                        },
+                        onClick = { onSelectSubtitle(sub) }
+                    )
+                }
+
+                // Online Subtitle Search Button (48dp touch height)
+                item {
+                    val searchSubPressState = rememberLiquidPressState()
+                    val searchSubPressProgress = animateLiquidPressProgress(searchSubPressState.isPressed)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing12)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(Dimens.minTouchTarget)
-                                .playerPressable(role = Role.Button, onClickLabel = label, onClick = action),
+                                .fillMaxWidth()
+                                .height(Dimens.buttonHeight)
+                                .playerPressable(
+                                    pressState = searchSubPressState,
+                                    role = Role.Button,
+                                    onClickLabel = "Search Online Subtitles",
+                                    onClick = onSearchExternalSubtitles
+                                )
+                                .tvFocusable(shape = PlayerTokens.RadiusPill)
+                                .videoOverlayGlass(
+                                    shape = PlayerTokens.RadiusPill,
+                                    pressState = searchSubPressState,
+                                    pressProgress = searchSubPressProgress
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(Dimens.chipHeight)
-                                    .videoOverlayGlass(shape = PlayerTokens.RadiusPill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = PlayerTokens.PillText.copy(fontSize = 11.sp),
-                                    maxLines = 1,
-                                    softWrap = false
+                            if (isSearchingExternalSubtitles) {
+                                BufferingSpinnerArc(modifier = Modifier.size(Dimens.iconM))
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_player_subtitles),
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(Dimens.iconM)
+                                    )
+                                    Text(
+                                        text = "Search Online Subtitles",
+                                        style = PlayerTokens.PillText,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Subtitle Sync / Delay Adjustment
+                item {
+                    Spacer(modifier = Modifier.height(Dimens.spacing12))
+                    Text(
+                        text = "Subtitle synchronization",
+                        style = PlayerTokens.SectionLabel,
+                        modifier = Modifier.padding(start = Dimens.spacing20, top = Dimens.spacing8, bottom = Dimens.spacing8)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Offset",
+                                style = PlayerTokens.RowTitle
+                            )
+                            Text(
+                                text = if (subtitleOffsetMs == 0L) "0 ms" else "${subtitleOffsetMs} ms",
+                                style = PlayerTokens.Timecode,
+                                color = Color.White
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(Dimens.spacing8))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                        ) {
+                            listOf(
+                                "-250ms" to { onAdjustSubtitleOffset(-250L) },
+                                "-50ms" to { onAdjustSubtitleOffset(-50L) },
+                                "Reset" to onResetSubtitleOffset,
+                                "+50ms" to { onAdjustSubtitleOffset(50L) },
+                                "+250ms" to { onAdjustSubtitleOffset(250L) }
+                            ).forEach { (label, action) ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(Dimens.minTouchTarget)
+                                        .playerPressable(role = Role.Button, onClickLabel = label, onClick = action),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(Dimens.chipHeight)
+                                            .videoOverlayGlass(shape = PlayerTokens.RadiusPill),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = PlayerTokens.PillText.copy(fontSize = 11.sp),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(Dimens.spacing8))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Dimens.spacing20)
+                            .height(HairlineWidth)
+                            .background(EuthopiarColors.HairlineDivider)
+                    )
+                }
+            }
+        } else {
+            val activePreset = remember(captionStyle) { SubtitlePreset.matchingPreset(captionStyle) }
+            val sampleLine = if (previewReplayKey % 2 == 0) {
+                "We'll always have Paris."
+            } else {
+                "Here's looking at you, kid."
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(Dimens.spacing12),
+                contentPadding = PaddingValues(start = Dimens.spacing20, end = Dimens.spacing20, bottom = 28.dp)
+            ) {
+                // Live Compact Preview Stage
+                item {
+                    val stageShape = RoundedCornerShape(12.dp)
+                    val previewAlignment = when (captionStyle.verticalPosition) {
+                        CaptionVerticalPosition.TOP -> when (captionStyle.horizontalAlign) {
+                            CaptionHorizontalAlign.START -> Alignment.TopStart
+                            CaptionHorizontalAlign.CENTER -> Alignment.TopCenter
+                            CaptionHorizontalAlign.END -> Alignment.TopEnd
+                        }
+                        CaptionVerticalPosition.LOWER_THIRD -> when (captionStyle.horizontalAlign) {
+                            CaptionHorizontalAlign.START -> Alignment.CenterStart
+                            CaptionHorizontalAlign.CENTER -> Alignment.Center
+                            CaptionHorizontalAlign.END -> Alignment.CenterEnd
+                        }
+                        CaptionVerticalPosition.BOTTOM -> when (captionStyle.horizontalAlign) {
+                            CaptionHorizontalAlign.START -> Alignment.BottomStart
+                            CaptionHorizontalAlign.CENTER -> Alignment.BottomCenter
+                            CaptionHorizontalAlign.END -> Alignment.BottomEnd
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp)
+                            .clip(stageShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color(0xFF141822), Color(0xFF0A0C12), Color(0xFF12151E))
+                                )
+                            )
+                            .border(HairlineWidth, Color.White.copy(alpha = 0.14f), stageShape)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        AnimatedCaptionCue(
+                            text = sampleLine,
+                            config = captionStyle,
+                            fontSizeOverrideSp = (captionStyle.safeFontSizeSp * 0.78f).toInt().coerceIn(12, 22),
+                            maxLines = 2,
+                            replayKey = previewReplayKey,
+                            modifier = Modifier.align(previewAlignment)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .border(HairlineWidth, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .playerPressable(
+                                    role = Role.Button,
+                                    onClickLabel = "Replay caption animation",
+                                    onClick = {
+                                        previewReplayKey++
+                                        onInteraction()
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Replay",
+                                tint = EuthopiarColors.TextWhite82,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 1-Tap Cinema Presets
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = "Presets", style = PlayerTokens.SectionLabel)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SubtitlePreset.entries.forEach { preset ->
+                                val selected = activePreset == preset
+                                DrawerCaptionOptionChip(
+                                    label = preset.label,
+                                    selected = selected,
+                                    onClick = {
+                                        onApplySubtitlePreset(preset)
+                                        previewReplayKey++
+                                        onInteraction()
+                                    }
                                 )
                             }
                         }
                     }
                 }
+
+                // Size & Bold
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "Text size", style = PlayerTokens.RowTitle)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DrawerCaptionOptionChip(
+                                label = "−",
+                                selected = false,
+                                onClick = {
+                                    onSubtitleSizeChange((captionStyle.safeFontSizeSp - 2).coerceAtLeast(CaptionStyleConfig.MIN_FONT_SIZE_SP))
+                                    onInteraction()
+                                }
+                            )
+                            Text(
+                                text = "${captionStyle.safeFontSizeSp}sp",
+                                style = PlayerTokens.Timecode.tabularNumbers(),
+                                color = Color.White
+                            )
+                            DrawerCaptionOptionChip(
+                                label = "+",
+                                selected = false,
+                                onClick = {
+                                    onSubtitleSizeChange((captionStyle.safeFontSizeSp + 2).coerceAtMost(CaptionStyleConfig.MAX_FONT_SIZE_SP))
+                                    onInteraction()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // 6 Cinema Text Colors
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = "Text color", style = PlayerTokens.SectionLabel)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SubtitleColors.allPresets.forEach { (key, color) ->
+                                val selected = captionStyle.color.equals(key, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .playerPressable(
+                                            role = Role.RadioButton,
+                                            onClickLabel = SubtitleColors.displayLabel(key),
+                                            onClick = {
+                                                onSubtitleColorChange(key)
+                                                onInteraction()
+                                            }
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (selected) 30.dp else 24.dp)
+                                            .clip(CircleShape)
+                                            .background(color)
+                                            .border(
+                                                width = if (selected) 2.dp else 0.75.dp,
+                                                color = if (selected) Color.White else Color.White.copy(alpha = 0.28f),
+                                                shape = CircleShape
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Font Style + Bold
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(text = "Font", style = PlayerTokens.SectionLabel)
+                            DrawerCaptionOptionChip(
+                                label = if (captionStyle.isBold) "Bold · On" else "Bold · Off",
+                                selected = captionStyle.isBold,
+                                onClick = {
+                                    onCaptionBoldChange(!captionStyle.isBold)
+                                    onInteraction()
+                                }
+                            )
+                        }
+                        DrawerCaptionSegmentedRow(
+                            options = CaptionFontStyle.entries,
+                            selected = captionStyle.fontStyle,
+                            labelFor = { it.shortLabel },
+                            onSelect = {
+                                onCaptionFontStyleChange(it)
+                                onInteraction()
+                            }
+                        )
+                    }
+                }
+
+                // Edge / Outline Style
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = "Text edge", style = PlayerTokens.SectionLabel)
+                        DrawerCaptionSegmentedRow(
+                            options = CaptionEdgeStyle.entries,
+                            selected = captionStyle.edgeStyle,
+                            labelFor = { it.shortLabel },
+                            onSelect = {
+                                onCaptionEdgeStyleChange(it)
+                                onInteraction()
+                            }
+                        )
+                    }
+                }
+
+                // Background Style + Opacity
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = "Background", style = PlayerTokens.SectionLabel)
+                        DrawerCaptionSegmentedRow(
+                            options = CaptionBackgroundStyle.entries,
+                            selected = captionStyle.backgroundStyle,
+                            labelFor = { it.shortLabel },
+                            onSelect = {
+                                onCaptionBackgroundStyleChange(it)
+                                onInteraction()
+                            }
+                        )
+                        AnimatedVisibility(visible = captionStyle.backgroundStyle != CaptionBackgroundStyle.NONE) {
+                            Column(modifier = Modifier.padding(top = 4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Backdrop opacity",
+                                        style = PlayerTokens.SheetSubtitle,
+                                        color = EuthopiarColors.TextWhite72
+                                    )
+                                    Text(
+                                        text = "${captionStyle.safeBackgroundOpacityPercent}%",
+                                        style = PlayerTokens.Timecode.tabularNumbers(),
+                                        color = Color.White
+                                    )
+                                }
+                                Slider(
+                                    value = captionStyle.safeBackgroundOpacityPercent.toFloat(),
+                                    onValueChange = {
+                                        onCaptionBackgroundOpacityChange(it.toInt().coerceIn(15, 95))
+                                        onInteraction()
+                                    },
+                                    valueRange = 15f..95f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.White,
+                                        activeTrackColor = Color.White.copy(alpha = 0.78f),
+                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().height(28.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Caption Animations (2 clean rows of 3)
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = "Animation", style = PlayerTokens.SectionLabel)
+                        val row1 = CaptionAnimationStyle.entries.take(3)
+                        val row2 = CaptionAnimationStyle.entries.drop(3)
+                        DrawerCaptionSegmentedRow(
+                            options = row1,
+                            selected = captionStyle.animationStyle,
+                            labelFor = { it.shortLabel },
+                            onSelect = {
+                                onCaptionAnimationStyleChange(it)
+                                previewReplayKey++
+                                onInteraction()
+                            }
+                        )
+                        DrawerCaptionSegmentedRow(
+                            options = row2,
+                            selected = captionStyle.animationStyle,
+                            labelFor = { it.shortLabel },
+                            onSelect = {
+                                onCaptionAnimationStyleChange(it)
+                                previewReplayKey++
+                                onInteraction()
+                            }
+                        )
+                    }
+                }
+
+                // Placement: Vertical Position + Horizontal Align + Height Offset
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(text = "Placement", style = PlayerTokens.SectionLabel)
+                        DrawerCaptionSegmentedRow(
+                            options = CaptionVerticalPosition.entries,
+                            selected = captionStyle.verticalPosition,
+                            labelFor = { it.shortLabel },
+                            onSelect = {
+                                onCaptionVerticalPositionChange(it)
+                                onInteraction()
+                            }
+                        )
+                        DrawerCaptionSegmentedRow(
+                            options = CaptionHorizontalAlign.entries,
+                            selected = captionStyle.horizontalAlign,
+                            labelFor = { it.label },
+                            onSelect = {
+                                onCaptionHorizontalAlignChange(it)
+                                onInteraction()
+                            }
+                        )
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (captionStyle.verticalPosition == CaptionVerticalPosition.TOP) {
+                                        "Top distance"
+                                    } else {
+                                        "Height from bottom"
+                                    },
+                                    style = PlayerTokens.SheetSubtitle,
+                                    color = EuthopiarColors.TextWhite72
+                                )
+                                Text(
+                                    text = "${captionStyle.safeVerticalOffsetPercent}%",
+                                    style = PlayerTokens.Timecode.tabularNumbers(),
+                                    color = Color.White
+                                )
+                            }
+                            Slider(
+                                value = captionStyle.safeVerticalOffsetPercent.toFloat(),
+                                onValueChange = {
+                                    onCaptionVerticalOffsetChange(
+                                        (it / 2f).toInt() * 2
+                                    )
+                                    onInteraction()
+                                },
+                                valueRange = 0f..CaptionStyleConfig.MAX_VERTICAL_OFFSET_PERCENT.toFloat(),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White.copy(alpha = 0.78f),
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(28.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Reset Caption Style
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .border(HairlineWidth, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                            .playerPressable(
+                                role = Role.Button,
+                                onClickLabel = "Reset caption style",
+                                onClick = {
+                                    onResetCaptionStyle()
+                                    previewReplayKey++
+                                    onInteraction()
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Reset caption style",
+                            style = PlayerTokens.PillText.copy(fontSize = 12.sp),
+                            color = EuthopiarColors.TextWhite82
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(Dimens.spacing8))
+        }
+    }
+}
+
+@Composable
+private fun DrawerCaptionOptionChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(shape)
+            .background(if (selected) Color.White else Color.White.copy(alpha = 0.07f))
+            .border(
+                HairlineWidth,
+                if (selected) Color.White else Color.White.copy(alpha = 0.14f),
+                shape
+            )
+            .playerPressable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = PlayerTokens.PillText.copy(
+                fontSize = 11.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+            ),
+            color = if (selected) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite88,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun <T> DrawerCaptionSegmentedRow(
+    options: List<T>,
+    selected: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit
+) {
+    val trackShape = RoundedCornerShape(10.dp)
+    val cellShape = RoundedCornerShape(7.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(trackShape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(HairlineWidth, Color.White.copy(alpha = 0.12f), trackShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEach { option ->
+            val isActive = option == selected
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.spacing20)
-                    .height(HairlineWidth)
-                    .background(EuthopiarColors.HairlineDivider)
-            )
+                    .weight(1f)
+                    .height(32.dp)
+                    .clip(cellShape)
+                    .background(if (isActive) Color.White else Color.Transparent)
+                    .playerPressable(
+                        role = Role.RadioButton,
+                        onClickLabel = labelFor(option),
+                        onClick = { onSelect(option) }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = labelFor(option),
+                    style = PlayerTokens.PillText.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = if (isActive) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite72,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

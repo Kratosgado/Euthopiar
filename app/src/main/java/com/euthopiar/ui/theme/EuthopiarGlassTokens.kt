@@ -59,17 +59,24 @@ internal fun rememberIsHostedInSeparateWindow(): Boolean {
     return remember(view) { isHostedInSeparateWindow(view) }
 }
 
+@Volatile
+private var cachedIsLowEndHardware: Boolean? = null
+
 /**
  * Shared low-end hardware heuristic used to gracefully downgrade heavy backdrop blur
  * to high-contrast calibrated dark fills on RAM-constrained devices.
+ * Cached once per process to avoid repeated Binder IPC inside Compose modifiers.
  */
 fun Context.isLowEndHardware(): Boolean {
-    return try {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    cachedIsLowEndHardware?.let { return it }
+    val result = try {
+        val am = applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         am?.isLowRamDevice == true
     } catch (_: Throwable) {
         false
     }
+    cachedIsLowEndHardware = result
+    return result
 }
 
 /**
@@ -373,7 +380,8 @@ fun Modifier.euthopiarGlassCard(
     cornerRadius: Dp = EuthopiarGlassTokens.RadiusDialog,
     useLiveRefraction: Boolean = false,
     pressProgress: Float = 0f,
-    surfaceRole: GlassSurfaceRole = GlassSurfaceRole.MODAL_DIALOG
+    surfaceRole: GlassSurfaceRole = GlassSurfaceRole.MODAL_DIALOG,
+    useLocalActiveHaze: Boolean = true
 ): Modifier = composed {
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val resolvedAmoled = isAmoled ?: LocalAmoledMode.current
@@ -382,7 +390,12 @@ fun Modifier.euthopiarGlassCard(
     val inSeparateWindow = rememberIsHostedInSeparateWindow()
     // Never sample Activity-window HazeState across separate OS Dialog/Popup windows (would block
     // ApplyWindowBlurEffect with opaque backdropBaseColor or draw stale/missing window pixels).
-    val resolvedHazeState = if (inSeparateWindow) null else (hazeState ?: LocalActiveHazeState.current)
+    val resolvedHazeState = when {
+        inSeparateWindow -> null
+        hazeState != null -> hazeState
+        useLocalActiveHaze -> LocalActiveHazeState.current
+        else -> null
+    }
     val maxSourceZIndex = if (inSeparateWindow) null else LocalHazeMaxSourceZIndex.current
     val canDrawAreaFilter = remember(maxSourceZIndex) {
         maxSourceZIndex?.let { limit ->

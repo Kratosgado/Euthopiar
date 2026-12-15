@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -103,7 +104,8 @@ fun Modifier.libraryGlassSurface(
     shape = shape,
     hazeState = hazeState,
     borderWidth = EuthopiarGlassTokens.HairlineWidth,
-    borderColor = if (isActive) EuthopiarColors.HairlineBorderActive else EuthopiarGlassTokens.HairlineBorder
+    borderColor = if (isActive) EuthopiarColors.HairlineBorderActive else EuthopiarGlassTokens.HairlineBorder,
+    useLocalActiveHaze = false
 )
 
 /**
@@ -197,14 +199,13 @@ fun LibraryAmbientHazeBackground(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(state = hazeState)
+                .then(if (!isAmoled) Modifier.hazeSource(state = hazeState) else Modifier)
                 .background(baseBg)
-                .drawBehind {
+                .then(
                     if (!isAmoled) {
-                        val maxDim = maxOf(size.width, size.height)
-
-                        drawRect(
-                            brush = Brush.radialGradient(
+                        Modifier.drawWithCache {
+                            val maxDim = maxOf(size.width, size.height)
+                            val topBrush = Brush.radialGradient(
                                 0.00f to topBlobColor.copy(alpha = 0.14f),
                                 0.35f to topBlobColor.copy(alpha = 0.07f),
                                 0.70f to topBlobColor.copy(alpha = 0.02f),
@@ -212,10 +213,7 @@ fun LibraryAmbientHazeBackground(
                                 center = Offset(size.width * 0.92f, size.height * 0.10f),
                                 radius = maxDim * 1.1f
                             )
-                        )
-
-                        drawRect(
-                            brush = Brush.radialGradient(
+                            val bottomBrush = Brush.radialGradient(
                                 0.00f to bottomBlobColor.copy(alpha = 0.12f),
                                 0.35f to bottomBlobColor.copy(alpha = 0.06f),
                                 0.70f to bottomBlobColor.copy(alpha = 0.02f),
@@ -223,9 +221,15 @@ fun LibraryAmbientHazeBackground(
                                 center = Offset(size.width * 0.08f, size.height * 0.86f),
                                 radius = maxDim * 1.0f
                             )
-                        )
+                            onDrawBehind {
+                                drawRect(brush = topBrush)
+                                drawRect(brush = bottomBrush)
+                            }
+                        }
+                    } else {
+                        Modifier
                     }
-                }
+                )
         )
         content()
     }

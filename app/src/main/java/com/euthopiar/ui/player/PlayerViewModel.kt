@@ -188,6 +188,13 @@ data class AudioTrackOption(
     val isAuto: Boolean = false
 )
 
+@androidx.compose.runtime.Immutable
+data class PlaybackProgressState(
+    val currentPositionMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val durationMs: Long = 0L
+)
+
 data class PlayerUiState(
     val isLoading: Boolean = true,
     val isBuffering: Boolean = false,
@@ -235,6 +242,8 @@ val subtitleOffsetMs: Long = 0L,
     val subtitleBackgroundEnabled: Boolean = false,
     val subtitleColor: String = "WHITE",
     val subtitleOutline: Boolean = true,
+    val captionStyle: com.euthopiar.ui.player.subtitles.CaptionStyleConfig =
+        com.euthopiar.ui.player.subtitles.CaptionStyleConfig(),
     val seekIntervalSeconds: Int = 10,
     val availableEpisodes: List<EpisodeItem> = emptyList(),
     val availableSeasons: List<Int> = emptyList(),
@@ -342,6 +351,23 @@ class PlayerViewModel(
     val currentSubtitleCue: StateFlow<SubtitleCue?> = _currentSubtitleCue.asStateFlow()
     private val _currentSubtitleText = MutableStateFlow<String?>(null)
     val currentSubtitleText: StateFlow<String?> = _currentSubtitleText.asStateFlow()
+    private val _playbackProgress = MutableStateFlow(PlaybackProgressState())
+    val playbackProgress: StateFlow<PlaybackProgressState> = _playbackProgress.asStateFlow()
+
+    private fun updatePlaybackProgressState(
+        positionMs: Long = _playbackProgress.value.currentPositionMs,
+        bufferedMs: Long = _playbackProgress.value.bufferedPositionMs,
+        durationMs: Long = _playbackProgress.value.durationMs
+    ) {
+        val prev = _playbackProgress.value
+        if (prev.currentPositionMs != positionMs || prev.bufferedPositionMs != bufferedMs || prev.durationMs != durationMs) {
+            _playbackProgress.value = PlaybackProgressState(
+                currentPositionMs = positionMs,
+                bufferedPositionMs = bufferedMs,
+                durationMs = durationMs
+            )
+        }
+    }
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
@@ -528,23 +554,16 @@ class PlayerViewModel(
 
     private fun observeUserPreferences() {
         viewModelScope.launch {
-            preferencesRepository.subtitleSizeSp.collect { size ->
-                _uiState.update { it.copy(subtitleSizeSp = size) }
-            }
-        }
-        viewModelScope.launch {
-            preferencesRepository.subtitleBackgroundEnabled.collect { bgEnabled ->
-                _uiState.update { it.copy(subtitleBackgroundEnabled = bgEnabled) }
-            }
-        }
-        viewModelScope.launch {
-            preferencesRepository.subtitleColor.collect { color ->
-                _uiState.update { it.copy(subtitleColor = color) }
-            }
-        }
-        viewModelScope.launch {
-            preferencesRepository.subtitleOutline.collect { outline ->
-                _uiState.update { it.copy(subtitleOutline = outline) }
+            preferencesRepository.captionStyleConfig.collect { config ->
+                _uiState.update {
+                    it.copy(
+                        captionStyle = config,
+                        subtitleSizeSp = config.safeFontSizeSp,
+                        subtitleBackgroundEnabled = config.backgroundEnabled,
+                        subtitleColor = config.color,
+                        subtitleOutline = config.outlineEnabled
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -966,8 +985,9 @@ class PlayerViewModel(
                 val windowIndex = player.currentMediaItemIndex.coerceIn(0, (timeline.windowCount - 1).coerceAtLeast(0))
                 timeline.getWindow(windowIndex, window)
                 val duration = window.durationMs.takeIf { it > 0 } ?: player.duration.takeIf { it > 0 }
-                val isExplicitVod = currentType == MediaType.MOVIE || currentType == MediaType.TV_SERIES || currentType == MediaType.ANIME || currentEpisodeData != null
-                val isSourceExplicitLive = currentType == MediaType.LIVE_TV || _uiState.value.selectedServer?.streamSource?.isLive == true
+                val isOfflineLocal = activePlaybackIsOffline || _uiState.value.isOfflinePlayback
+                val isExplicitVod = isOfflineLocal || currentType == MediaType.MOVIE || currentType == MediaType.TV_SERIES || currentType == MediaType.ANIME || currentEpisodeData != null
+                val isSourceExplicitLive = !isOfflineLocal && (currentType == MediaType.LIVE_TV || _uiState.value.selectedServer?.streamSource?.isLive == true)
                 val isLive = if (isExplicitVod && !isSourceExplicitLive) {
                     false
                 } else {
@@ -1845,6 +1865,7 @@ class PlayerViewModel(
                 isOfflinePlayback = false
             )
         }
+        _playbackProgress.value = PlaybackProgressState()
 
         streamJob = viewModelScope.launch(Dispatchers.IO) {
             val historyId = PlaybackHistoryEntity.buildId(provider, mediaId, season, episode)
@@ -2057,8 +2078,18 @@ class PlayerViewModel(
                 if (hasLocalFile && localFile != null) {
                     if (localFile.name.endsWith(".m3u8", ignoreCase = true) || localFile.name.contains("index.m3u8")) {
                         try {
+                            val rawPlaylist = localFile.readText()
+                            val normalizedPlaylist = com.euthopiar.download.DownloadEngine.normalizeDownloadedHlsPlaylistToVod(rawPlaylist)
+                            if (normalizedPlaylist != rawPlaylist) {
+                                val tmpPlaylist = java.io.File(localFile.parentFile, "${localFile.name}.tmp")
+                                tmpPlaylist.writeText(normalizedPlaylist)
+                                if (!tmpPlaylist.renameTo(localFile)) {
+                                    localFile.writeText(normalizedPlaylist)
+                                }
+                                tmpPlaylist.delete()
+                            }
                             var sumDuration = 0.0
-                            localFile.forEachLine { line ->
+                            normalizedPlaylist.lineSequence().forEach { line ->
                                 if (line.startsWith("#EXTINF:")) {
                                     val sec = line.removePrefix("#EXTINF:").substringBefore(',').trim().toDoubleOrNull() ?: 0.0
                                     sumDuration += sec
@@ -2077,8 +2108,17 @@ class PlayerViewModel(
                         } finally {
                             try { retriever.release() } catch (_: Throwable) {}
                         }
-                        if (localDurationMs <= 0L && (localFile.name.endsWith(".ts", ignoreCase = true) || sniffContainer(localFile) == ContainerType.TS)) {
-                            localDurationMs = getTsFileDurationMs(localFile)
+                        val sniffed = sniffContainer(localFile)
+                        if (sniffed == ContainerType.MKV && localDurationMs <= 0L) {
+                            val mkvIdx = getOrBuildMkvIndex(localFile)
+                            if (mkvIdx.durationUs > 0L) {
+                                localDurationMs = mkvIdx.durationUs / 1000L
+                            }
+                        } else if (sniffed == ContainerType.TS || localFile.name.endsWith(".ts", ignoreCase = true)) {
+                            val tsIdx = getOrBuildTsIndex(localFile, (localDurationMs.takeIf { it > 0L } ?: 0L) * 1000L)
+                            if (localDurationMs <= 0L) {
+                                localDurationMs = (tsIdx.durationUs / 1000L).takeIf { it > 0L } ?: getTsFileDurationMs(localFile)
+                            }
                         }
                     }
                 }
@@ -2623,7 +2663,7 @@ class PlayerViewModel(
         }
 
         var sniffedLocalBinaryMime: String? = null
-        if (isLocalFile) {
+        if (isLocalFile && !cleanUrlPath.endsWith(".m3u8", ignoreCase = true) && !cleanUrlPath.endsWith(".m3u", ignoreCase = true)) {
             try {
                 val filePath = if (cleanStreamUrl.startsWith("file://")) {
                     Uri.parse(cleanStreamUrl).path ?: cleanStreamUrl.removePrefix("file://")
@@ -2635,11 +2675,13 @@ class PlayerViewModel(
                     val headerBytes = ByteArray(188)
                     java.io.FileInputStream(localFileOnDisk).use { it.read(headerBytes) }
                     val headerStr = String(headerBytes, Charsets.ISO_8859_1)
-                    sniffedLocalBinaryMime = when {
-                        headerStr.contains("ftyp") || headerStr.contains("moov") || headerStr.contains("moof") -> MimeTypes.VIDEO_MP4
-                        headerBytes[0] == 0x47.toByte() -> MimeTypes.VIDEO_MP2T
-                        headerBytes[0] == 0x1A.toByte() && headerBytes[1] == 0x45.toByte() && headerBytes[2] == 0xDF.toByte() && headerBytes[3] == 0xA3.toByte() -> MimeTypes.VIDEO_MATROSKA
-                        else -> null
+                    if (!headerStr.startsWith("#EXTM3U")) {
+                        sniffedLocalBinaryMime = when {
+                            headerBytes[0] == 0x1A.toByte() && headerBytes[1] == 0x45.toByte() && headerBytes[2] == 0xDF.toByte() && headerBytes[3] == 0xA3.toByte() -> MimeTypes.VIDEO_MATROSKA
+                            headerBytes[0] == 0x47.toByte() -> MimeTypes.VIDEO_MP2T
+                            headerStr.contains("ftyp") || headerStr.contains("moov") || headerStr.contains("moof") -> MimeTypes.VIDEO_MP4
+                            else -> null
+                        }
                     }
                 }
             } catch (_: Throwable) {}
@@ -2744,30 +2786,12 @@ class PlayerViewModel(
                         source.url
                     }
                     val localFile = java.io.File(filePath)
-                    val knownDurationUs = if (_uiState.value.durationMs > 0L) {
-                        _uiState.value.durationMs * 1000L
-                    } else {
-                        try {
-                            val retriever = MediaMetadataRetriever()
-                            retriever.setDataSource(localFile.absolutePath)
-                            val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                            val parsedMs = durStr?.toLongOrNull() ?: 0L
-                            retriever.release()
-                            if (parsedMs > 0L) {
-                                _uiState.update { it.copy(durationMs = parsedMs) }
-                                parsedMs * 1000L
-                            } else 0L
-                        } catch (_: Exception) {
-                            0L
-                        }
-                    }
-                    val container = sniffContainer(localFile)
-                    when (container) {
+                    val knownDurationUs = (_uiState.value.durationMs.takeIf { it > 0L } ?: 0L) * 1000L
+                    when (sniffContainer(localFile)) {
                         ContainerType.TS -> {
-                            val tsIndex = getOrBuildTsIndex(localFile, knownDurationUs)
                             ExtractorsFactory {
                                 val list = mutableListOf<Extractor>()
-                                list.add(IndexedTsExtractor(tsIndex))
+                                list.add(IndexedTsExtractor { getOrBuildTsIndex(localFile, knownDurationUs) })
                                 list.addAll(
                                     DefaultExtractorsFactory()
                                         .setConstantBitrateSeekingEnabled(true)
@@ -2775,7 +2799,8 @@ class PlayerViewModel(
                                         .setTsExtractorFlags(
                                             DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
                                             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
+                                            DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
                                         )
                                         .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
                                         .createExtractors()
@@ -2783,19 +2808,11 @@ class PlayerViewModel(
                                 list.toTypedArray()
                             }
                         }
-                        ContainerType.FMP4 -> {
-                            SeekableExtractorsFactory(knownDurationUs, localFile)
+                        ContainerType.MKV -> {
+                            IndexedMkvExtractorsFactory(localFile, knownDurationUs)
                         }
-                        else -> {
-                            DefaultExtractorsFactory()
-                                .setConstantBitrateSeekingEnabled(true)
-                                .setConstantBitrateSeekingAlwaysEnabled(true)
-                                .setTsExtractorFlags(
-                                    DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
-                                    DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
-                                )
-                                .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
+                        ContainerType.FMP4, ContainerType.MP4, ContainerType.UNKNOWN -> {
+                            SeekableExtractorsFactory(knownDurationUs, localFile)
                         }
                     }
                 } else if (isLoopback) {
@@ -3285,8 +3302,10 @@ class PlayerViewModel(
                 }
                 currentSource = currentSource.copy(url = cleanSeqUrl, headers = sanitizedHeaders)
 
-                val isExplicitVod = currentType == MediaType.MOVIE || currentType == MediaType.TV_SERIES || currentType == MediaType.ANIME || currentEpisodeData != null
-                val isLiveTv = if (isExplicitVod && !currentSource.isLive) {
+                val isExplicitVod = isOffline || currentType == MediaType.MOVIE || currentType == MediaType.TV_SERIES || currentType == MediaType.ANIME || currentEpisodeData != null
+                val isLiveTv = if (isOffline) {
+                    false
+                } else if (isExplicitVod && !currentSource.isLive) {
                     false
                 } else {
                     currentSource.isLive || currentType == MediaType.LIVE_TV ||
@@ -3314,8 +3333,10 @@ class PlayerViewModel(
         }
         val cleanSource = source.copy(url = cleanSeqUrl, headers = sanitizedHeaders)
 
-        val isExplicitVod = currentType == MediaType.MOVIE || currentType == MediaType.TV_SERIES || currentType == MediaType.ANIME || currentEpisodeData != null
-        val isLiveTv = if (isExplicitVod && !cleanSource.isLive) {
+        val isExplicitVod = isOffline || currentType == MediaType.MOVIE || currentType == MediaType.TV_SERIES || currentType == MediaType.ANIME || currentEpisodeData != null
+        val isLiveTv = if (isOffline) {
+            false
+        } else if (isExplicitVod && !cleanSource.isLive) {
             false
         } else {
             cleanSource.isLive || currentType == MediaType.LIVE_TV ||
@@ -3439,9 +3460,10 @@ class PlayerViewModel(
         }
         player.trackSelectionParameters = trackParamsBuilder.build()
 
+        val isLocalSource = source.url.startsWith("file://") || source.url.startsWith("/")
         val isLoopback = source.url.contains("://127.0.0.1") || source.url.contains("://localhost") || source.url.contains("://[::1]")
-        val isSeekLive = source.isLive || currentType == MediaType.LIVE_TV || isCurrentLiveStream
-        val isSequential = !isSeekLive && com.euthopiar.ui.player.sequential.SequentialStreamManager.isSequentialStream(source.url, source.container, source.responseHeaders, isLive = isSeekLive)
+        val isSeekLive = !isOffline && (source.isLive || currentType == MediaType.LIVE_TV || isCurrentLiveStream)
+        val isSequential = !isOffline && !isLocalSource && !isSeekLive && com.euthopiar.ui.player.sequential.SequentialStreamManager.isSequentialStream(source.url, source.container, source.responseHeaders, isLive = isSeekLive)
         val isTorrentOrP2p = source.container == com.euthopiar.core.model.StreamContainer.P2P ||
                 source.infoHash != null || source.url.contains("://127.0.0.1:6881") || source.url.contains("info_hash=")
         val isAddonRequiringDeferredSeek = (!source.addonId.isNullOrBlank() || !source.addonName.isNullOrBlank()) &&
@@ -5277,8 +5299,17 @@ class PlayerViewModel(
     }
 
     fun setSubtitleSize(sizeSp: Int) {
-        _uiState.update { it.copy(subtitleSizeSp = sizeSp) }
-        viewModelScope.launch { preferencesRepository.setSubtitleSizeSp(sizeSp) }
+        val clamped = sizeSp.coerceIn(
+            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MIN_FONT_SIZE_SP,
+            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MAX_FONT_SIZE_SP
+        )
+        _uiState.update {
+            it.copy(
+                subtitleSizeSp = clamped,
+                captionStyle = it.captionStyle.copy(fontSizeSp = clamped)
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setSubtitleSizeSp(clamped) }
     }
 
     fun setSubtitleBackground(enabled: Boolean) {
@@ -5317,10 +5348,11 @@ class PlayerViewModel(
         seekDebounceJob?.cancel()
         pendingSeekTargetMs = null
         pendingDeferredSeekMs = null
-        val effectiveDuration = player.duration.takeIf { it > 0 } ?: _uiState.value.durationMs
+        val effectiveDuration = player.duration.takeIf { it > 0 } ?: _playbackProgress.value.durationMs.takeIf { it > 0L } ?: _uiState.value.durationMs
         val clamped = if (effectiveDuration > 0) positionMs.coerceIn(0L, effectiveDuration) else positionMs.coerceAtLeast(0L)
         android.util.Log.d("PlayerViewModel", "seekTo: target=$positionMs, clamped=$clamped, duration=$effectiveDuration, isSeekable=${player.isCurrentMediaItemSeekable}")
         player.seekTo(clamped)
+        updatePlaybackProgressState(positionMs = clamped, durationMs = effectiveDuration)
         _uiState.update { it.copy(currentPositionMs = clamped, isScrubbing = false) }
         updateSubtitleForPosition(clamped)
         resetAutoHideTimer()
@@ -5331,11 +5363,12 @@ class PlayerViewModel(
         val player = exoPlayer ?: return
         val playerPos = player.currentPosition.coerceAtLeast(0L)
         val current = pendingSeekTargetMs ?: playerPos
-        val effectiveDuration = player.duration.takeIf { it > 0 } ?: _uiState.value.durationMs
+        val effectiveDuration = player.duration.takeIf { it > 0 } ?: _playbackProgress.value.durationMs.takeIf { it > 0L } ?: _uiState.value.durationMs
         val target = current + deltaMs
         val newPos = if (effectiveDuration > 0) target.coerceIn(0L, effectiveDuration) else target.coerceAtLeast(0L)
         android.util.Log.d("PlayerViewModel", "seekRelative: delta=$deltaMs, current=$current, target=$newPos, duration=$effectiveDuration, isSeekable=${player.isCurrentMediaItemSeekable}")
         pendingSeekTargetMs = newPos
+        updatePlaybackProgressState(positionMs = newPos, durationMs = effectiveDuration)
         _uiState.update { it.copy(currentPositionMs = newPos) }
         updateSubtitleForPosition(newPos)
         resetAutoHideTimer()
@@ -5975,33 +6008,49 @@ class PlayerViewModel(
                     val deferred = pendingDeferredSeekMs
                     if (!_uiState.value.isScrubbing && pendingSeekTargetMs == null && (player.playbackState == Player.STATE_READY || player.isPlaying || deferred != null)) {
                         val effectivePos = deferred ?: pos
-                        _uiState.update {
-                            val resolvedDurationMs = if (player.duration > 0) {
-                                player.duration
-                            } else if (!_uiState.value.isLiveStream && !isCurrentLiveStream) {
-                                val clusterIndex = com.euthopiar.ui.player.sequential.SequentialStreamManager.getActiveSession()?.clusterIndex
-                                val sessionDurationUs = clusterIndex?.let { idx ->
-                                    when {
-                                        idx.parsedDurationUs > 0L -> idx.parsedDurationUs
-                                        idx.getMaxIndexedTimeUs() > 0L -> idx.getMaxIndexedTimeUs()
-                                        else -> 0L
-                                    }
-                                } ?: 0L
-                                val sessionDurationMs = sessionDurationUs / 1000L
-                                maxOf(it.durationMs, sessionDurationMs)
-                            } else {
-                                it.durationMs
-                            }
-                            it.copy(
-                                currentPositionMs = effectivePos,
-                                bufferedPositionMs = if (deferred != null) it.bufferedPositionMs else player.bufferedPosition.coerceAtLeast(0L),
-                                durationMs = resolvedDurationMs
-                            )
+                        val currentState = _uiState.value
+                        val prevProgress = _playbackProgress.value
+                        val resolvedDurationMs = if (player.duration > 0) {
+                            player.duration
+                        } else if (!currentState.isLiveStream && !isCurrentLiveStream) {
+                            val clusterIndex = com.euthopiar.ui.player.sequential.SequentialStreamManager.getActiveSession()?.clusterIndex
+                            val sessionDurationUs = clusterIndex?.let { idx ->
+                                when {
+                                    idx.parsedDurationUs > 0L -> idx.parsedDurationUs
+                                    idx.getMaxIndexedTimeUs() > 0L -> idx.getMaxIndexedTimeUs()
+                                    else -> 0L
+                                }
+                            } ?: 0L
+                            val sessionDurationMs = sessionDurationUs / 1000L
+                            maxOf(currentState.durationMs, prevProgress.durationMs, sessionDurationMs)
+                        } else {
+                            maxOf(currentState.durationMs, prevProgress.durationMs)
                         }
-                        val effectiveDur = if (player.duration > 0) player.duration else _uiState.value.durationMs
-                        if (!_uiState.value.isLiveStream && !isCurrentLiveStream) {
-                            checkAndTriggerUpNext(effectivePos, effectiveDur)
-                            checkSkipIntroAndOutro(effectivePos, effectiveDur)
+                        val resolvedBufferedMs = if (deferred != null) {
+                            prevProgress.bufferedPositionMs
+                        } else {
+                            player.bufferedPosition.coerceAtLeast(0L)
+                        }
+                        updatePlaybackProgressState(
+                            positionMs = effectivePos,
+                            bufferedMs = resolvedBufferedMs,
+                            durationMs = resolvedDurationMs
+                        )
+                        // Only touch root PlayerUiState on rare one-time state transitions (first frame / duration discovery)
+                        // so 20-50Hz progress ticks never recompose the entire PlayerScreen tree.
+                        if ((currentState.currentPositionMs == 0L && effectivePos > 0L) ||
+                            (resolvedDurationMs > 0L && currentState.durationMs != resolvedDurationMs)
+                        ) {
+                            _uiState.update {
+                                it.copy(
+                                    currentPositionMs = if (it.currentPositionMs == 0L && effectivePos > 0L) effectivePos else it.currentPositionMs,
+                                    durationMs = if (resolvedDurationMs > 0L) resolvedDurationMs else it.durationMs
+                                )
+                            }
+                        }
+                        if (!currentState.isLiveStream && !isCurrentLiveStream) {
+                            checkAndTriggerUpNext(effectivePos, resolvedDurationMs)
+                            checkSkipIntroAndOutro(effectivePos, resolvedDurationMs)
                         }
                     }
                     val subtitlePos = deferred ?: pos
@@ -6148,9 +6197,15 @@ class PlayerViewModel(
     }
 
     fun setSubtitleColor(color: String) {
-        _uiState.update { it.copy(subtitleColor = color) }
+        val clean = color.trim().uppercase()
+        _uiState.update {
+            it.copy(
+                subtitleColor = clean,
+                captionStyle = it.captionStyle.copy(color = clean)
+            )
+        }
         viewModelScope.launch {
-            preferencesRepository.setSubtitleColor(color)
+            preferencesRepository.setSubtitleColor(clean)
         }
     }
 
@@ -6237,10 +6292,10 @@ class PlayerViewModel(
         if (_uiState.value.hasNextEpisode) {
             playNextEpisode()
         } else {
-            val dur = _uiState.value.durationMs
+            val dur = _playbackProgress.value.durationMs.takeIf { it > 0L } ?: _uiState.value.durationMs
             val outroDurMs = _uiState.value.skipOutroSeconds.coerceIn(10, 180) * 1000L
             if (dur > 0L) {
-                val target = ((exoPlayer?.currentPosition ?: _uiState.value.currentPositionMs) + outroDurMs)
+                val target = ((exoPlayer?.currentPosition ?: _playbackProgress.value.currentPositionMs) + outroDurMs)
                     .coerceAtMost((dur - 2000L).coerceAtLeast(0L))
                 exoPlayer?.seekTo(target)
                 showToast("Skipped outro (+${_uiState.value.skipOutroSeconds}s)")
@@ -6294,12 +6349,93 @@ class PlayerViewModel(
     }
 
     fun applySubtitlePreset(preset: com.euthopiar.ui.player.subtitles.SubtitlePreset) {
-        viewModelScope.launch {
-            preferencesRepository.setSubtitleSizeSp(preset.sizeSp)
-            preferencesRepository.setSubtitleColor(preset.color)
-            preferencesRepository.setSubtitleBackgroundEnabled(preset.backgroundEnabled)
-            preferencesRepository.setSubtitleOutline(preset.outline)
+        _uiState.update { state ->
+            val updated = preset.toConfigPreservingPlacement(state.captionStyle)
+            state.copy(
+                captionStyle = updated,
+                subtitleSizeSp = updated.safeFontSizeSp,
+                subtitleColor = updated.color,
+                subtitleBackgroundEnabled = updated.backgroundEnabled,
+                subtitleOutline = updated.outlineEnabled
+            )
         }
+        viewModelScope.launch {
+            preferencesRepository.applyCaptionPreset(preset)
+        }
+    }
+
+    fun setCaptionFontStyle(style: com.euthopiar.ui.player.subtitles.CaptionFontStyle) {
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(fontStyle = style)) }
+        viewModelScope.launch { preferencesRepository.setCaptionFontStyle(style) }
+    }
+
+    fun setCaptionBold(bold: Boolean) {
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(isBold = bold)) }
+        viewModelScope.launch { preferencesRepository.setCaptionBold(bold) }
+    }
+
+    fun setCaptionEdgeStyle(style: com.euthopiar.ui.player.subtitles.CaptionEdgeStyle) {
+        _uiState.update {
+            it.copy(
+                captionStyle = it.captionStyle.copy(edgeStyle = style),
+                subtitleOutline = style != com.euthopiar.ui.player.subtitles.CaptionEdgeStyle.NONE
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setCaptionEdgeStyle(style) }
+    }
+
+    fun setCaptionBackgroundStyle(style: com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle) {
+        _uiState.update {
+            it.copy(
+                captionStyle = it.captionStyle.copy(backgroundStyle = style),
+                subtitleBackgroundEnabled = style != com.euthopiar.ui.player.subtitles.CaptionBackgroundStyle.NONE
+            )
+        }
+        viewModelScope.launch { preferencesRepository.setCaptionBackgroundStyle(style) }
+    }
+
+    fun setCaptionBackgroundOpacity(opacityPercent: Int) {
+        val clamped = opacityPercent.coerceIn(0, 100)
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(backgroundOpacityPercent = clamped)) }
+        viewModelScope.launch { preferencesRepository.setCaptionBackgroundOpacity(clamped) }
+    }
+
+    fun setCaptionAnimationStyle(style: com.euthopiar.ui.player.subtitles.CaptionAnimationStyle) {
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(animationStyle = style)) }
+        viewModelScope.launch { preferencesRepository.setCaptionAnimationStyle(style) }
+    }
+
+    fun setCaptionVerticalPosition(position: com.euthopiar.ui.player.subtitles.CaptionVerticalPosition) {
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(verticalPosition = position)) }
+        viewModelScope.launch { preferencesRepository.setCaptionVerticalPosition(position) }
+    }
+
+    fun setCaptionHorizontalAlign(align: com.euthopiar.ui.player.subtitles.CaptionHorizontalAlign) {
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(horizontalAlign = align)) }
+        viewModelScope.launch { preferencesRepository.setCaptionHorizontalAlign(align) }
+    }
+
+    fun setCaptionVerticalOffsetPercent(offsetPercent: Int) {
+        val clamped = offsetPercent.coerceIn(
+            0,
+            com.euthopiar.ui.player.subtitles.CaptionStyleConfig.MAX_VERTICAL_OFFSET_PERCENT
+        )
+        _uiState.update { it.copy(captionStyle = it.captionStyle.copy(verticalOffsetPercent = clamped)) }
+        viewModelScope.launch { preferencesRepository.setCaptionVerticalOffsetPercent(clamped) }
+    }
+
+    fun resetCaptionStyleDefaults() {
+        val def = com.euthopiar.ui.player.subtitles.CaptionStyleConfig()
+        _uiState.update {
+            it.copy(
+                captionStyle = def,
+                subtitleSizeSp = def.safeFontSizeSp,
+                subtitleColor = def.color,
+                subtitleBackgroundEnabled = def.backgroundEnabled,
+                subtitleOutline = def.outlineEnabled
+            )
+        }
+        viewModelScope.launch { preferencesRepository.resetCaptionStyleDefaults() }
     }
 
     private fun dispatchScrobble(action: String, progressPercent: Float, forceAction: Boolean = false) {
@@ -6537,8 +6673,8 @@ class PlayerViewModel(
         if (isCurrentLiveStream || currentType == MediaType.LIVE_TV || _uiState.value.isLiveStream) return null
         val mediaId = currentMediaId ?: return null
         if (pendingDeferredSeekMs != null) return null
-        val pos = exoPlayer?.currentPosition ?: _uiState.value.currentPositionMs
-        val duration = exoPlayer?.duration?.takeIf { it > 0L } ?: _uiState.value.durationMs
+        val pos = exoPlayer?.currentPosition ?: _playbackProgress.value.currentPositionMs.takeIf { it > 0L } ?: _uiState.value.currentPositionMs
+        val duration = exoPlayer?.duration?.takeIf { it > 0L } ?: _playbackProgress.value.durationMs.takeIf { it > 0L } ?: _uiState.value.durationMs
         if (pos <= 0L) return null
 
         val isTv = currentType == MediaType.TV_SERIES ||

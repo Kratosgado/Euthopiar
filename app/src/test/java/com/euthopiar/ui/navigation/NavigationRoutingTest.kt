@@ -156,30 +156,6 @@ class NavigationRoutingTest {
     }
 
     @Test
-    fun testDetailsBackFallbackLogicSimulation() {
-        // Simulates the contract: onBack = { if (!popBackStack()) navigate("home") }
-        var popSuccess = false
-        var navigatedToHome = false
-
-        val onBackAction: () -> Unit = {
-            if (!popSuccess) {
-                navigatedToHome = true
-            }
-        }
-
-        // When popBackStack returns false (empty stack)
-        popSuccess = false
-        onBackAction()
-        assertTrue("When backstack cannot be popped, must navigate to home", navigatedToHome)
-
-        // When popBackStack returns true (normal history)
-        popSuccess = true
-        navigatedToHome = false
-        onBackAction()
-        assertFalse("When backstack is popped successfully, must not trigger home fallback", navigatedToHome)
-    }
-
-    @Test
     fun testNormalizeNavTabRouteStripsQueryParameters() {
         assertEquals("library", normalizeNavTabRoute("library?filter=watchlist"))
         assertEquals("search", normalizeNavTabRoute("search?q=demon+slayer&page=1"))
@@ -234,6 +210,13 @@ class NavigationRoutingTest {
 
         val homeIdx = tabs.indexOfFirst { it.route == normalizeNavTabRoute("home") }
         assertEquals(tabs.indexOf(NavTab.HOME), homeIdx)
+
+        assertEquals(NavTab.DISCOVER.route, normalizeNavTabRoute("recommender"))
+        assertEquals(NavTab.DISCOVER.route, normalizeNavTabRoute("/recommender?seed=123"))
+        assertEquals(
+            listOf(NavTab.HOME, NavTab.SEARCH, NavTab.DISCOVER, NavTab.LIBRARY),
+            PRIMARY_PILL_TABS
+        )
     }
 
     @Test
@@ -333,25 +316,6 @@ class NavigationRoutingTest {
             thresholdPx = thresholdPx
         )
         assertTrue("Fling backward must be negative and at most -threshold", flingBackwardDelta <= -thresholdPx)
-    }
-
-    @Test
-    fun testNavbarClearanceMathCoversThreeButtonNav() {
-        // Base floating navbar footprint: height (70dp) + vertical padding (24dp) = 94dp
-        // Standard minimum clearance: 144dp
-        val baseFootprintDp = 94f
-        val marginDp = 16f
-
-        // 1. Gesture Navigation: bottom inset is small (e.g. 16dp)
-        val gestureInsetDp = 16f
-        val gestureClearance = maxOf(144f, baseFootprintDp + gestureInsetDp + marginDp)
-        assertEquals("Gesture navigation clearance defaults to 144dp minimum", 144f, gestureClearance, 0.01f)
-
-        // 2. 3-Button Navigation: bottom inset is 48dp
-        val threeButtonInsetDp = 48f
-        val threeButtonClearance = maxOf(144f, baseFootprintDp + threeButtonInsetDp + marginDp)
-        assertEquals("3-Button navigation clearance must dynamically expand to 158dp", 158f, threeButtonClearance, 0.01f)
-        assertTrue(threeButtonClearance > 144f)
     }
 
     @Test

@@ -34,10 +34,10 @@ data class HeaderMotionSpec(
  */
 object EuthopiarHeaderTokens {
     // Geometry & Layout
-    val BarHeightRegular: Dp = Dimens.spacing56
-    val BarHeightCompact: Dp = Dimens.spacing48
-    val ActionButtonSize: Dp = Dimens.spacing40
-    val ActionButtonCornerRadius: Dp = 20.dp
+    val BarHeightRegular: Dp = 46.dp
+    val BarHeightCompact: Dp = 42.dp
+    val ActionButtonSize: Dp = 36.dp
+    val ActionButtonCornerRadius: Dp = 18.dp
     val ActionButtonElevationAlpha: Float = 0.14f
     val DockedActionButtonFillAlpha: Float = 0.56f
 

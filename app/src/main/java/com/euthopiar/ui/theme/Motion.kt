@@ -220,7 +220,6 @@ object Motion {
 }
 
 val AppleDecelCurve = CubicBezierEasing(0.12f, 0.98f, 0.24f, 1.0f)
-val HudEnterEasing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f)
 val HudExitEasing = CubicBezierEasing(0.40f, 0.0f, 1.0f, 1.0f)
 
 /**
@@ -476,7 +475,7 @@ object EuthopiarNavTransitions {
 
     fun isLateralChildRoute(route: String?): Boolean {
         val base = route?.substringBefore('?') ?: return false
-        return base.startsWith("settings/") || base == "plugin_manager" || base.startsWith("details")
+        return base.startsWith("settings/") || base.startsWith("details")
     }
 
     fun tabEnter(

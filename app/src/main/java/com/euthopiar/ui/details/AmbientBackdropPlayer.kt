@@ -29,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -236,20 +237,22 @@ private fun AmbientBackdropPlayerSurface(
         exoPlayer.volume = if (isMuted) 0f else 1f
     }
 
-    LaunchedEffect(exoPlayer, hasRenderedFirstFrame) {
+    LaunchedEffect(exoPlayer, hasRenderedFirstFrame, lifecycleOwner) {
         letterboxZoom = 1f
         if (!hasRenderedFirstFrame) return@LaunchedEffect
         val tracker = LetterboxTracker()
         val sampler = LetterboxSampler()
         try {
-            while (true) {
-                delay(LetterboxDetector.SAMPLE_INTERVAL_MS)
-                if (LetterboxDetector.isSampleWindowOver(exoPlayer.currentPosition, exoPlayer.duration)) break
-                if (!exoPlayer.isPlaying) continue
-                val textureView = playerContainer?.textureView ?: continue
-                val bar = sampler.sample(textureView) ?: continue
-                letterboxZoom = tracker.onSample(bar) ?: continue
-                break
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(LetterboxDetector.SAMPLE_INTERVAL_MS)
+                    if (LetterboxDetector.isSampleWindowOver(exoPlayer.currentPosition, exoPlayer.duration)) break
+                    if (!exoPlayer.isPlaying) continue
+                    val textureView = playerContainer?.textureView ?: continue
+                    val bar = sampler.sample(textureView) ?: continue
+                    letterboxZoom = tracker.onSample(bar) ?: continue
+                    break
+                }
             }
         } finally {
             sampler.release()

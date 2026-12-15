@@ -139,26 +139,6 @@ object ProfileGlassTokens {
 }
 
 /**
- * Frosted-glass backdrop surface delegating to [euthopiarGlassCard] (respects [LocalUiBlurEnabled],
- * [LocalAmoledMode], API >= 31 gate, and low-end RAM fallback).
- */
-fun Modifier.profileGlassSurface(
-    shape: Shape,
-    hazeState: HazeState? = null,
-    isAmoled: Boolean = false,
-    isActive: Boolean = false,
-    customFill: Color = ProfileGlassTokens.GlassFill,
-    fallbackFill: Color = ProfileGlassTokens.GlassFallbackFill
-): Modifier = euthopiarGlassCard(
-    shape = shape,
-    hazeState = hazeState,
-    isAmoled = isAmoled,
-    borderWidth = ProfileGlassTokens.HairlineWidthDp,
-    borderColor = if (isActive) ProfileGlassTokens.HairlineBorderActive else ProfileGlassTokens.HairlineBorder,
-    blurRadius = EuthopiarGlassTokens.BlurRadiusCompact
-)
-
-/**
  * Hairline divider 0.5dp white at 10% opacity.
  */
 @Composable

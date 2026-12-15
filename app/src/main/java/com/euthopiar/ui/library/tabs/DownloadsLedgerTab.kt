@@ -46,11 +46,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.euthopiar.R
 import com.euthopiar.download.DownloadItem
 import com.euthopiar.download.DownloadRepository
 import com.euthopiar.download.DownloadState
@@ -235,7 +237,7 @@ fun DownloadsLedgerTab(
                     .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16)
             ) {
                 Text(
-                    text = "On this device",
+                    text = stringResource(R.string.library_on_this_device),
                     style = LibraryTypography.sectionLabel11
                 )
 
@@ -323,9 +325,13 @@ fun DownloadsLedgerTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val readyCountText = "${readyDownloads.size} title${if (readyDownloads.size != 1) "s" else ""} ready"
+                    val readyCountText = if (readyDownloads.size == 1) {
+                        stringResource(R.string.library_ready_one)
+                    } else {
+                        stringResource(R.string.library_ready_many, readyDownloads.size)
+                    }
                     val leftLabel = if (activeDownloads.isNotEmpty()) {
-                        "$readyCountText \u00B7 ${activeDownloads.size} downloading"
+                        stringResource(R.string.library_ready_with_downloading, readyCountText, activeDownloads.size)
                     } else {
                         readyCountText
                     }
@@ -340,7 +346,7 @@ fun DownloadsLedgerTab(
                     if (hasReliableStorage) {
                         Spacer(modifier = Modifier.width(Dimens.spacing8))
                         Text(
-                            text = "$freeGb GB free",
+                            text = stringResource(R.string.library_gb_free, freeGb),
                             style = LibraryTypography.metadata11.tabularNumbers(),
                             maxLines = 1
                         )
@@ -367,7 +373,7 @@ fun DownloadsLedgerTab(
                         )
                         Spacer(modifier = Modifier.width(Dimens.spacing8))
                         Text(
-                            text = "Your device is almost full. Manage downloads to free up space.",
+                            text = stringResource(R.string.library_storage_almost_full),
                             style = LibraryTypography.metadata11,
                             color = EuthopiarColors.TextWhite88,
                             maxLines = 2,
@@ -384,7 +390,7 @@ fun DownloadsLedgerTab(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     LibraryHairlineDivider(modifier = Modifier.padding(horizontal = Dimens.spacing16))
                     Text(
-                        text = "Downloading",
+                        text = stringResource(R.string.library_section_downloading),
                         style = LibraryTypography.sectionLabel11,
                         modifier = Modifier.padding(
                             start = Dimens.spacing16,
@@ -430,7 +436,7 @@ fun DownloadsLedgerTab(
             Column(modifier = Modifier.fillMaxWidth()) {
                 LibraryHairlineDivider(modifier = Modifier.padding(horizontal = Dimens.spacing16))
                 Text(
-                    text = "Ready to watch",
+                    text = stringResource(R.string.library_section_ready_to_watch),
                     style = LibraryTypography.sectionLabel11,
                     modifier = Modifier.padding(
                         start = Dimens.spacing16,
@@ -461,7 +467,7 @@ fun DownloadsLedgerTab(
                     Spacer(modifier = Modifier.height(Dimens.spacing16))
 
                     Text(
-                        text = "Nothing downloaded yet",
+                        text = stringResource(R.string.library_downloads_empty_title),
                         style = LibraryTypography.title15,
                         color = LibraryColors.TextWhite
                     )
@@ -469,7 +475,7 @@ fun DownloadsLedgerTab(
                     Spacer(modifier = Modifier.height(Dimens.spacing8))
 
                     Text(
-                        text = "Downloaded titles appear here for offline viewing.",
+                        text = stringResource(R.string.library_downloads_empty_subtitle),
                         style = LibraryTypography.metadata11,
                         color = EuthopiarColors.TextWhite54,
                         textAlign = TextAlign.Center,
@@ -479,7 +485,7 @@ fun DownloadsLedgerTab(
                     if (onExploreClick != null) {
                         Spacer(modifier = Modifier.height(Dimens.spacing20))
                         LibraryGlassPill(
-                            text = "Browse titles",
+                            text = stringResource(R.string.library_browse_titles),
                             onClick = onExploreClick,
                             hazeState = hazeState
                         )
@@ -589,9 +595,9 @@ private fun StaggeredDownloadingRow(
 ) {
     val reduceMotion = LocalReduceMotion.current
     val actionLabel = when (item.state) {
-        DownloadState.PAUSED -> "Resume"
-        DownloadState.FAILED -> "Retry"
-        else -> "Pause"
+        DownloadState.PAUSED -> stringResource(R.string.details_resume)
+        DownloadState.FAILED -> stringResource(R.string.action_retry)
+        else -> stringResource(R.string.library_action_pause)
     }
 
     val statusText = when (item.state) {
@@ -608,7 +614,7 @@ private fun StaggeredDownloadingRow(
         }
         DownloadState.QUEUED -> {
             val pct = item.progressPercentage.toInt()
-            if (pct > 0) "Queued · $pct%" else "Queued"
+            if (pct > 0) stringResource(R.string.library_status_queued_pct, pct) else stringResource(R.string.library_status_queued)
         }
         DownloadState.PAUSED -> {
             val pct = item.progressPercentage.toInt()
@@ -617,14 +623,14 @@ private fun StaggeredDownloadingRow(
                 val totalStr = if (item.totalBytes > 0L) " / ${DownloadRepository.formatBytes(item.totalBytes)}" else ""
                 " · $dlStr$totalStr"
             } else ""
-            val reason = item.failureReason?.takeIf { it.isNotBlank() } ?: "Paused"
+            val reason = item.failureReason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.library_status_paused)
             "$reason · $pct%$sizePart"
         }
         DownloadState.FAILED -> {
             val reason = item.failureReason?.takeIf { it.isNotBlank() }
-            if (reason != null) "Failed: $reason" else "Failed"
+            if (reason != null) stringResource(R.string.library_status_failed_reason, reason) else stringResource(R.string.library_status_failed)
         }
-        else -> "Ready"
+        else -> stringResource(R.string.library_status_ready)
     }
 
     Column(
@@ -718,7 +724,7 @@ private fun StaggeredDownloadingRow(
             LibraryGlassPill(
                 text = actionLabel,
                 onClick = onTogglePauseResume,
-                hazeState = hazeState
+                hazeState = null
             )
         }
 
@@ -817,7 +823,11 @@ private fun TvSeriesHeaderRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing4))
-                val epCountText = "${group.episodes.size} episode${if (group.episodes.size != 1) "s" else ""}"
+                val epCountText = if (group.episodes.size == 1) {
+                    stringResource(R.string.library_episodes_one)
+                } else {
+                    stringResource(R.string.library_episodes_many, group.episodes.size)
+                }
                 Text(
                     text = "$epCountText · $totalSizeText",
                     style = LibraryTypography.metadata11.tabularNumbers(),
@@ -829,20 +839,21 @@ private fun TvSeriesHeaderRow(
             Spacer(modifier = Modifier.width(Dimens.spacing8))
 
             if (!isSelectionMode && onSeriesDetailsClick != null) {
+                val viewSeriesDesc = stringResource(R.string.library_view_series_details)
                 Box(
                     modifier = Modifier
                         .size(Dimens.minTouchTarget)
                         .pressable(
                             scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                             role = Role.Button,
-                            onClickLabel = "View series details",
+                            onClickLabel = viewSeriesDesc,
                             onClick = onSeriesDetailsClick
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.OpenInNew,
-                        contentDescription = "View series details",
+                        contentDescription = viewSeriesDesc,
                         tint = EuthopiarColors.TextWhite54,
                         modifier = Modifier.size(Dimens.iconM)
                     )
@@ -851,7 +862,9 @@ private fun TvSeriesHeaderRow(
 
             Icon(
                 imageVector = Icons.Outlined.KeyboardArrowDown,
-                contentDescription = if (isExpanded) "Collapse episodes" else "Expand episodes",
+                contentDescription = stringResource(
+                    if (isExpanded) R.string.library_collapse_episodes else R.string.library_expand_episodes
+                ),
                 tint = EuthopiarColors.TextWhite72,
                 modifier = Modifier
                     .size(Dimens.iconL)
@@ -875,13 +888,14 @@ private fun NestedEpisodeRow(
     onPlay: () -> Unit
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val cleanEpisodeTitle = remember(item) {
+    val episodeFallbackTitle = stringResource(R.string.library_episode_number, item.episodeNumber ?: 1)
+    val cleanEpisodeTitle = remember(item, episodeFallbackTitle) {
         val s = item.seasonNumber ?: 1
         val e = item.episodeNumber ?: 1
         val titlePart = if (item.title.contains(": ")) {
             item.title.substringAfter(": ")
         } else {
-            item.subtitle ?: "Episode $e"
+            item.subtitle ?: episodeFallbackTitle
         }
         "S$s:E$e · ${sanitizeTitle(titlePart)}"
     }
@@ -921,13 +935,14 @@ private fun NestedEpisodeRow(
                 }
             }
 
+            val playLabel = stringResource(R.string.details_play)
             Box(
                 modifier = Modifier
                     .size(Dimens.minTouchTarget)
                     .pressable(
                         scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                         role = Role.Button,
-                        onClickLabel = "Play",
+                        onClickLabel = playLabel,
                         onClick = onPlay
                     ),
                 contentAlignment = Alignment.Center
@@ -941,7 +956,7 @@ private fun NestedEpisodeRow(
                 ) {
                     Icon(
                         imageVector = LucideIcons.Play,
-                        contentDescription = "Play",
+                        contentDescription = playLabel,
                         tint = EuthopiarColors.TextDark,
                         modifier = Modifier.size(Dimens.iconM)
                     )
@@ -960,8 +975,9 @@ private fun NestedEpisodeRow(
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing2))
                 val quality = item.qualityLabel.substringBefore(" ").ifBlank { "1080p" }
+                val offlineLabel = stringResource(R.string.library_offline)
                 Text(
-                    text = "$quality · Offline",
+                    text = "$quality · $offlineLabel",
                     style = LibraryTypography.metadata11.tabularNumbers(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1045,7 +1061,11 @@ private fun MovieHeaderRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing4))
-                val dlCountText = "${group.downloads.size} file${if (group.downloads.size != 1) "s" else ""}"
+                val dlCountText = if (group.downloads.size == 1) {
+                    stringResource(R.string.library_files_one)
+                } else {
+                    stringResource(R.string.library_files_many, group.downloads.size)
+                }
                 Text(
                     text = "$dlCountText · $totalSizeText",
                     style = LibraryTypography.metadata11.tabularNumbers(),
@@ -1114,13 +1134,14 @@ private fun NestedMovieDownloadRow(
                 }
             }
 
+            val moviePlayLabel = stringResource(R.string.details_play)
             Box(
                 modifier = Modifier
                     .size(Dimens.minTouchTarget)
                     .pressable(
                         scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                         role = Role.Button,
-                        onClickLabel = "Play",
+                        onClickLabel = moviePlayLabel,
                         onClick = onPlay
                     ),
                 contentAlignment = Alignment.Center
@@ -1134,7 +1155,7 @@ private fun NestedMovieDownloadRow(
                 ) {
                     Icon(
                         imageVector = LucideIcons.Play,
-                        contentDescription = "Play",
+                        contentDescription = moviePlayLabel,
                         tint = EuthopiarColors.TextDark,
                         modifier = Modifier.size(Dimens.iconM)
                     )
@@ -1152,8 +1173,9 @@ private fun NestedMovieDownloadRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing2))
+                val offlineText = stringResource(R.string.library_offline)
                 Text(
-                    text = "$displaySubtitle · Offline",
+                    text = "$displaySubtitle · $offlineText",
                     style = LibraryTypography.metadata11.tabularNumbers(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

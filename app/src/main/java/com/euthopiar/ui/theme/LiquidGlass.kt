@@ -863,12 +863,20 @@ private class PaddedLiquidBackdropNode(
         blendMode = BlendMode.Plus
     }
     private var cachedInnerStrokeBlurPx = -1f
+    private var cachedSheenW = -1f
+    private var cachedSheenH = -1f
+    private var cachedSheenIsHeader = false
+    private var cachedSheenTint = Color.Unspecified
+    private var cachedHeaderTintBrush: Brush? = null
+    private var cachedHeaderBottomBrush: Brush? = null
+    private var cachedBodySheenBrush: Brush? = null
 
     private fun resetRenderCaches() {
         cachedWidth = -1f
         cachedInnerStrokeBlurPx = -1f
         cachedStrokeBlurPx = -1f
         cachedHlWidth = -1f
+        cachedSheenW = -1f
         cachedOutline = null
         lastRecordedVersion = Long.MIN_VALUE
     }
@@ -1171,18 +1179,20 @@ private class PaddedLiquidBackdropNode(
                 drawLayer(layer)
             }
 
-            // 2. Translucent crystal tint + bottom optical lip sheen (zero top-edge white glow)
-            if (isHeaderBar) {
-                drawRect(
-                    brush = Brush.verticalGradient(
+            // 2. Translucent crystal tint + bottom optical lip sheen (cached per geometry/tint; zero per-frame Brush allocs)
+            if (cachedSheenW != w || cachedSheenH != h || cachedSheenIsHeader != isHeaderBar || cachedSheenTint != surfaceTint) {
+                cachedSheenW = w
+                cachedSheenH = h
+                cachedSheenIsHeader = isHeaderBar
+                cachedSheenTint = surfaceTint
+                if (isHeaderBar) {
+                    cachedHeaderTintBrush = Brush.verticalGradient(
                         0.0f to surfaceTint,
                         0.78f to surfaceTint.copy(alpha = surfaceTint.alpha * 0.84f),
                         1.0f to surfaceTint.copy(alpha = surfaceTint.alpha * 0.34f)
                     )
-                )
-                val bottomH = (h * 0.24f).coerceAtLeast(1f)
-                drawRect(
-                    brush = Brush.verticalGradient(
+                    val bottomH = (h * 0.24f).coerceAtLeast(1f)
+                    cachedHeaderBottomBrush = Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
                             EuthopiarHeaderLiquidTokens.BottomSheenColor
@@ -1190,11 +1200,11 @@ private class PaddedLiquidBackdropNode(
                         startY = (h - bottomH).coerceAtLeast(0f),
                         endY = h
                     )
-                )
-            } else {
-                drawRect(color = surfaceTint)
-                drawRect(
-                    brush = Brush.linearGradient(
+                    cachedBodySheenBrush = null
+                } else {
+                    cachedHeaderTintBrush = null
+                    cachedHeaderBottomBrush = null
+                    cachedBodySheenBrush = Brush.linearGradient(
                         colors = listOf(
                             Color.White.copy(alpha = EuthopiarLiquidGlassTokens.SheenTopAlpha),
                             Color.White.copy(alpha = EuthopiarLiquidGlassTokens.SheenMidAlpha),
@@ -1203,7 +1213,14 @@ private class PaddedLiquidBackdropNode(
                         start = Offset(w * 0.10f, 0f),
                         end = Offset(w * 0.65f, h * 0.90f)
                     )
-                )
+                }
+            }
+            if (isHeaderBar) {
+                cachedHeaderTintBrush?.let { drawRect(brush = it) }
+                cachedHeaderBottomBrush?.let { drawRect(brush = it) }
+            } else {
+                drawRect(color = surfaceTint)
+                cachedBodySheenBrush?.let { drawRect(brush = it) }
             }
 
             // 3. Perimeter specular catchlights (360° dual-caustic + prismatic corners; bottom-only grey for top header)

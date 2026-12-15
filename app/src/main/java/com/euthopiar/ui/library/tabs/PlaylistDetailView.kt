@@ -238,7 +238,6 @@ fun PlaylistDetailView(
 
     val windowDimensions = LocalWindowDimensions.current
     val navLayout = LocalNavigationLayout.current
-    val playlistBackdropHazeState = remember { HazeState() }
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -246,13 +245,8 @@ fun PlaylistDetailView(
                 .fillMaxSize()
                 .hazeSource(state = playlistHazeState)
                 .liquidBackdropSource(resolvedBackdropController, active = resolvedBackdropController != null)
+                .background(pageBg)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .hazeSource(state = playlistBackdropHazeState)
-                    .background(pageBg)
-            )
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -341,7 +335,7 @@ fun PlaylistDetailView(
                                     icon = LucideIcons.Play,
                                     isPrimary = true,
                                     onClick = onResumeAll,
-                                    hazeState = playlistBackdropHazeState
+                                    hazeState = null
                                 )
 
                                 LibraryGlassPill(
@@ -349,7 +343,7 @@ fun PlaylistDetailView(
                                     icon = Icons.Outlined.Download,
                                     isPrimary = false,
                                     onClick = onDownloadAll,
-                                    hazeState = playlistBackdropHazeState
+                                    hazeState = null
                                 )
                             }
                         }
@@ -375,7 +369,7 @@ fun PlaylistDetailView(
                             size = Dimens.spacing48,
                             radius = 16.dp,
                             iconSize = Dimens.iconL,
-                            hazeState = playlistBackdropHazeState
+                            hazeState = null
                         )
                         Spacer(modifier = Modifier.height(Dimens.spacing16))
                         Text(

@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -39,6 +37,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -55,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.LocalReduceMotion
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -63,8 +65,9 @@ import kotlinx.coroutines.launch
  * Snapping horizontal wheel selector of text labels.
  *
  * Visual & Interactive Spec:
- * - Centered label: ~22-24sp, SemiBold, alpha 1.0, with a tiny 4dp white indicator dot.
- * - Neighbors: smooth scale (0.68x) and alpha fade (0.40x) interpolated continuously via graphicsLayer.
+ * - Centered label: 20sp, SemiBold, alpha 1.0, with a subtle 3.5dp white indicator dot.
+ * - Neighbors: smooth scale (0.72x) and alpha fade (0.42x) interpolated continuously via graphicsLayer.
+ * - Optional top/bottom 0.5dp gradient hairlines framing the band.
  * - Snaps smoothly using rememberSnapFlingBehavior with SnapPosition.Center.
  * - Content padding enables first and last items to reach exact center.
  * - Haptic feedback: one soft tick per centered index change during scrolling.
@@ -75,7 +78,8 @@ fun SnapWheelSelector(
     options: List<String>,
     selectedIndex: Int,
     onSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showBoundaryHairlines: Boolean = true
 ) {
     if (options.isEmpty()) return
 
@@ -128,12 +132,15 @@ fun SnapWheelSelector(
 
     // Call onSelected only once a USER-INITIATED scroll has settled on a new index
     var hasUserScrolled by remember { mutableStateOf(false) }
+    var hasUserInteracted by remember { mutableStateOf(false) }
+    var previousOptionsSize by remember { mutableIntStateOf(options.size) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
     LaunchedEffect(lazyListState.isScrollInProgress) {
         if (lazyListState.isScrollInProgress) {
             if (!isProgrammaticScroll) {
                 hasUserScrolled = true
+                hasUserInteracted = true
             }
         } else if (hasUserScrolled) {
             hasUserScrolled = false
@@ -144,9 +151,28 @@ fun SnapWheelSelector(
         }
     }
 
-    // External selectedIndex changes (sync without thrashing)
+    // External selectedIndex or options-list changes: snap cleanly on first load before user input
     LaunchedEffect(selectedIndex, options.size) {
-        if (selectedIndex !in options.indices) return@LaunchedEffect
+        if (selectedIndex !in options.indices) {
+            previousOptionsSize = options.size
+            return@LaunchedEffect
+        }
+        val optionsCountChanged = options.size != previousOptionsSize
+        previousOptionsSize = options.size
+
+        if (!hasUserInteracted || optionsCountChanged) {
+            if (centeredIndex != selectedIndex || optionsCountChanged) {
+                isProgrammaticScroll = true
+                try {
+                    lastHapticIndex = selectedIndex
+                    lazyListState.scrollToItem(selectedIndex)
+                } finally {
+                    isProgrammaticScroll = false
+                }
+            }
+            return@LaunchedEffect
+        }
+
         if (centeredIndex == selectedIndex) return@LaunchedEffect
         if (lazyListState.isScrollInProgress) return@LaunchedEffect
 
@@ -174,10 +200,40 @@ fun SnapWheelSelector(
         }
     }
 
+    val hairlineModifier = if (showBoundaryHairlines) {
+        Modifier.drawWithCache {
+            val strokePx = Dimens.HairlineWidth.toPx().coerceAtLeast(1f)
+            val hairlineBrush = Brush.horizontalGradient(
+                0.0f to Color.Transparent,
+                0.15f to Color.White.copy(alpha = 0.12f),
+                0.5f to Color.White.copy(alpha = 0.18f),
+                0.85f to Color.White.copy(alpha = 0.12f),
+                1.0f to Color.Transparent
+            )
+            onDrawBehind {
+                drawLine(
+                    brush = hairlineBrush,
+                    start = Offset(0f, strokePx * 0.5f),
+                    end = Offset(size.width, strokePx * 0.5f),
+                    strokeWidth = strokePx
+                )
+                drawLine(
+                    brush = hairlineBrush,
+                    start = Offset(0f, size.height - strokePx * 0.5f),
+                    end = Offset(size.width, size.height - strokePx * 0.5f),
+                    strokeWidth = strokePx
+                )
+            }
+        }
+    } else {
+        Modifier
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp),
+            .height(44.dp)
+            .then(hairlineModifier),
         contentAlignment = Alignment.Center
     ) {
         val halfViewport = maxWidth / 2f
@@ -188,7 +244,9 @@ fun SnapWheelSelector(
             state = lazyListState,
             flingBehavior = snapFlingBehavior,
             contentPadding = PaddingValues(horizontal = horizontalPadding),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             itemsIndexed(
@@ -207,7 +265,6 @@ fun SnapWheelSelector(
                     modifier = Modifier
                         .width(itemWidth)
                         .fillMaxHeight()
-                        .defaultMinSize(minHeight = 48.dp)
                         .semantics {
                             this.role = Role.Tab
                             this.selected = (index == selectedIndex)
@@ -218,6 +275,7 @@ fun SnapWheelSelector(
                             indication = null
                         ) {
                             if (index != selectedIndex) {
+                                hasUserInteracted = true
                                 onSelected(index)
                                 coroutineScope.launch {
                                     isProgrammaticScroll = true
@@ -257,23 +315,23 @@ fun SnapWheelSelector(
                                     val maxDist = itemInfo.size.toFloat().coerceAtLeast(1f)
                                     val frac = (dist / maxDist).coerceIn(0f, 1f)
 
-                                    val scale = 1.0f - (1.0f - 0.68f) * frac
-                                    val computedAlpha = 1.0f - (1.0f - 0.40f) * frac
+                                    val scale = 1.0f - (1.0f - 0.72f) * frac
+                                    val computedAlpha = 1.0f - (1.0f - 0.42f) * frac
 
                                     scaleX = scale * pressScale
                                     scaleY = scale * pressScale
                                     alpha = computedAlpha
                                 } else {
-                                    scaleX = 0.68f * pressScale
-                                    scaleY = 0.68f * pressScale
-                                    alpha = 0.40f
+                                    scaleX = 0.72f * pressScale
+                                    scaleY = 0.72f * pressScale
+                                    alpha = 0.42f
                                 }
                             }
                     ) {
                         Text(
                             text = option,
                             style = TextStyle(
-                                fontSize = 22.sp,
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
                             ),
@@ -281,10 +339,10 @@ fun SnapWheelSelector(
                             softWrap = false,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Box(
                             modifier = Modifier
-                                .size(4.dp)
+                                .size(3.5.dp)
                                 .graphicsLayer {
                                     val layoutInfo = lazyListState.layoutInfo
                                     val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }

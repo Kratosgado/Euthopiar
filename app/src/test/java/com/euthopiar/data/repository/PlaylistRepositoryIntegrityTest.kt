@@ -116,4 +116,34 @@ class PlaylistRepositoryIntegrityTest {
         val afterDelete = repo.userPlaylists.value
         assertTrue(afterDelete.none { it.id == playlist.id })
     }
+
+    @Test
+    fun testLastPlayedOrderingAndEpisodeUniqueKeysAndTitleSanitization() = runBlocking {
+        val repo = PlaylistRepository.getInstance(context)
+        val pl1 = repo.createPlaylist("Playlist 1")
+        val pl2 = repo.createPlaylist("Playlist 2")
+        repo.updateLastPlayed(pl1.id)
+
+        val all = repo.allPlaylists.first()
+        assertTrue(all.indexOfFirst { it.id == pl1.id } < all.indexOfFirst { it.id == pl2.id })
+
+        val ep1 = PlaylistItem(mediaId = "series_1", title = "Spider-Man:+No+Way+Home", seasonNumber = 1, episodeNumber = 1)
+        val ep2 = PlaylistItem(mediaId = "series_1", title = "Spider-Man:+No+Way+Home", seasonNumber = 1, episodeNumber = 2)
+        repo.addItemToPlaylist(pl1.id, ep1)
+        repo.addItemToPlaylist(pl1.id, ep2)
+
+        val updated = repo.userPlaylists.value.first { it.id == pl1.id }
+        assertEquals(2, updated.items.size)
+        assertEquals("Spider-Man: No Way Home", updated.items.first().title)
+        assertEquals("series_1_s1e1", ep1.uniqueKey)
+        assertEquals("series_1_s1e2", ep2.uniqueKey)
+
+        repo.removeItemFromPlaylist(pl1.id, ep1.uniqueKey)
+        val remaining = repo.userPlaylists.value.first { it.id == pl1.id }
+        assertEquals(1, remaining.items.size)
+        assertEquals(2, remaining.items.first().episodeNumber)
+
+        assertEquals("Simple Title", com.euthopiar.ui.library.sanitizeTitle("  Simple+Title  "))
+        assertEquals("", com.euthopiar.ui.library.sanitizeTitle(null))
+    }
 }

@@ -440,7 +440,7 @@ object StreamsRepository {
                 effectiveTitle = title
                 effectiveYear = year
             } else {
-                var resolvedTmdbId = if (baseId.startsWith("tt")) {
+                var resolvedTmdbId = if (baseId.startsWith("tt") && scrapers.isNotEmpty()) {
                     com.euthopiar.core.util.TmdbBridge.findTmdbIdByImdb(
                         client = com.euthopiar.core.network.DohDns.metadataClient,
                         imdbId = baseId,
@@ -479,8 +479,17 @@ object StreamsRepository {
                     else -> null
                 }
 
-                cachedEnriched = com.euthopiar.core.util.TmdbBridge.getCachedEnrichedDetails(canonicalTmdbId, isTv = isTv)
-                if (cachedEnriched == null && (canonicalTmdbId.all { it.isDigit() } || canonicalTmdbId.startsWith("tt"))) {
+                cachedEnriched = com.euthopiar.core.util.TmdbBridge.loadCachedEnrichedDetails(canonicalTmdbId, isTv = isTv)
+                val preliminaryImdbId = canonicalImdbId?.takeIf { it.startsWith("tt") }
+                    ?: cachedEnriched?.imdbId?.takeIf { it.startsWith("tt") }
+                val needsLiveEnrichment = title.isNullOrBlank() ||
+                    year == null ||
+                    preliminaryImdbId.isNullOrBlank() ||
+                    normType.equals("anime", ignoreCase = true)
+                if (cachedEnriched == null &&
+                    needsLiveEnrichment &&
+                    (canonicalTmdbId.all { it.isDigit() } || canonicalTmdbId.startsWith("tt"))
+                ) {
                     cachedEnriched = com.euthopiar.core.util.TmdbBridge.fetchEnrichedDetails(
                         client = com.euthopiar.core.network.DohDns.metadataClient,
                         tmdbId = canonicalTmdbId,
