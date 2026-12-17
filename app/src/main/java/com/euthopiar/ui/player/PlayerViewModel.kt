@@ -2024,7 +2024,13 @@ class PlayerViewModel(
 
             // Check if media is downloaded locally for seamless offline playback
             val downloadedItem = if (isTv) {
-                downloadRepository.getDownloadedItem(mediaId, targetEpisodeData)
+                val exactEpisodeDownload = if (season != null && episode != null) {
+                    downloadRepository.getDownloadedEpisodeItem(mediaId, season, episode)
+                } else {
+                    null
+                }
+                exactEpisodeDownload
+                    ?: downloadRepository.getDownloadedItem(mediaId, targetEpisodeData)
                     ?: downloadRepository.downloads.value.firstOrNull { item ->
                         downloadRepository.matchesItem(item, mediaId, targetEpisodeData) &&
                                 item.state == com.euthopiar.download.DownloadState.COMPLETED

@@ -426,6 +426,10 @@ class DownloadBatch1IntegrityTest {
         assertFalse(repository.matchesItem(tvItem, "show123", "show123:2:6"))
         assertFalse(repository.matchesItem(tvItem, "show123", "s1e5"))
         assertFalse(repository.matchesItem(tvItem, "wrongShow", "s2e5"))
+
+        assertTrue(repository.matchesEpisode(tvItem, "show123", 2, 5))
+        assertFalse(repository.matchesEpisode(tvItem, "show123", 2, 6))
+        assertFalse(repository.matchesEpisode(tvItem, "wrongShow", 2, 5))
     }
 }
 

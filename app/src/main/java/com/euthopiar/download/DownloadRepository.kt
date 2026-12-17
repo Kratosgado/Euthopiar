@@ -819,6 +819,20 @@ class DownloadRepository private constructor(private val context: Context) {
         return false
     }
 
+    fun matchesEpisode(
+        item: DownloadItem,
+        mediaId: String,
+        seasonNumber: Int,
+        episodeNumber: Int
+    ): Boolean {
+        val matchesMedia = item.mediaId.equals(mediaId, ignoreCase = true) ||
+                item.id.startsWith(mediaId, ignoreCase = true)
+        return matchesMedia &&
+                item.isTvSeries &&
+                item.seasonNumber == seasonNumber &&
+                item.episodeNumber == episodeNumber
+    }
+
     private fun isDownloadFileValid(item: DownloadItem): Boolean {
         val path = item.localFilePath ?: return false
         val file = File(path)
@@ -840,6 +854,18 @@ class DownloadRepository private constructor(private val context: Context) {
     fun getDownloadedItem(mediaId: String, episodeId: String? = null): DownloadItem? {
         return _downloads.value.firstOrNull { item ->
             matchesItem(item, mediaId, episodeId) &&
+                    item.state == DownloadState.COMPLETED &&
+                    isDownloadFileValid(item)
+        }
+    }
+
+    fun getDownloadedEpisodeItem(
+        mediaId: String,
+        seasonNumber: Int,
+        episodeNumber: Int
+    ): DownloadItem? {
+        return _downloads.value.firstOrNull { item ->
+            matchesEpisode(item, mediaId, seasonNumber, episodeNumber) &&
                     item.state == DownloadState.COMPLETED &&
                     isDownloadFileValid(item)
         }
