@@ -99,6 +99,9 @@ Two-way MDBList scrobbling, watchlist, resume-point and history sync with 1–10
 ### 📥 Downloads & Offline Mode
 Save titles and watch **offline**. Planes, trains, dead zones, no problem.
 
+### 🎬 Cinema Player
+Swipe brightness and volume controls, with manual brightness remembered for up to two hours.
+
 </td>
 <td width="50%" valign="top">
 

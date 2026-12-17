@@ -100,6 +100,8 @@ class PreferencesRepository private constructor(private val context: Context) {
         val SEEK_INTERVAL_SECONDS = intPreferencesKey("seek_interval_seconds")
         val ASK_SOURCE_BEFORE_PLAY = booleanPreferencesKey("ask_source_before_play")
         val PLAYER_ASPECT_RATIO = stringPreferencesKey("player_aspect_ratio")
+        val PLAYER_BRIGHTNESS_OVERRIDE = floatPreferencesKey("player_brightness_override")
+        val PLAYER_BRIGHTNESS_UPDATED_AT_MS = longPreferencesKey("player_brightness_updated_at_ms")
         val SUBTITLE_SIZE_SP = intPreferencesKey("subtitle_size_sp")
         val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
         val SECONDARY_AUDIO_LANGUAGE = stringPreferencesKey("secondary_audio_language")
@@ -1637,6 +1639,33 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setWalkthroughCompletedVersion(version: String) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.WALKTHROUGH_COMPLETED_VERSION] = version
+        }
+    }
+
+    suspend fun getSavedPlayerBrightness(): Pair<Float, Long> {
+        val prefs = context.preferencesDataStore.data
+            .catch { exception ->
+                if (exception is IOException) emit(emptyPreferences()) else throw exception
+            }
+            .first()
+        return (prefs[PreferencesKeys.PLAYER_BRIGHTNESS_OVERRIDE] ?: -1f) to
+            (prefs[PreferencesKeys.PLAYER_BRIGHTNESS_UPDATED_AT_MS] ?: 0L)
+    }
+
+    suspend fun setSavedPlayerBrightness(
+        brightness: Float,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ) {
+        context.preferencesDataStore.edit { prefs ->
+            prefs[PreferencesKeys.PLAYER_BRIGHTNESS_OVERRIDE] = brightness.coerceIn(0.01f, 1f)
+            prefs[PreferencesKeys.PLAYER_BRIGHTNESS_UPDATED_AT_MS] = updatedAtMs
+        }
+    }
+
+    suspend fun clearSavedPlayerBrightness() {
+        context.preferencesDataStore.edit { prefs ->
+            prefs.remove(PreferencesKeys.PLAYER_BRIGHTNESS_OVERRIDE)
+            prefs.remove(PreferencesKeys.PLAYER_BRIGHTNESS_UPDATED_AT_MS)
         }
     }
 

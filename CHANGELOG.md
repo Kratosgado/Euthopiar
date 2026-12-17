@@ -6,6 +6,40 @@
 - **Subtitle AutoSync:** online subtitles are compared against subtitle tracks embedded in the video and retimed when out of sync (HTTP streams only, off by default, with tolerance and thorough-search options). Selected subtitles show an "Auto synced" badge.
 - **Sync subtitles to audio:** an optional fallback that listens to the dialogue (Silero VAD, plus an optional 74 MB on-device English speech model downloaded from Settings) and aligns subtitles when the video has nothing to compare against. Sampling modes: Off, Low, High. Adapted from NuvioMobile (GPL-3.0); the speech runtime is sherpa-onnx (Apache-2.0), the VAD model is Silero (MIT).
 
+# Euthopiar Mobile v1.9.2
+
+## ✨ New Features
+- Private supporter vault delivery, Aurora Supporters Wall, and 2h sliding player brightness
+- Add AI Discover recommender, caption studio, 8-language RTL localization, 5-step onboarding, editorial home redesign, local video seeking, and Nuvio-first metadata
+- Fix playback audio ducking, 2x gesture/pill, episode panel motion, enter-only smart search, and persistent metadata caching
+- Viscoelastic liquid glass, cinema episode carousel, HW/SW decoder, catalog regions, and animated pixel avatars
+- Creator cosmetics overhaul, BMAC tiers, preview UI and supporters wall
+- V1.6.0 stability, TV Connect v2, Anime tab & search fixes
+- Apple Liquid Glass and Frosted Haze overhaul, 12-pair tab transitions, and plugin runtime metadata
+- Cloud & tracker sync overhaul, TV companion handoff, smart auto-cache, and P2P stream control
+- Cloud add-on sync, Supabase free-tier limits, P2P preflight & repo rebranding
+
+## 🐛 Bug Fixes & Stability
+- Unwrap localized Activity context for auto-landscape orientation, immersive bars, PiP, and brightness gestures
+- Restore navbar liquid glass and replace ignition line glass shader with active hardware shimmer
+- Fix v1.7.0 startup crashes, ignition lag, Samsung Google auth, and avatar size bloat
+- Eliminate startup & poster/metadata loading stalls and harden DiskLruCache safety
+
+## 🔧 Improvements & Polish
+- Add v1.7.0 release banner
+- Refine v1.4.0 release banner image
+- Add v1.4.0 release banner screenshot
+- Remove specific plugin manifest URL and generalize plugin architecture
+- Update repository link in PRIVACY.md to Euthopiar
+- Add Trakt disclaimer notice to README and fix repository URLs in PRIVACY.md
+---
+
+### What's Fixed in Euthopiar v1.9.1
+
+**Video Player Hotfix**
+- Fixed a v1.9.0 regression where opening the video player kept the screen in portrait instead of automatically switching to immersive landscape (also restoring system bar hiding, keep-screen-on, and PiP action controls).
+- Fixed left-side vertical swipe brightness controls inside the player.
+- Improved instant landscape screen configuration syncing across all 8 in-app languages.
 ---
 
 ### What's New in Euthopiar v1.9.0
