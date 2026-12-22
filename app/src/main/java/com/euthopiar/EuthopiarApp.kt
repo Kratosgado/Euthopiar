@@ -29,6 +29,8 @@ import java.util.concurrent.TimeUnit
 class EuthopiarApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        // Publish the active profile first so per-profile settings, addons and plugins load for the right one.
+        com.euthopiar.data.profile.ProfileManager.getInstance(this)
         com.euthopiar.data.gifts.OfficialVaultBootstrap.registerIfPresent(this)
         // Lightweight non-blocking reference wiring on main thread
         com.euthopiar.core.util.TmdbBridge.initDiskCache(cacheDir)

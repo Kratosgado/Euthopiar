@@ -168,6 +168,10 @@ fun PlayerSidePanel(
     onCaptionVerticalOffsetChange: (Int) -> Unit = {},
     onResetCaptionStyle: () -> Unit = {},
     isSearchingStreams: Boolean = false,
+    canSearchAudioSources: Boolean = false,
+    isSearchingAudioSources: Boolean = false,
+    audioSourceSearchMessage: String? = null,
+    onSearchAudioSources: (() -> Unit)? = null,
     servers: List<ServerSourceOption>,
     selectedServer: ServerSourceOption?,
     onSelectServer: (ServerSourceOption) -> Unit,
@@ -413,11 +417,14 @@ fun PlayerSidePanel(
                                     servers = servers,
                                     selectedServer = selectedServer,
                                     isSearching = isSearchingStreams,
+                                    isSearchingAudioSources = isSearchingAudioSources,
+                                    audioSourceSearchMessage = audioSourceSearchMessage,
                                     onSelectServer = { server ->
                                         onSelectServer(server)
                                         onDismiss()
                                     },
-                                    onDownloadServer = onDownloadServer
+                                    onDownloadServer = onDownloadServer,
+                                    onSearchAudioSources = onSearchAudioSources.takeIf { canSearchAudioSources }
                                 )
                             }
                             PlayerSidePanelType.SPEED -> {

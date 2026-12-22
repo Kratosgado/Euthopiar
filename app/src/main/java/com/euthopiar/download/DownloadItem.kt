@@ -38,7 +38,12 @@ data class DownloadItem(
     val episodeNumber: Int? = null,
     val isM3u8: Boolean = false,
     val container: com.euthopiar.core.model.StreamContainer = if (isM3u8) com.euthopiar.core.model.StreamContainer.HLS else com.euthopiar.core.model.StreamContainer.AUTO,
-    val trackers: List<String> = emptyList()
+    val trackers: List<String> = emptyList(),
+    val companionAudioPath: String? = null,
+    val companionAudioLabel: String? = null,
+    val companionAudioLanguage: String? = null,
+    /** Owner profile. Legacy items without this field belong to the primary profile. */
+    val profileId: String = "default_user"
 )
 
 data class StorageStats(

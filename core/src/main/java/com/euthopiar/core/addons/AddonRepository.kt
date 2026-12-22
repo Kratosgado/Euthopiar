@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import com.euthopiar.core.profile.ActiveProfileScope
 import java.io.File
 
 class AddonRepository private constructor(private val context: Context) {
@@ -22,8 +23,12 @@ class AddonRepository private constructor(private val context: Context) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
     private val mutex = Mutex()
 
+    /** Profile whose addon list is currently in memory. Files are derived from this, never from the live id. */
+    @Volatile
+    private var loadedProfileId: String = ActiveProfileScope.id.value
+
     private val addonsDir: File
-        get() = File(context.filesDir, "addons").apply { if (!exists()) mkdirs() }
+        get() = ActiveProfileScope.scopedDir(context.filesDir, "addons", loadedProfileId).apply { if (!exists()) mkdirs() }
 
     private val addonsFile: File
         get() = File(addonsDir, "addons.json")
@@ -33,9 +38,24 @@ class AddonRepository private constructor(private val context: Context) {
 
     private var initialized = false
 
+    init {
+        scope.launch {
+            ActiveProfileScope.id.collect { id ->
+                mutex.withLock {
+                    if (initialized && id != loadedProfileId) {
+                        loadedProfileId = id
+                        loadFromDisk()
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun initialize() = withContext(Dispatchers.IO) {
         if (initialized) return@withContext
         mutex.withLock {
+            if (initialized) return@withLock
+            loadedProfileId = ActiveProfileScope.id.value
             loadFromDisk()
             initialized = true
         }

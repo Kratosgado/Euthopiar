@@ -1092,6 +1092,10 @@ fun PlayerScreen(
                 onCaptionVerticalOffsetChange = { pct -> viewModel.setCaptionVerticalOffsetPercent(pct) },
                 onResetCaptionStyle = { viewModel.resetCaptionStyleDefaults() },
                 isSearchingStreams = uiState.isSearchingStreams,
+                canSearchAudioSources = uiState.isOfflinePlayback,
+                isSearchingAudioSources = uiState.isSearchingAudioSources,
+                audioSourceSearchMessage = uiState.audioSourceSearchMessage,
+                onSearchAudioSources = { viewModel.searchAudioSources() },
                 servers = uiState.availableServers,
                 selectedServer = uiState.selectedServer,
                 onSelectServer = { server ->

@@ -14,7 +14,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "euthopiar_settings")
+private val Context.rawPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "euthopiar_settings")
+
+private val scopedStoreLock = Any()
+@Volatile private var scopedStore: ProfileScopedDataStore? = null
+
+/** Per-profile view of the settings store. See [ProfileScopedDataStore]. */
+val Context.preferencesDataStore: DataStore<Preferences>
+    get() = scopedStore ?: synchronized(scopedStoreLock) {
+        scopedStore ?: ProfileScopedDataStore(applicationContext.rawPreferencesDataStore).also { scopedStore = it }
+    }
 
 enum class CardScaleMode(
     val id: String,

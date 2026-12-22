@@ -200,6 +200,10 @@ data class StreamSource(
     val language: String? = null,
     val isOfficialProvider: Boolean = false
 ) {
+    val isAudioOnly: Boolean
+        get() = streamType.equals("audio", ignoreCase = true) ||
+                sourceType.equals("audio", ignoreCase = true)
+
     val server: String get() = serverName
     val isM3M8: Boolean get() = isM3u8
 

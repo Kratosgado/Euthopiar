@@ -115,7 +115,8 @@ fun IntegrationsSettingsPage(
     val mdblistConnectError by viewModel.mdblistConnectError.collectAsState()
     val nuvioEmail by viewModel.nuvioEmail.collectAsState()
     val nuvioServerHost by viewModel.nuvioServerHost.collectAsState()
-    val nuvioProfileIndex by viewModel.nuvioProfileIndex.collectAsState()
+    val activeProfileName by viewModel.activeProfileName.collectAsState()
+    val nuvioMatchedProfile by viewModel.nuvioMatchedProfile.collectAsState()
     val nuvioSyncLibrary by viewModel.nuvioSyncLibrary.collectAsState()
     val nuvioSyncProgress by viewModel.nuvioSyncProgress.collectAsState()
     val nuvioSyncWatched by viewModel.nuvioSyncWatched.collectAsState()
@@ -536,13 +537,8 @@ fun IntegrationsSettingsPage(
             Column(modifier = Modifier.fillMaxWidth()) {
                 OpenSettingsRow(
                     title = "Nuvio profile",
-                    subtitle = "Profile $nuvioProfileIndex of your Nuvio account",
-                    trailingContent = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
-                            SettingsPillButton(text = "\u2212", onClick = { viewModel.setNuvioProfileIndex(nuvioProfileIndex - 1) }, hazeState = hazeState)
-                            SettingsPillButton(text = "+", onClick = { viewModel.setNuvioProfileIndex(nuvioProfileIndex + 1) }, hazeState = hazeState)
-                        }
-                    }
+                    subtitle = nuvioMatchedProfile?.let { "\"$activeProfileName\" syncs with Nuvio profile \"$it\"" }
+                        ?: "Matched by name. \"$activeProfileName\" syncs with the Nuvio profile of the same name."
                 )
                 OpenSettingsToggleRow(
                     title = "Library",

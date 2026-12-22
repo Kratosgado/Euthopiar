@@ -22,9 +22,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -42,10 +47,21 @@ class DownloadRepository private constructor(private val context: Context) {
     @Volatile
     private var isWifiOnlyDownloads = false
 
+    private val profileManager = com.euthopiar.data.profile.ProfileManager.getInstance(context)
+
+    /** Every download on the device, across all profiles. Used by services and engine bookkeeping. */
     private val _downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
-    val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
+    val allDownloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
+
+    /** Downloads owned by the active profile only. Unconfined so `.value` reflects an update immediately. */
+    val downloads: StateFlow<List<DownloadItem>> = combine(_downloads, profileManager.activeProfileId) { list, profileId ->
+        list.filter { it.profileId == profileId }
+    }.stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), SharingStarted.Eagerly, emptyList())
+
+    private fun activeProfileId(): String = profileManager.activeProfileId.value
 
     private val engine = DownloadEngine(context)
+    private val companionAudioMutex = Mutex()
 
     init {
         loadPersistedMetadata()
@@ -391,11 +407,14 @@ class DownloadRepository private constructor(private val context: Context) {
         episode: EpisodeItem? = null,
         option: DownloadOption
     ) {
-        val id = if (episode != null) {
+        val profileId = activeProfileId()
+        val baseId = if (episode != null) {
             "${detail.id}_s${episode.seasonNumber}e${episode.episodeNumber}"
         } else {
             detail.id
         }
+        // Primary profile keeps legacy ids so existing files stay linked.
+        val id = if (profileId == "default_user") baseId else "${profileId}__$baseId"
 
         if (engine.isDownloading(id)) {
             return
@@ -436,7 +455,8 @@ class DownloadRepository private constructor(private val context: Context) {
             episodeNumber = episode?.episodeNumber,
             isM3u8 = option.isM3u8,
             container = option.container,
-            trackers = option.trackers
+            trackers = option.trackers,
+            profileId = profileId
         )
 
         _downloads.update { current ->
@@ -760,6 +780,41 @@ class DownloadRepository private constructor(private val context: Context) {
         checkStopService()
     }
 
+    suspend fun downloadCompanionAudio(
+        downloadId: String,
+        source: StreamSource
+    ): File = companionAudioMutex.withLock {
+        val item = _downloads.value.firstOrNull { it.id == downloadId }
+            ?: throw IllegalStateException("Download no longer exists")
+        require(item.state == DownloadState.COMPLETED) { "Download the video before adding audio" }
+        require(source.isAudioOnly) { "This provider source is not marked audio-only" }
+
+        val file = engine.downloadCompanionAudio(downloadId, source.url, source.headers)
+        if (_downloads.value.none { it.id == downloadId }) {
+            file.delete()
+            throw IllegalStateException("Download was removed before audio finished")
+        }
+        val language = source.language?.takeIf(String::isNotBlank)
+            ?: source.audioTracks.firstOrNull()?.languageName?.takeIf(String::isNotBlank)
+        val label = listOfNotNull(
+            language,
+            source.serverName.takeIf { it.isNotBlank() && !it.equals("Default", ignoreCase = true) }
+        ).joinToString(" · ").ifBlank { "External audio" }
+        _downloads.update { downloads ->
+            downloads.map {
+                if (it.id == downloadId) {
+                    it.copy(
+                        companionAudioPath = file.absolutePath,
+                        companionAudioLabel = label,
+                        companionAudioLanguage = language
+                    )
+                } else it
+            }
+        }
+        persistMetadata()
+        file
+    }
+
     private fun checkStopService() {
         val anyActive = _downloads.value.any { it.state == DownloadState.DOWNLOADING }
         if (!anyActive) {
@@ -845,6 +900,7 @@ class DownloadRepository private constructor(private val context: Context) {
 
     fun isMediaDownloaded(mediaId: String, episodeId: String? = null): Boolean {
         return _downloads.value.any { item ->
+            item.profileId == activeProfileId() &&
             matchesItem(item, mediaId, episodeId) &&
                     item.state == DownloadState.COMPLETED &&
                     isDownloadFileValid(item)
@@ -853,6 +909,7 @@ class DownloadRepository private constructor(private val context: Context) {
 
     fun getDownloadedItem(mediaId: String, episodeId: String? = null): DownloadItem? {
         return _downloads.value.firstOrNull { item ->
+            item.profileId == activeProfileId() &&
             matchesItem(item, mediaId, episodeId) &&
                     item.state == DownloadState.COMPLETED &&
                     isDownloadFileValid(item)
@@ -865,6 +922,7 @@ class DownloadRepository private constructor(private val context: Context) {
         episodeNumber: Int
     ): DownloadItem? {
         return _downloads.value.firstOrNull { item ->
+            item.profileId == activeProfileId() &&
             matchesEpisode(item, mediaId, seasonNumber, episodeNumber) &&
                     item.state == DownloadState.COMPLETED &&
                     isDownloadFileValid(item)

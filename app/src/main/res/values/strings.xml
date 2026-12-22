@@ -462,6 +462,10 @@
     <string name="library_dialog_remove_saved_one">Are you sure you want to remove 1 selected title from your saved library?</string>
     <string name="library_dialog_remove_saved_many">Are you sure you want to remove %1$d selected titles from your saved library?</string>
     <string name="library_action_delete">Delete</string>
+    <string name="details_delete_download">Delete download</string>
+    <string name="details_delete_download_title">Delete download?</string>
+    <string name="details_delete_download_message">This will permanently remove the downloaded file from this device.</string>
+    <string name="details_download_deleted">Download deleted</string>
     <string name="library_action_remove">Remove</string>
     <string name="library_multi_preview">%1$s, +%2$d more</string>
     <string name="library_deleted_downloads_one">Deleted 1 download</string>

@@ -46,14 +46,14 @@ class EuthopiarDownloadJobService : JobService() {
             repository.resumeDownload(downloadId, fromJobService = true)
         }
 
-        val currentItem = repository.downloads.value.firstOrNull { it.id == downloadId }
+        val currentItem = repository.allDownloads.value.firstOrNull { it.id == downloadId }
         if (currentItem == null || currentItem.state != DownloadState.DOWNLOADING) {
             jobFinished(params, false)
             return false
         }
 
         val job = serviceScope.launch {
-            repository.downloads.collect { list ->
+            repository.allDownloads.collect { list ->
                 val item = list.firstOrNull { it.id == downloadId }
                 if (item == null || item.state != DownloadState.DOWNLOADING) {
                     activeJobCoroutines.remove(downloadId)
@@ -74,7 +74,7 @@ class EuthopiarDownloadJobService : JobService() {
             // If stopped due to UIDT quota or system migration, leave download running under ForegroundService.
             if (params.stopReason == JobParameters.STOP_REASON_USER) {
                 val repository = DownloadRepository.getInstance(this)
-                val currentItem = repository.downloads.value.firstOrNull { it.id == downloadId }
+                val currentItem = repository.allDownloads.value.firstOrNull { it.id == downloadId }
                 if (currentItem != null && currentItem.state == DownloadState.DOWNLOADING) {
                     repository.pauseDownload(downloadId)
                 }

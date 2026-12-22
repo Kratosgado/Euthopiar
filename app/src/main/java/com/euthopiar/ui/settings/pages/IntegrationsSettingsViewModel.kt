@@ -7,7 +7,11 @@ import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.data.sync.MediaSyncManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -60,8 +64,13 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
     private val _nuvioServerHost = MutableStateFlow("")
     val nuvioServerHost: StateFlow<String> = _nuvioServerHost.asStateFlow()
 
-    private val _nuvioProfileIndex = MutableStateFlow(1)
-    val nuvioProfileIndex: StateFlow<Int> = _nuvioProfileIndex.asStateFlow()
+    private val profileManager = com.euthopiar.data.profile.ProfileManager.getInstance(application)
+    val activeProfileName: StateFlow<String> = profileManager.activeProfile
+        .map { it.name }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, profileManager.activeProfile.value.name)
+    /** Nuvio profile matched (by name) to the active local profile on the last sync, if any. */
+    val nuvioMatchedProfile: StateFlow<String?> = combine(profileManager.activeProfileId, nuvioManager.matchedNuvioProfiles) { id, map -> map[id] }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val _nuvioSyncLibrary = MutableStateFlow(true)
     val nuvioSyncLibrary: StateFlow<Boolean> = _nuvioSyncLibrary.asStateFlow()
@@ -127,7 +136,6 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
                 }.getOrDefault("")
             }
         }
-        viewModelScope.launch { prefs.nuvioProfileIndex.collect { _nuvioProfileIndex.value = it } }
         viewModelScope.launch { prefs.nuvioSyncLibrary.collect { _nuvioSyncLibrary.value = it } }
         viewModelScope.launch { prefs.nuvioSyncProgress.collect { _nuvioSyncProgress.value = it } }
         viewModelScope.launch { prefs.nuvioSyncWatched.collect { _nuvioSyncWatched.value = it } }
@@ -265,12 +273,6 @@ class IntegrationsSettingsViewModel(application: Application) : AndroidViewModel
 
     fun triggerNuvioSyncNow() {
         viewModelScope.launch { nuvioManager.sync() }
-    }
-
-    fun setNuvioProfileIndex(index: Int) {
-        val clamped = index.coerceIn(1, 8)
-        _nuvioProfileIndex.value = clamped
-        viewModelScope.launch { prefs.setNuvioProfileIndex(clamped) }
     }
 
     fun setNuvioSyncLibrary(enabled: Boolean) { _nuvioSyncLibrary.value = enabled; viewModelScope.launch { prefs.setNuvioSyncLibrary(enabled) } }

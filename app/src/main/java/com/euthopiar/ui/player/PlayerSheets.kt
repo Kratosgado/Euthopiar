@@ -972,20 +972,25 @@ private fun SourceDownloadButton(
     server: ServerSourceOption,
     onClick: () -> Unit
 ) {
+    val actionLabel = if (server.streamSource.isAudioOnly) {
+        "Download audio source"
+    } else {
+        "Download ${server.serverName}"
+    }
     Box(
         modifier = Modifier
             .size(Dimens.minTouchTarget)
             .clip(CircleShape)
             .playerPressable(
                 role = Role.Button,
-                onClickLabel = "Download ${server.serverName}",
+                onClickLabel = actionLabel,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = com.euthopiar.ui.icons.LucideIcons.Download,
-            contentDescription = "Download this source",
+            contentDescription = actionLabel,
             tint = EuthopiarColors.TextWhite88,
             modifier = Modifier.size(Dimens.iconM)
         )
@@ -1000,9 +1005,12 @@ fun SourcesListContent(
     servers: List<ServerSourceOption>,
     selectedServer: ServerSourceOption?,
     isSearching: Boolean = false,
+    isSearchingAudioSources: Boolean = false,
+    audioSourceSearchMessage: String? = null,
     contentTitle: String = "",
     onSelectServer: (ServerSourceOption) -> Unit,
     onDownloadServer: ((ServerSourceOption) -> Unit)? = null,
+    onSearchAudioSources: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var selectedCategory by remember { mutableStateOf(StreamCategoryFilter.ALL) }
@@ -1063,6 +1071,53 @@ fun SourcesListContent(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing4)
     ) {
+        if (onSearchAudioSources != null) {
+            item(key = "audio_source_search") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(PlayerTokens.RadiusSmall)
+                            .background(PlayerTokens.VideoOverlayGlassBase)
+                            .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusSmall)
+                            .playerPressable(
+                                role = Role.Button,
+                                onClickLabel = "Search audio-only sources",
+                                enabled = !isSearchingAudioSources,
+                                onClick = { onSearchAudioSources() }
+                            )
+                            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+                    ) {
+                        Icon(
+                            imageVector = com.euthopiar.ui.icons.LucideIcons.Search,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(Dimens.iconM)
+                        )
+                        Text(
+                            text = if (isSearchingAudioSources) "Searching audio-only sources…" else "Search audio-only sources",
+                            style = PlayerTokens.RowTitle,
+                            color = Color.White
+                        )
+                    }
+                    audioSourceSearchMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = PlayerTokens.SheetSubtitle,
+                            color = EuthopiarColors.TextWhite72,
+                            modifier = Modifier.padding(start = Dimens.spacing16, top = Dimens.spacing8)
+                        )
+                    }
+                }
+            }
+        }
+
         // Category Pills (All, Debrid, P2P, 4K, 1080p, 720p) with live counts
         item(key = "category_filter_row") {
             LazyRow(

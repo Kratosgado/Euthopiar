@@ -186,13 +186,14 @@ fun DownloadsLedgerTab(
                 val titlePart = if (first.title.contains(": ")) first.title.substringBefore(": ") else first.title
                 val poster = dls.firstNotNullOfOrNull { it.posterUrl } ?: dls.firstNotNullOfOrNull { it.backdropUrl }
                 val totalBytes = dls.sumOf { it.bytesDownloaded.coerceAtLeast(it.totalBytes) }
+                val sources = dls.mapNotNull { it.provider?.takeIf(String::isNotBlank) }.distinct()
                 MovieGroup(
                     mediaId = mediaId,
                     movieTitle = sanitizeTitle(titlePart),
                     posterUrl = poster,
                     downloads = dls,
                     totalBytes = totalBytes,
-                    provider = first.provider
+                    provider = sources.joinToString(" · ").ifBlank { null }
                 )
             }
     }
@@ -977,7 +978,10 @@ private fun NestedEpisodeRow(
                 val quality = item.qualityLabel.substringBefore(" ").ifBlank { "1080p" }
                 val offlineLabel = stringResource(R.string.library_offline)
                 Text(
-                    text = "$quality · $offlineLabel",
+                    text = buildString {
+                        append("$quality · $offlineLabel")
+                        item.provider?.takeIf(String::isNotBlank)?.let { append(" · $it") }
+                    },
                     style = LibraryTypography.metadata11.tabularNumbers(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -998,7 +1002,6 @@ private fun NestedEpisodeRow(
         )
     }
 }
-
 @Composable
 private fun MovieHeaderRow(
     group: MovieGroup,
@@ -1066,8 +1069,12 @@ private fun MovieHeaderRow(
                 } else {
                     stringResource(R.string.library_files_many, group.downloads.size)
                 }
+                val sourceLabel = group.provider?.takeIf(String::isNotBlank)
                 Text(
-                    text = "$dlCountText · $totalSizeText",
+                    text = buildString {
+                        append("$dlCountText · $totalSizeText")
+                        sourceLabel?.let { append(" · $it") }
+                    },
                     style = LibraryTypography.metadata11.tabularNumbers(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1189,6 +1196,7 @@ private fun NestedMovieDownloadRow(
                 style = LibraryTypography.metadata11.tabularNumbers(),
                 maxLines = 1
             )
+
         }
 
         LibraryHairlineDivider(

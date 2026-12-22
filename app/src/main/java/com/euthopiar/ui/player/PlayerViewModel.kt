@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.text.CueGroup
@@ -208,6 +209,8 @@ data class PlayerUiState(
     val episodeNumber: Int? = null,
     val isPlaying: Boolean = false,
     val isOfflinePlayback: Boolean = false,
+    val isSearchingAudioSources: Boolean = false,
+    val audioSourceSearchMessage: String? = null,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
@@ -329,6 +332,9 @@ class PlayerViewModel(
     private var activePlaybackSource: StreamSource? = null
     private var activePlaybackSubtitles: List<SubtitleTrack> = emptyList()
     private var activePlaybackIsOffline: Boolean = false
+    private var activeOfflineCompanionAudioPath: String? = null
+    private var activeOfflineCompanionAudioLabel: String? = null
+    private var audioSourceSearchJob: Job? = null
     private var attemptedSoftwareFallbackForCurrentSource: Boolean = false
     private var userDefaultQuality: String = "Auto"
     private var streamJob: Job? = null
@@ -1746,6 +1752,8 @@ class PlayerViewModel(
         currentYear = year
         sourcePrepJob?.cancel()
         sourcePrepJob = null
+        audioSourceSearchJob?.cancel()
+        audioSourceSearchJob = null
         fastStartJob?.cancel()
         fastStartJob = null
         failedServerIds.clear()
@@ -1862,7 +1870,9 @@ class PlayerViewModel(
                 currentPositionMs = 0L,
                 bufferedPositionMs = 0L,
                 durationMs = 0L,
-                isOfflinePlayback = false
+                isOfflinePlayback = false,
+                isSearchingAudioSources = false,
+                audioSourceSearchMessage = null
             )
         }
         _playbackProgress.value = PlaybackProgressState()
@@ -2043,6 +2053,10 @@ class PlayerViewModel(
                     }
             }
             if (downloadedItem != null) {
+                activeOfflineCompanionAudioPath = downloadedItem.companionAudioPath
+                    ?.takeIf { java.io.File(it).isFile }
+                activeOfflineCompanionAudioLabel = downloadedItem.companionAudioLabel
+                    .takeIf { activeOfflineCompanionAudioPath != null }
                 currentPosterUrl = downloadedItem.posterUrl?.takeIf { it.isNotBlank() } ?: currentPosterUrl
                 currentBackdropUrl = downloadedItem.backdropUrl?.takeIf { it.isNotBlank() } ?: currentBackdropUrl
                 _uiState.update {
@@ -2602,6 +2616,34 @@ class PlayerViewModel(
     }
 
     private fun buildMediaSource(
+        source: StreamSource,
+        subtitles: List<SubtitleTrack> = emptyList(),
+        isOffline: Boolean = false
+    ): MediaSource {
+        val primary = buildSingleMediaSource(source, subtitles, isOffline)
+        val companionFile = activeOfflineCompanionAudioPath
+            ?.let { java.io.File(it) }
+            ?.takeIf { it.isFile && it.length() > 0L }
+            ?: return primary
+        val audioSource = source.copy(
+            url = Uri.fromFile(companionFile).toString(),
+            serverName = activeOfflineCompanionAudioLabel ?: "Downloaded audio",
+            resolutionLabel = "Audio",
+            quality = "Audio",
+            headers = emptyMap(),
+            responseHeaders = emptyMap(),
+            isM3u8 = false,
+            container = com.euthopiar.core.model.StreamContainer.AUTO,
+            streamType = "audio"
+        )
+        return MergingMediaSource(
+            true,
+            primary,
+            buildSingleMediaSource(audioSource, emptyList(), true)
+        )
+    }
+
+    private fun buildSingleMediaSource(
         source: StreamSource,
         subtitles: List<SubtitleTrack> = emptyList(),
         isOffline: Boolean = false
@@ -3499,6 +3541,11 @@ class PlayerViewModel(
 
         val detectedAudio = mutableListOf<AudioTrackOption>()
         detectedAudio.add(AudioTrackOption("auto", "Auto (Default)", isAuto = true))
+        val companionAudioGroupIndex = if (activeOfflineCompanionAudioPath != null) {
+            tracks.groups.indexOfLast { it.type == C.TRACK_TYPE_AUDIO }
+        } else {
+            -1
+        }
         var currentSelectedAudio = _uiState.value.selectedAudioTrack
 
         val detectedSubs = mutableListOf<SubtitleOption>()
@@ -3572,7 +3619,9 @@ class PlayerViewModel(
 
                     val lang = format.language?.takeIf { it.isNotBlank() && it != "und" }
                     val labelBuilder = StringBuilder()
-                    if (!format.label.isNullOrBlank()) {
+                    if (groupIndex == companionAudioGroupIndex && !activeOfflineCompanionAudioLabel.isNullOrBlank()) {
+                        labelBuilder.append(activeOfflineCompanionAudioLabel)
+                    } else if (!format.label.isNullOrBlank()) {
                         labelBuilder.append(format.label)
                     } else if (lang != null) {
                         val displayLang = try {
@@ -4649,12 +4698,128 @@ class PlayerViewModel(
         }
     }
 
+    fun searchAudioSources() {
+        if (_uiState.value.isSearchingAudioSources) return
+        val mediaId = currentMediaId ?: return
+        val episodeData = currentEpisodeData ?: mediaId
+        val downloadedItem = downloadRepository.downloads.value.firstOrNull {
+            downloadRepository.matchesItem(it, mediaId, episodeData) &&
+                    it.state == com.euthopiar.download.DownloadState.COMPLETED
+        }
+        if (downloadedItem == null) {
+            _uiState.update { it.copy(audioSourceSearchMessage = "Download this title before adding audio") }
+            return
+        }
+
+        audioSourceSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isSearchingAudioSources = true,
+                audioSourceSearchMessage = null,
+                availableServers = it.availableServers.filterNot { server -> server.streamSource.isAudioOnly }
+            )
+        }
+        audioSourceSearchJob = viewModelScope.launch {
+            var audioSourcesFound = 0
+            try {
+                val mediaType = when (_uiState.value.mediaType) {
+                    MediaType.LIVE_TV -> "live"
+                    MediaType.TV_SERIES, MediaType.ANIME -> "tv"
+                    MediaType.MOVIE -> "movie"
+                }
+                val sourceIndex = _uiState.value.availableServers.size + 1
+                repository.getStreamFlow(
+                    episodeData = episodeData,
+                    providerName = null,
+                    mediaType = mediaType,
+                    imdbId = currentImdbId ?: mediaId.takeIf { it.startsWith("tt") },
+                    title = _uiState.value.mediaTitle,
+                    year = currentYear,
+                    originalLanguage = currentOriginalLanguage
+                ).collect { emission ->
+                    if (emission is com.euthopiar.core.model.StreamEmission.SourceFound &&
+                        emission.source.isAudioOnly &&
+                        _uiState.value.availableServers.none {
+                            it.streamSource.url == emission.source.url
+                        }
+                    ) {
+                        val source = emission.source
+                        val option = createServerSourceOption(
+                            s = source,
+                            sIndex = sourceIndex + audioSourcesFound,
+                            originalLanguage = currentOriginalLanguage,
+                            mediaType = _uiState.value.mediaType
+                        )
+                        audioSourcesFound += 1
+                        _uiState.update { state ->
+                            state.copy(availableServers = state.availableServers + option)
+                        }
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        isSearchingAudioSources = false,
+                        audioSourceSearchMessage = if (audioSourcesFound == 0) {
+                            "No audio-only sources found"
+                        } else {
+                            "$audioSourcesFound audio source${if (audioSourcesFound == 1) "" else "s"} found"
+                        }
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                android.util.Log.w("PlayerViewModel", "Audio source search failed", error)
+                _uiState.update {
+                    it.copy(
+                        isSearchingAudioSources = false,
+                        audioSourceSearchMessage = "Audio source search failed"
+                    )
+                }
+            }
+        }
+    }
+
     /** Downloads [server] for the media currently open in the player. */
     fun downloadSource(server: ServerSourceOption) {
         val src = server.streamSource
         val mediaId = currentMediaId
         if (mediaId == null || isCurrentLiveStream || src.isLive) {
             showToast("This source can't be downloaded")
+            return
+        }
+        if (src.isAudioOnly) {
+            val downloadedItem = downloadRepository.downloads.value.firstOrNull {
+                downloadRepository.matchesItem(it, mediaId, currentEpisodeData) &&
+                        it.state == com.euthopiar.download.DownloadState.COMPLETED
+            }
+            if (downloadedItem == null) {
+                showToast("Download the video before adding audio")
+                return
+            }
+            viewModelScope.launch {
+                try {
+                    showToast("Downloading audio source…")
+                    val audioFile = downloadRepository.downloadCompanionAudio(downloadedItem.id, src)
+                    activeOfflineCompanionAudioPath = audioFile.absolutePath
+                    activeOfflineCompanionAudioLabel = downloadRepository.downloads.value
+                        .firstOrNull { it.id == downloadedItem.id }
+                        ?.companionAudioLabel
+                    val activeSource = activePlaybackSource
+                    if (activeSource != null && !activeSource.isAudioOnly) {
+                        playStreamSource(
+                            activeSource,
+                            activePlaybackSubtitles,
+                            seekToPosition = exoPlayer?.currentPosition,
+                            isOffline = activePlaybackIsOffline
+                        )
+                    }
+                    showToast("Audio added to the player and offline download")
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    android.util.Log.w("PlayerViewModel", "Companion audio download failed", error)
+                    showToast(error.message ?: "Audio download failed")
+                }
+            }
             return
         }
         showToast("Preparing download...")
@@ -7148,6 +7313,7 @@ class PlayerViewModel(
         if (isTorrent || source.container == com.euthopiar.core.model.StreamContainer.P2P) return "P2P"
         val rawType = source.streamType?.trim()?.lowercase(java.util.Locale.US).orEmpty()
         return when {
+            source.isAudioOnly -> "Audio"
             source.container == com.euthopiar.core.model.StreamContainer.HLS || source.isM3u8 || rawType == "hls" || rawType == "m3u8" || rawType.contains("adaptive") -> {
                 if (source.isAdaptive == true) "Adaptive HLS" else "HLS"
             }

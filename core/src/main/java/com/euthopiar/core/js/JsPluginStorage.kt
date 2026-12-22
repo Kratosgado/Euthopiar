@@ -2,7 +2,11 @@ package com.euthopiar.core.js
 
 import android.content.Context
 import com.euthopiar.core.js.network.httpRequestRaw
+import com.euthopiar.core.profile.ActiveProfileScope
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -31,8 +35,13 @@ class JsPluginStorage(private val context: Context) {
         }
     }
 
+    /** Profile whose plugins are currently loaded. Files are derived from this, never from the live id. */
+    @Volatile
+    private var loadedProfileId: String = ActiveProfileScope.id.value
+    private var initialized = false
+
     private val pluginsRootDir: File
-        get() = File(context.filesDir, "plugins").apply { if (!exists()) mkdirs() }
+        get() = ActiveProfileScope.scopedDir(context.filesDir, "plugins", loadedProfileId).apply { if (!exists()) mkdirs() }
 
     private val legacyPluginsDir: File
         get() = File(context.filesDir, "js_plugins")
@@ -68,22 +77,42 @@ class JsPluginStorage(private val context: Context) {
     private val _repositoriesFlow = MutableStateFlow<List<String>>(emptyList())
     val repositoriesFlow: StateFlow<List<String>> = _repositoriesFlow.asStateFlow()
 
+    init {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            ActiveProfileScope.id.collect { id ->
+                mutex.withLock {
+                    if (initialized && id != loadedProfileId) {
+                        // Drop the previous profile's providers so they cannot serve the new profile.
+                        val registry = com.euthopiar.core.registry.PluginRegistry.Default
+                        _scrapersFlow.value.forEach { registry.unregisterPlugin(it.name) }
+                        loadedProfileId = id
+                        loadInitialData()
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun initialize() = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (initialized) return@withLock
+            loadedProfileId = ActiveProfileScope.id.value
             loadInitialData()
+            initialized = true
         }
     }
 
     private fun loadInitialData() {
-        // Migration from legacy directory if needed
+        // Migration from the legacy directory only applies to the primary profile.
+        val isPrimary = loadedProfileId == ActiveProfileScope.PRIMARY_ID
         val legacyMeta = File(legacyPluginsDir, "scrapers.json")
-        if (!scrapersMetadataFile.exists() && legacyMeta.exists()) {
+        if (isPrimary && !scrapersMetadataFile.exists() && legacyMeta.exists()) {
             try {
                 scrapersMetadataFile.writeText(legacyMeta.readText())
             } catch (_: Exception) {}
         }
         val legacyRepos = File(legacyPluginsDir, "repositories.json")
-        if (!reposFile.exists() && legacyRepos.exists()) {
+        if (isPrimary && !reposFile.exists() && legacyRepos.exists()) {
             try {
                 reposFile.writeText(legacyRepos.readText())
             } catch (_: Exception) {}
@@ -385,8 +414,10 @@ class JsPluginStorage(private val context: Context) {
                 getPluginScriptFile(rId, target.id).delete()
                 getPluginScriptFile(rId, cleanId).delete()
             }
-            File(legacyPluginsDir, "$targetId.js").delete()
-            File(legacyPluginsDir, "$cleanId.js").delete()
+            if (loadedProfileId == ActiveProfileScope.PRIMARY_ID) {
+                File(legacyPluginsDir, "$targetId.js").delete()
+                File(legacyPluginsDir, "$cleanId.js").delete()
+            }
             val updated = _scrapersFlow.value.filterNot {
                 it.id == targetId || it.id == id
             }

@@ -6,7 +6,11 @@ import androidx.compose.ui.graphics.Color
 import com.euthopiar.R
 import com.euthopiar.ui.theme.PureWhite
 import com.euthopiar.ui.theme.StarGold
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
@@ -232,6 +236,11 @@ class ProfileManager private constructor(context: Context) {
 
     init {
         loadProfiles()
+        // Per-profile storage in :core (addons, plugins) follows the active profile through this scope.
+        com.euthopiar.core.profile.ActiveProfileScope.set(_activeProfileId.value)
+        CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).launch {
+            _activeProfileId.collect { com.euthopiar.core.profile.ActiveProfileScope.set(it) }
+        }
     }
 
     private fun loadProfiles() {

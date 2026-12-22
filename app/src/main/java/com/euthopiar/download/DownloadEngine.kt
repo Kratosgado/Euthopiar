@@ -1185,6 +1185,61 @@ class DownloadEngine(private val context: Context) {
         activeJobs.remove(id)
     }
 
+    suspend fun downloadCompanionAudio(
+        downloadId: String,
+        url: String,
+        headers: Map<String, String>
+    ): File = withContext(Dispatchers.IO) {
+        require(url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+            "Audio source must be a direct HTTP stream"
+        }
+        require(!url.substringBefore('?').endsWith(".m3u8", ignoreCase = true)) {
+            "Audio playlists are not supported as companion downloads"
+        }
+
+        val (resolvedUrl, inlineHeaders) =
+            com.euthopiar.core.network.PlayerPlaybackNetworking.extractUrlAndInlineHeaders(url, headers)
+        val request = Request.Builder()
+            .url(resolvedUrl)
+            .apply {
+                com.euthopiar.core.network.PlayerPlaybackNetworking.sanitizeHeaders(inlineHeaders)
+                    .forEach { (name, value) -> header(name, value) }
+            }
+            .build()
+        val dir = getDownloadDirectory()
+        if (!dir.exists() && !dir.mkdirs()) throw IOException("Unable to create download directory")
+        val safeId = sanitizeFileId(downloadId)
+        val partialFile = File(dir, "${safeId}_audio.part")
+        val audioFile = File(dir, "${safeId}_audio.audio")
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Audio source returned HTTP ${response.code}")
+                val body = response.body ?: throw IOException("Audio source returned an empty response")
+                val contentType = body.contentType()?.toString()?.lowercase().orEmpty()
+                if (contentType.startsWith("video/") ||
+                    contentType.contains("mpegurl") ||
+                    contentType.contains("dash+xml")
+                ) {
+                    throw IOException("Provider returned a video stream instead of audio-only audio")
+                }
+                body.byteStream().use { input ->
+                    FileOutputStream(partialFile).use { output ->
+                        input.copyTo(output, 256 * 1024)
+                        output.fd.sync()
+                    }
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            if (partialFile.length() <= 0L) throw IOException("Audio source returned an empty file")
+            if (audioFile.exists() && !audioFile.delete()) throw IOException("Unable to replace companion audio")
+            if (!partialFile.renameTo(audioFile)) throw IOException("Unable to save companion audio")
+            audioFile
+        } catch (error: Throwable) {
+            partialFile.delete()
+            throw error
+        }
+    }
+
     fun removeDownload(id: String, streamUrl: String? = null) {
         activeJobs[id]?.cancel()
         activeJobs.remove(id)

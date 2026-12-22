@@ -179,6 +179,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.euthopiar.ui.components.VelvetAlertDialog
+import com.euthopiar.ui.components.EuthopiarDialogSingleItemRow
+import com.euthopiar.ui.components.EuthopiarGlassDialog
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
@@ -402,6 +404,7 @@ fun MediaDetailsScreen(
     var selectedRelatedMediaForPlaylist by remember { mutableStateOf<com.euthopiar.core.model.MediaItem?>(null) }
     var showTrailerDialog by remember { mutableStateOf(false) }
     var episodeToDownload by remember { mutableStateOf<EpisodeItem?>(null) }
+    var downloadForDeletion by remember { mutableStateOf<DownloadItem?>(null) }
 
     var showTvCompanionSheet by remember { mutableStateOf(false) }
     var pendingTvHandoff by remember { mutableStateOf<com.euthopiar.data.tv.TvHandoffPayload?>(null) }
@@ -682,6 +685,7 @@ fun MediaDetailsScreen(
                                             } else null
                                             showDownloadSheet = true
                                         },
+                                        onDeleteDownload = { downloadForDeletion = it },
                                         onShare = {
                                             coroutineScope.launch {
                                                 shareMedia(
@@ -737,6 +741,7 @@ fun MediaDetailsScreen(
                                         onCompanyClick = onNavigateToCompany?.let { nav -> { c -> safeNavigate { nav(c) } } },
                                         episodePlaybackMap = episodePlaybackMap,
                                         downloads = downloads,
+                                        onDeleteEpisodeDownload = { downloadForDeletion = it },
                                         onSelectSeason = { showSeasonSheet = true },
                                         onPlayEpisode = { ep -> handlePlayRequest(detail, ep) },
                                         onDownloadEpisode = { ep ->
@@ -1050,6 +1055,7 @@ fun MediaDetailsScreen(
                                                 } else null
                                                 showDownloadSheet = true
                                             },
+                                            onDeleteDownload = { downloadForDeletion = it },
                                             onShare = {
                                                 coroutineScope.launch {
                                                     shareMedia(
@@ -1095,6 +1101,7 @@ fun MediaDetailsScreen(
                                             onCompanyClick = onNavigateToCompany?.let { nav -> { c -> safeNavigate { nav(c) } } },
                                             episodePlaybackMap = episodePlaybackMap,
                                             downloads = downloads,
+                                            onDeleteEpisodeDownload = { downloadForDeletion = it },
                                             onSelectSeason = { showSeasonSheet = true },
                                             onPlayEpisode = { ep -> handlePlayRequest(detail, ep) },
                                             onDownloadEpisode = { ep ->
@@ -1419,6 +1426,32 @@ fun MediaDetailsScreen(
                     onNavigateToPluginManager?.invoke()
                 },
                 hazeState = detailsHazeState
+            )
+        }
+
+        downloadForDeletion?.let { download ->
+            EuthopiarGlassDialog(
+                onDismissRequest = { downloadForDeletion = null },
+                title = stringResource(R.string.details_delete_download_title),
+                message = stringResource(R.string.details_delete_download_message),
+                confirmText = stringResource(R.string.library_action_delete),
+                dismissText = stringResource(R.string.action_cancel),
+                icon = Icons.Filled.DeleteOutline,
+                isDestructive = true,
+                hazeState = detailsHazeState,
+                itemPreview = {
+                    EuthopiarDialogSingleItemRow(
+                        title = download.title,
+                        metadata = download.subtitle ?: stringResource(R.string.library_type_movie),
+                        posterUrl = download.posterUrl
+                    )
+                },
+                onConfirm = {
+                    downloadRepository.removeDownload(download.id)
+                    downloadForDeletion = null
+                    snackbarController.show(context.getString(R.string.details_download_deleted))
+                },
+                onDismiss = { downloadForDeletion = null }
             )
         }
 
@@ -2591,6 +2624,7 @@ private fun DetailsActionBlock(
     onPlay: () -> Unit,
     onWatchlist: () -> Unit,
     onDownload: () -> Unit,
+    onDeleteDownload: (DownloadItem) -> Unit = {},
     onShare: () -> Unit,
     onTrailer: (() -> Unit)? = null,
     onPlaylist: (() -> Unit)? = null,
@@ -2694,6 +2728,7 @@ private fun DetailsActionBlock(
     val isDownloadFailed = resolvedDownloadState == DownloadState.FAILED
 
     val downloadLabel = when {
+        isDownloaded && !isTv -> stringResource(R.string.library_action_delete)
         isDownloaded -> stringResource(R.string.details_downloaded)
         isDownloading -> stringResource(R.string.details_downloading)
         isPaused -> stringResource(R.string.library_status_paused)
@@ -2701,6 +2736,7 @@ private fun DetailsActionBlock(
         else -> stringResource(R.string.details_download)
     }
     val downloadIcon = when {
+        isDownloaded && !isTv -> Icons.Filled.DeleteOutline
         isDownloaded -> Icons.Outlined.Check
         isDownloading -> LucideIcons.Pause
         isPaused -> LucideIcons.Play
@@ -2727,7 +2763,11 @@ private fun DetailsActionBlock(
                 if (failedItem != null) downloadRepo.resumeDownload(failedItem.id) else onDownload()
             }
             isDownloaded -> {
-                onShowMessage(context.getString(R.string.details_already_downloaded))
+                if (!isTv && mediaDownload != null) {
+                    onDeleteDownload(mediaDownload)
+                } else {
+                    onShowMessage(context.getString(R.string.details_already_downloaded))
+                }
             }
             else -> onDownload()
         }
@@ -3183,6 +3223,7 @@ private fun DetailsTabsContent(
     onSelectSeason: () -> Unit,
     onPlayEpisode: (EpisodeItem) -> Unit,
     onDownloadEpisode: (EpisodeItem) -> Unit,
+    onDeleteEpisodeDownload: (DownloadItem) -> Unit = {},
     onToggleWatched: (EpisodeItem) -> Unit,
     onNavigateToMedia: ((MediaItem) -> Unit)?,
     onCastClick: ((CastMember) -> Unit)? = null,
@@ -3324,6 +3365,9 @@ private fun DetailsTabsContent(
                                             },
                                             onPlayClick = { onPlayEpisode(episode) },
                                             onDownloadClick = { onDownloadEpisode(episode) },
+                                            onDeleteDownload = {
+                                                epDownload?.let(onDeleteEpisodeDownload)
+                                            },
                                             onToggleWatched = { onToggleWatched(episode) },
                                             onAddToPlaylist = { onAddToPlaylistEpisode(episode) },
                                             isTvConnected = isTvConnected,
@@ -3843,6 +3887,7 @@ private fun EpisodeRowItem(
     onRowClick: () -> Unit,
     onPlayClick: () -> Unit,
     onDownloadClick: () -> Unit,
+    onDeleteDownload: () -> Unit = {},
     onToggleWatched: () -> Unit,
     onAddToPlaylist: () -> Unit,
     isTvConnected: Boolean = false,
@@ -4336,6 +4381,32 @@ private fun EpisodeRowItem(
                                     style = AppTypography.bodyMedium,
                                     color = Color.White
                                 )
+                            }
+                            if (isEpDownloaded && downloadItem != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                                        .pressable(scaleDown = 0.98f, role = Role.Button) {
+                                            showOptions = false
+                                            onDeleteDownload()
+                                        }
+                                        .padding(horizontal = Dimens.spacing16),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = EuthopiarColors.DestructiveText,
+                                        modifier = Modifier.size(Dimens.iconM)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.details_delete_download),
+                                        style = AppTypography.bodyMedium,
+                                        color = EuthopiarColors.DestructiveText
+                                    )
+                                }
                             }
                         }
                     }

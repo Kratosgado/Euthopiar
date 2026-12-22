@@ -185,6 +185,21 @@ class PluginRuntimeStructuredMetadataTest {
     }
 
     @Test
+    fun `StreamSource only marks explicitly typed audio streams as audio-only`() {
+        val audio = com.euthopiar.core.model.StreamSource(
+            url = "https://cdn.example.com/english.m4a",
+            streamType = "audio"
+        )
+        val video = com.euthopiar.core.model.StreamSource(
+            url = "https://cdn.example.com/movie.mkv",
+            audioFormat = "AAC"
+        )
+
+        assertTrue(audio.isAudioOnly)
+        assertFalse(video.isAudioOnly)
+    }
+
+    @Test
     fun `toStreamItem populates container description both subtitles and structured badges`() {
         val sub = PluginSubtitleResult(
             url = "https://subs.example.com/en.srt",

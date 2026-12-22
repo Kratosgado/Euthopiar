@@ -88,6 +88,12 @@ data class NuvioLibraryItem(
 )
 
 @Serializable
+data class NuvioRemoteProfile(
+    @SerialName("profile_index") val profileIndex: Int = 1,
+    val name: String = ""
+)
+
+@Serializable
 data class NuvioAddon(
     val url: String,
     val name: String = "",
@@ -290,6 +296,12 @@ class NuvioClient(
 
     suspend fun deleteLibrary(s: NuvioServer, t: String, profile: Int, origin: String, keys: List<NuvioLibraryKey>): Result<Unit> =
         mutate(s, t, "sync_delete_library_items", profile, origin, "p_keys", keys, NuvioLibraryKey.serializer())
+
+    // ----- profiles -----
+
+    suspend fun pullProfiles(s: NuvioServer, t: String): Result<List<NuvioRemoteProfile>> =
+        rpcList(s, t, "sync_pull_profiles", buildJsonObject { }, NuvioRemoteProfile.serializer())
+            .map { list -> list.sortedBy { it.profileIndex } }
 
     // ----- addons -----
 

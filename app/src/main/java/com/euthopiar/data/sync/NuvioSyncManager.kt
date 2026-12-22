@@ -18,6 +18,7 @@ import com.euthopiar.data.local.AppDatabase
 import com.euthopiar.data.local.PlaybackHistoryEntity
 import com.euthopiar.data.local.WatchlistEntity
 import com.euthopiar.data.preferences.PreferencesRepository
+import com.euthopiar.core.sync.nuvio.NuvioRemoteProfile
 import com.euthopiar.data.profile.ProfileManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,14 +44,14 @@ internal data class NuvioProfileSyncState(
     val progressCursor: Long? = null,
     val watchedCursor: Long? = null,
     /** Local rows changed after this instant still need to be pushed. */
-    val watermarkMs: Long = 0L
+    val watermarkMs: Long = 0L,
+    /** Addon manifest URLs as of the last successful addon sync (base of the three-way merge). */
+    val addonBase: List<String>? = null
 )
 
 @Serializable
 internal data class NuvioSyncState(
-    val profiles: Map<String, NuvioProfileSyncState> = emptyMap(),
-    /** Addon manifest URLs as of the last successful addon sync (base of the three-way merge). */
-    val addonBase: List<String>? = null
+    val profiles: Map<String, NuvioProfileSyncState> = emptyMap()
 )
 
 /**
@@ -109,6 +110,10 @@ class NuvioSyncManager private constructor(private val context: Context) {
 
     private val _error = MutableStateFlow<String?>(null)
     val syncError: StateFlow<String?> = _error.asStateFlow()
+
+    /** Local profile id -> name of the Nuvio profile it matched on the last sync. Absent when unmatched. */
+    private val _matchedNuvioProfiles = MutableStateFlow<Map<String, String>>(emptyMap())
+    val matchedNuvioProfiles: StateFlow<Map<String, String>> = _matchedNuvioProfiles.asStateFlow()
 
     // ----- account -----
 
@@ -179,11 +184,24 @@ class NuvioSyncManager private constructor(private val context: Context) {
             applied.clear()
             val errors = mutableListOf<String>()
             try {
-                val profileId = profileManager.activeProfile.value?.id ?: "default_user"
-                val nuvioProfile = prefs.nuvioProfileIndex.first()
+                val localProfile = profileManager.activeProfile.value
+                val profileId = localProfile?.id ?: "default_user"
+                val localName = localProfile?.name.orEmpty()
+                val match = retryOnUnauthorizedValue { acc -> resolveNuvioProfile(acc, localName) }
+                val nuvioProfile = match?.profileIndex
+                if (nuvioProfile == null) {
+                    // Never fall back to another profile's data: an unmatched profile simply does not sync.
+                    _matchedNuvioProfiles.value = _matchedNuvioProfiles.value - profileId
+                    _error.value = "No Nuvio profile named \"$localName\""
+                    _status.value = "Sync skipped: no Nuvio profile named \"$localName\""
+                    return@withLock Result.success(Unit)
+                }
+                _matchedNuvioProfiles.value = _matchedNuvioProfiles.value + (profileId to match.name)
                 val origin = prefs.nuvioOriginClientId { NuvioClient.generateOriginClientId() }
                 var state = loadState()
-                var profileState = state.profiles[profileId] ?: NuvioProfileSyncState()
+                // Keyed by both ids so a rename that re-targets another Nuvio profile starts from a clean snapshot.
+                val stateKey = "$profileId#$nuvioProfile"
+                var profileState = state.profiles[stateKey] ?: NuvioProfileSyncState()
                 // Rows changed during the pull/apply phase must not echo back, so the watermark is
                 // taken after pulling and before pushing.
 
@@ -217,9 +235,8 @@ class NuvioSyncManager private constructor(private val context: Context) {
                     }
                 }
 
-                var addonBase = state.addonBase
                 step("Syncing addons…", wantAddons) { acc ->
-                    addonBase = syncAddons(acc, nuvioProfile, origin, state.addonBase)
+                    profileState = profileState.copy(addonBase = syncAddons(acc, nuvioProfile, origin, profileState.addonBase))
                 }
 
                 if (errors.isEmpty()) {
@@ -227,7 +244,7 @@ class NuvioSyncManager private constructor(private val context: Context) {
                         watermarkMs = nextWatermark(profileId, runStartedAt, System.currentTimeMillis())
                     )
                 }
-                state = state.copy(profiles = state.profiles + (profileId to profileState), addonBase = addonBase)
+                state = state.copy(profiles = state.profiles + (stateKey to profileState))
                 saveState(state)
 
                 if (errors.isEmpty()) {
@@ -250,6 +267,25 @@ class NuvioSyncManager private constructor(private val context: Context) {
                     if (_status.value?.startsWith("Sync") == true) _status.value = null
                 }
             }
+        }
+    }
+
+    /** Matches a local profile to a Nuvio profile by name (trimmed, case-insensitive); lowest index wins. */
+    private suspend fun resolveNuvioProfile(acc: Account, localName: String): NuvioRemoteProfile? {
+        val wanted = localName.trim()
+        if (wanted.isEmpty()) return null
+        return client.pullProfiles(acc.server, acc.session.accessToken).getOrThrow()
+            .firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }
+    }
+
+    private suspend fun <T> retryOnUnauthorizedValue(block: suspend (Account) -> T): T {
+        val acc = freshAccount() ?: throw NuvioApiException(401, "Signed out of Nuvio")
+        return try {
+            block(acc)
+        } catch (e: NuvioApiException) {
+            if (!e.isUnauthorized) throw e
+            val renewed = freshAccount(forceRefresh = true) ?: throw e
+            block(renewed)
         }
     }
 
