@@ -491,20 +491,34 @@ class RecommenderRepository(
             raw.media_type.equals("tv_series", ignoreCase = true)
         val wantsAnime = raw.media_type.equals("anime", ignoreCase = true)
 
-        val searchResults = try {
-            TmdbBridge.searchMulti(tmdbClient, rawTitle)
+        val localCandidates = try {
+            TmdbBridge.searchLocalCachedCatalogs(rawTitle, limit = 12)
         } catch (_: Exception) {
             emptyList()
         }
-
         var matchedItem = selectBestTmdbMatch(
-            candidates = searchResults,
+            candidates = localCandidates,
             targetTitle = rawTitle,
             targetYear = raw.year,
             wantsTv = wantsTv,
             wantsAnime = wantsAnime,
             minScore = minScore
         )
+        if (matchedItem == null) {
+            val searchResults = try {
+                TmdbBridge.searchMulti(tmdbClient, rawTitle)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            matchedItem = selectBestTmdbMatch(
+                candidates = searchResults,
+                targetTitle = rawTitle,
+                targetYear = raw.year,
+                wantsTv = wantsTv,
+                wantsAnime = wantsAnime,
+                minScore = minScore
+            )
+        }
 
         if (matchedItem == null) {
             val foundId = try {

@@ -12,6 +12,7 @@ enum class SupportProviderId(
     PATREON("patreon", "PATREON"),
     KOFI("kofi", "KO-FI"),
     GITHUB_SPONSORS("github", "GH SPONSORS"),
+    GRAM("gram", "GRAM"),
 }
 
 @Serializable
@@ -70,6 +71,9 @@ object SupporterConfig {
     const val KOFI_URL = "https://ko-fi.com/thearcreactorguy"
     const val KOFI_SHORT_URL = "https://ko-fi.com/X6W22CJH5X"
     const val GITHUB_SPONSORS_URL = "https://github.com/sponsors/TheARCreactorGUY"
+    const val GRAM_TON_ADDRESS = "UQAGoMEtx55Cuv9mR3RNQgNjs7pig-68xsScIuzF-byMP4Fs"
+    const val GRAM_TON_URL = "https://app.tonkeeper.com/transfer/$GRAM_TON_ADDRESS"
+    const val GRAM_TON_URI = "ton://transfer/$GRAM_TON_ADDRESS"
     const val RAZORPAY_SUPPORT_URL = ""
     const val SUPPORT_CONFIG_ENDPOINT = "https://euthopiar-gifts.sehgalvansh716.workers.dev/support/config"
     const val COOLDOWN_MS = 6L * 60L * 60L * 1000L
@@ -137,6 +141,23 @@ object SupporterConfig {
             brandStyle = "github",
             displayOrder = 30,
             qrPath = null,
+        ),
+        SupportProviderSpec(
+            id = "gram",
+            name = "GRAM / TON",
+            shortName = "GRAM",
+            url = GRAM_TON_URL,
+            region = "global",
+            feeNote = "0% fee",
+            zeroFee = true,
+            enabled = true,
+            supportsMembership = false,
+            supportsOneTime = true,
+            supportsAutoVerify = false,
+            paymentMethods = listOf("gram", "usdt"),
+            brandStyle = "gram",
+            displayOrder = 40,
+            qrPath = "screenshots/gram-qr.png",
         ),
     )
 
@@ -206,7 +227,10 @@ object SupporterConfig {
             .filter { it.enabled && it.url.trim().startsWith("https://", ignoreCase = true) }
             .sortedBy { it.displayOrder }
 
-    fun mergeRemoteProviders(remote: List<SupportProviderSpec>): List<SupportProviderSpec> {
+    fun mergeRemoteProviders(
+        remote: List<SupportProviderSpec>,
+        preserveDefaultIds: Set<String> = emptySet(),
+    ): List<SupportProviderSpec> {
         val defaultsById = DEFAULT_PROVIDERS.associateBy { it.id.trim().lowercase(Locale.US) }
         val seenIds = LinkedHashSet<String>()
         val merged = ArrayList<SupportProviderSpec>(remote.size)
@@ -257,6 +281,16 @@ object SupporterConfig {
             )
         }
 
+        if (merged.isNotEmpty() && preserveDefaultIds.isNotEmpty()) {
+            val preserveKeys = preserveDefaultIds.map { it.trim().lowercase(Locale.US) }.toSet()
+            for (defaultSpec in activeDefaultProviders()) {
+                val defaultKey = defaultSpec.id.trim().lowercase(Locale.US)
+                if (defaultKey in preserveKeys && seenIds.add(defaultKey)) {
+                    merged.add(defaultSpec)
+                }
+            }
+        }
+
         return merged.sortedBy { it.displayOrder }.ifEmpty { activeDefaultProviders() }
     }
 
@@ -276,6 +310,7 @@ object SupporterConfig {
         "bmac", "buymeacoffee" -> "BMAC"
         "kofi", "ko-fi" -> SupportProviderId.KOFI.shortTag
         "github", "github_sponsors", "github-sponsors" -> SupportProviderId.GITHUB_SPONSORS.shortTag
+        "gram", "ton" -> SupportProviderId.GRAM.shortTag
         "razorpay", "upi" -> "UPI"
         "patreon" -> SupportProviderId.PATREON.shortTag
         else -> null

@@ -52,7 +52,10 @@ object SupportProviderCatalogClient {
                         return@withContext cachedProviders ?: SupporterConfig.activeDefaultProviders()
                     }
                     val payload = json.decodeFromString<RemoteSupportConfigPayload>(body)
-                    val merged = SupporterConfig.mergeRemoteProviders(payload.providers)
+                    val merged = SupporterConfig.mergeRemoteProviders(
+                        remote = payload.providers,
+                        preserveDefaultIds = setOf(SupportProviderId.GRAM.wireKey),
+                    )
                     cachedProviders = merged
                     cachedAtMs = System.currentTimeMillis()
                     merged

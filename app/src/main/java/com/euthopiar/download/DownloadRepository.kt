@@ -1,12 +1,17 @@
 package com.euthopiar.download
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.StatFs
+import android.util.Log
 import androidx.core.util.AtomicFile
 import androidx.media3.datasource.DataSource
 import com.euthopiar.core.model.DownloadOption
@@ -29,6 +34,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class DownloadRepository private constructor(private val context: Context) {
 
@@ -41,6 +47,9 @@ class DownloadRepository private constructor(private val context: Context) {
     private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     @Volatile
     private var isWifiOnlyDownloads = false
+    @Volatile
+    private var wifiOnlyPrefLoaded = false
+    private val deferredForegroundIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
@@ -51,6 +60,7 @@ class DownloadRepository private constructor(private val context: Context) {
         loadPersistedMetadata()
         observeWifiOnlyPreference()
         registerNetworkCallback()
+        registerAppForegroundCallback()
         cleanupOrphanedP2pScratchDirs()
     }
 
@@ -72,6 +82,7 @@ class DownloadRepository private constructor(private val context: Context) {
             try {
                 preferencesRepository.wifiOnlyDownloads.collect { wifiOnly ->
                     isWifiOnlyDownloads = wifiOnly
+                    wifiOnlyPrefLoaded = true
                     if (!wifiOnly) {
                         resumeWaitingDownloads()
                     } else if (isNetworkMeteredOrCellular()) {
@@ -90,20 +101,65 @@ class DownloadRepository private constructor(private val context: Context) {
                 .build()
             cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    handleNetworkStateChange()
+                    scope.launch { handleNetworkStateChangeAsync() }
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                    handleNetworkStateChange()
+                    scope.launch { handleNetworkStateChangeAsync() }
                 }
 
                 override fun onLost(network: Network) {
-                    handleNetworkStateChange()
+                    scope.launch { handleNetworkStateChangeAsync() }
                 }
             })
         } catch (_: Throwable) {
             // Ignore in restricted sandbox or unit test
         }
+    }
+
+    private fun registerAppForegroundCallback() {
+        val app = context as? Application ?: return
+        try {
+            app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+                override fun onActivityStarted(activity: Activity) {
+                    if (deferredForegroundIds.isNotEmpty()) {
+                        scope.launch { resumeDeferredForegroundDownloads() }
+                    }
+                }
+                override fun onActivityResumed(activity: Activity) {}
+                override fun onActivityPaused(activity: Activity) {}
+                override fun onActivityStopped(activity: Activity) {}
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+                override fun onActivityDestroyed(activity: Activity) {}
+            })
+        } catch (_: Throwable) {
+            // Ignore in restricted sandbox or unit test
+        }
+    }
+
+    private suspend fun handleNetworkStateChangeAsync() {
+        if (!wifiOnlyPrefLoaded) {
+            try {
+                isWifiOnlyDownloads = preferencesRepository.wifiOnlyDownloads.first()
+                wifiOnlyPrefLoaded = true
+            } catch (_: Throwable) {}
+        }
+        handleNetworkStateChange()
+    }
+
+    private fun hasActiveInternetConnection(): Boolean {
+        val cm = connectivityManager ?: return false
+        return try {
+            val net = cm.activeNetwork
+            if (net != null) {
+                cm.getNetworkCapabilities(net)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            } else false
+        } catch (_: Throwable) { false }
+    }
+
+    internal fun hasActiveDownloads(): Boolean {
+        return _downloads.value.any { it.state == DownloadState.DOWNLOADING }
     }
 
     internal fun isNetworkMeteredOrCellular(): Boolean {
@@ -154,15 +210,9 @@ class DownloadRepository private constructor(private val context: Context) {
     }
 
     internal fun handleNetworkStateChange() {
-        val wifiOnly = isWifiOnlyEnabled()
+        val wifiOnly = isWifiOnlyDownloads
         val isMetered = isNetworkMeteredOrCellular()
-        val cm = connectivityManager
-        val hasInternet = try {
-            val net = cm?.activeNetwork
-            if (net != null) {
-                cm.getNetworkCapabilities(net)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-            } else false
-        } catch (_: Throwable) { false }
+        val hasInternet = hasActiveInternetConnection()
 
         if (!hasInternet) {
             pauseActiveDownloadsForNetwork("Waiting for network")
@@ -213,7 +263,30 @@ class DownloadRepository private constructor(private val context: Context) {
             (it.failureReason == "Waiting for Wi-Fi" || it.failureReason == "Waiting for network")
         }
         for (item in waiting) {
-            resumeDownload(item.id)
+            resumeDownload(item.id, fromJobService = false, allowBlockingPrefRead = false)
+        }
+    }
+
+    private suspend fun resumeDeferredForegroundDownloads() {
+        val ids = deferredForegroundIds.toList()
+        if (ids.isEmpty()) return
+        if (!EuthopiarDownloadService.canStartForegroundService(context)) return
+        if (!wifiOnlyPrefLoaded) {
+            try {
+                isWifiOnlyDownloads = preferencesRepository.wifiOnlyDownloads.first()
+                wifiOnlyPrefLoaded = true
+            } catch (_: Throwable) {}
+        }
+        if (!hasActiveInternetConnection()) return
+        for (id in ids) {
+            val item = _downloads.value.firstOrNull { it.id == id }
+            if (item == null || item.state != DownloadState.PAUSED ||
+                (item.failureReason != "Waiting for Wi-Fi" && item.failureReason != "Waiting for network")
+            ) {
+                deferredForegroundIds.remove(id)
+                continue
+            }
+            resumeDownload(id, fromJobService = false, allowBlockingPrefRead = false)
         }
     }
 
@@ -464,11 +537,17 @@ class DownloadRepository private constructor(private val context: Context) {
         }
 
         if (waitingForWifi) {
+            deferredForegroundIds.remove(id)
             return
         }
 
         val wifiOnly = isWifiOnlyEnabled()
-        EuthopiarDownloadService.start(context)
+        val startedFgs = EuthopiarDownloadService.start(context)
+        if (startedFgs) {
+            deferredForegroundIds.remove(id)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            deferredForegroundIds.add(id)
+        }
         EuthopiarDownloadJobService.scheduleUidtJob(context, id, estimatedTotal, wifiOnly)
 
         dispatchDownloadWithEngine(id, item, estimatedTotal)
@@ -500,7 +579,7 @@ class DownloadRepository private constructor(private val context: Context) {
                     }
                 }
                 val now = System.currentTimeMillis()
-                val pctInt = percent.toInt()
+                val pctInt = percent.toInt().coerceIn(0, 100)
                 if (pctInt != lastNotifPercent && (now - lastNotifTimeMs >= 1000L || pctInt % 5 == 0)) {
                     lastNotifPercent = pctInt
                     lastNotifTimeMs = now
@@ -530,6 +609,7 @@ class DownloadRepository private constructor(private val context: Context) {
         finalFilePath: String,
         totalBytes: Long
     ) {
+        deferredForegroundIds.remove(id)
         _downloads.update { list ->
             list.map {
                 if (it.id == id) {
@@ -612,6 +692,7 @@ class DownloadRepository private constructor(private val context: Context) {
         if (currentItem == null || currentItem.state == DownloadState.COMPLETED) {
             return
         }
+        deferredForegroundIds.remove(id)
         engine.pauseDownload(id)
         EuthopiarDownloadJobService.cancelUidtJob(context, id)
         _downloads.update { list ->
@@ -628,6 +709,7 @@ class DownloadRepository private constructor(private val context: Context) {
     fun pauseAllDownloads() {
         val active = _downloads.value.filter { it.state == DownloadState.DOWNLOADING }
         for (item in active) {
+            deferredForegroundIds.remove(item.id)
             engine.pauseDownload(item.id)
             EuthopiarDownloadJobService.cancelUidtJob(context, item.id)
             _downloads.update { list ->
@@ -662,17 +744,45 @@ class DownloadRepository private constructor(private val context: Context) {
         }
     }
 
-    fun resumeDownload(id: String, fromJobService: Boolean = false) {
+    private fun deferResumeUntilForeground(item: DownloadItem, wifiOnly: Boolean) {
+        val preservedReason = if (
+            item.failureReason == "Waiting for Wi-Fi" || item.failureReason == "Waiting for network"
+        ) {
+            item.failureReason
+        } else {
+            "Waiting for network"
+        }
+        deferredForegroundIds.add(item.id)
+        _downloads.update { list ->
+            list.map {
+                if (it.id == item.id && it.state != DownloadState.COMPLETED) {
+                    it.copy(state = DownloadState.PAUSED, failureReason = preservedReason, speed = null)
+                } else it
+            }
+        }
+        persistMetadata()
+        // Best-effort UIDT schedule on API 34+; may be ignored from background and will retry on foreground.
+        EuthopiarDownloadJobService.scheduleUidtJob(context, item.id, item.totalBytes, wifiOnly)
+        Log.i("DownloadRepository", "Deferred download resume (${item.id}) until foreground on API ${Build.VERSION.SDK_INT}")
+    }
+
+    fun resumeDownload(
+        id: String,
+        fromJobService: Boolean = false,
+        allowBlockingPrefRead: Boolean = true
+    ) {
         val item = _downloads.value.firstOrNull { it.id == id } ?: return
         if (engine.isDownloading(id)) {
             return
         }
         if (item.state == DownloadState.COMPLETED && item.localFilePath != null && File(item.localFilePath).exists()) {
+            deferredForegroundIds.remove(id)
             return
         }
 
-        val wifiOnly = isWifiOnlyEnabled()
+        val wifiOnly = if (allowBlockingPrefRead) isWifiOnlyEnabled() else isWifiOnlyDownloads
         if (wifiOnly && isNetworkMeteredOrCellular()) {
+            deferredForegroundIds.remove(id)
             _downloads.update { list ->
                 list.map {
                     if (it.id == id && it.state != DownloadState.COMPLETED) {
@@ -684,12 +794,29 @@ class DownloadRepository private constructor(private val context: Context) {
             return
         }
 
+        // When launched by EuthopiarDownloadJobService (API 34+ UIDT), the JobService already owns
+        // the transfer notification; starting a dataSync foreground service from background is
+        // unnecessary and triggers FGS start restrictions on API 34+.
+        if (!fromJobService) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !EuthopiarDownloadService.canStartForegroundService(context)
+            ) {
+                deferResumeUntilForeground(item, wifiOnly)
+                return
+            }
+            val startedFgs = EuthopiarDownloadService.start(context)
+            if (!startedFgs && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                deferResumeUntilForeground(item, wifiOnly)
+                return
+            }
+        }
+
+        deferredForegroundIds.remove(id)
         _downloads.update { list ->
             list.map { if (it.id == id) it.copy(state = DownloadState.DOWNLOADING, failureReason = null) else it }
         }
         persistMetadata()
 
-        EuthopiarDownloadService.start(context)
         if (!fromJobService) {
             EuthopiarDownloadJobService.scheduleUidtJob(context, id, item.totalBytes, wifiOnly)
         }
@@ -715,6 +842,7 @@ class DownloadRepository private constructor(private val context: Context) {
     }
 
     fun removeDownload(id: String) {
+        deferredForegroundIds.remove(id)
         val target = _downloads.value.firstOrNull { it.id == id }
         val safeId = DownloadEngine.sanitizeFileId(id)
         target?.localFilePath?.let { path ->
@@ -747,8 +875,7 @@ class DownloadRepository private constructor(private val context: Context) {
     }
 
     private fun checkStopService() {
-        val anyActive = _downloads.value.any { it.state == DownloadState.DOWNLOADING }
-        if (!anyActive) {
+        if (!hasActiveDownloads()) {
             EuthopiarDownloadService.stop(context)
         }
     }

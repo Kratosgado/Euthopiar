@@ -193,11 +193,15 @@ object StreamDurationGuard {
     fun isSuspiciouslyShortDuration(
         actualDurationMs: Long,
         expectedDurationMs: Long,
-        isLiveOrOffline: Boolean
+        isLiveOrOffline: Boolean,
+        isEnded: Boolean = false
     ): Boolean {
-        if (isLiveOrOffline || actualDurationMs <= 0L) return false
-        if (actualDurationMs in 1_000L..95_000L) return true
-        return expectedDurationMs > 3 * 60_000L && actualDurationMs < (expectedDurationMs * 0.50).toLong()
+        if (isLiveOrOffline) return false
+        val expectsFeatureLength = expectedDurationMs > 3 * 60_000L
+        if (actualDurationMs <= 0L) return isEnded && expectsFeatureLength
+        if (!expectsFeatureLength) return false
+        if (actualDurationMs in 1L..95_000L) return true
+        return actualDurationMs < (expectedDurationMs * 0.50).toLong()
     }
 }
 

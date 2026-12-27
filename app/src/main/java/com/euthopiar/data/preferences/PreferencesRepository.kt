@@ -250,6 +250,9 @@ class PreferencesRepository private constructor(private val context: Context) {
         val DISPLAY_NORMALIZE_ENABLED = booleanPreferencesKey("display_normalize_enabled")
         val UI_BLUR_ENABLED = booleanPreferencesKey("ui_blur_enabled")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
+        val GLASS_PERFORMANCE_MODE = booleanPreferencesKey("glass_performance_mode")
+        val PROGRESSIVE_TOP_BLUR = booleanPreferencesKey("progressive_top_blur")
+        val PREFERRED_REFRESH_RATE_HZ = intPreferencesKey("preferred_refresh_rate_hz")
         val MEDIA_DETAILS_LAYOUT_STYLE = stringPreferencesKey("media_details_layout_style")
         val EPISODE_LAYOUT_STYLE = stringPreferencesKey("episode_layout_style")
         val APP_ICON_ID = stringPreferencesKey("app_icon_id")
@@ -1386,6 +1389,51 @@ class PreferencesRepository private constructor(private val context: Context) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.GLASS_STYLE] = style.id
             preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
+        }
+    }
+
+    val glassPerformanceMode: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.GLASS_PERFORMANCE_MODE] ?: false
+        }
+        .distinctUntilChanged()
+
+    suspend fun setGlassPerformanceMode(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.GLASS_PERFORMANCE_MODE] = enabled
+        }
+    }
+
+    val progressiveTopBlur: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.PROGRESSIVE_TOP_BLUR] ?: false
+        }
+        .distinctUntilChanged()
+
+    suspend fun setProgressiveTopBlur(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.PROGRESSIVE_TOP_BLUR] = enabled
+        }
+    }
+
+    val preferredRefreshRateHz: Flow<Int> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            (preferences[PreferencesKeys.PREFERRED_REFRESH_RATE_HZ] ?: 0).coerceAtLeast(0)
+        }
+        .distinctUntilChanged()
+
+    suspend fun setPreferredRefreshRateHz(hz: Int) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.PREFERRED_REFRESH_RATE_HZ] = hz.coerceAtLeast(0)
         }
     }
 

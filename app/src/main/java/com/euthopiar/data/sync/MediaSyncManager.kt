@@ -290,6 +290,7 @@ class MediaSyncManager private constructor(
         val altEndpoint = if (isTv) "movie" else "tv"
 
         for (attempt in 1..2) {
+            var notFoundCount = 0
             for (endpoint in listOf(primaryEndpoint, altEndpoint)) {
                 try {
                     val apiKey = TmdbBridge.DEFAULT_API_KEY
@@ -322,11 +323,13 @@ class MediaSyncManager private constructor(
                         break
                     }
                     if (code == 404) {
+                        notFoundCount++
                         continue
                     }
                     break
                 } catch (_: Exception) {}
             }
+            if (notFoundCount >= 2) break
         }
         null
     }
@@ -939,7 +942,7 @@ class MediaSyncManager private constructor(
         }
 
         val paginated = result.getOrNull() ?: TraktClient.TraktPaginatedResult(emptyList(), false)
-        val remoteItems = paginated.items
+        val remoteItems = paginated.items.sortedByDescending { parseIsoTimestamp(it.listed_at) ?: 0L }
         val allLocal = watchlistDao.getAllWatchlistIncludingDeleted(profileId)
         val localByMediaId = allLocal.associateBy { it.mediaId }.toMutableMap()
 
@@ -968,7 +971,8 @@ class MediaSyncManager private constructor(
                     imdbId = imdbId,
                     title = title,
                     year = year,
-                    isTv = !isMovie
+                    isTv = !isMovie,
+                    fetchRemoteIfUncached = (tmdbId == null)
                 )
             } ?: HydratedMediaMeta(
                 mediaId = fallbackRawId,

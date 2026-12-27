@@ -131,10 +131,12 @@ import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.animateLiquidPressProgress
 import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
+import com.euthopiar.ui.theme.floatingBarFloorScrimBrush
 import com.euthopiar.ui.theme.glassElevationShadow
 import com.euthopiar.ui.theme.isLowEndHardware
 import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
 import com.euthopiar.ui.theme.rememberLiquidPressState
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -363,29 +365,52 @@ fun FloatingNavbar(
     }
     val effectiveBarHeight = Dimens.navBarHeight
 
+    val floorScrimBase = EuthopiarGlassTokens.backdropBaseColor(LocalAmoledMode.current)
+    val floorScrimBrush = remember(floorScrimBase) {
+        floatingBarFloorScrimBrush(baseColor = floorScrimBase, maxAlpha = 0.68f)
+    }
+
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                val t = visibilityProgress.coerceIn(0f, 1f)
-                val smoothT = t * t * (3f - 2f * t)
-                translationY = (1f - t) * hideDistancePx
-                alpha = if (reduceMotion) {
-                    t
-                } else {
-                    val low = if (style == NavbarStyle.FLOATING) 0.20f else 0.14f
-                    val span = if (style == NavbarStyle.FLOATING) 0.72f else 0.76f
-                    ((t - low) / span).coerceIn(0f, 1f)
-                }
-                if (!reduceMotion && style == NavbarStyle.FLOATING) {
-                    val s = 0.88f + 0.12f * smoothT
-                    scaleX = s
-                    scaleY = s
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
-                }
-            },
+        modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter
     ) {
+        // Full-width floor scrim stays edge-to-edge without scaling inward during hide/show
+        if (style == NavbarStyle.FLOATING) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        val t = visibilityProgress.coerceIn(0f, 1f)
+                        if (t > 0.005f) {
+                            drawRect(brush = floorScrimBrush, alpha = t)
+                        }
+                    }
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val t = visibilityProgress.coerceIn(0f, 1f)
+                    val smoothT = t * t * (3f - 2f * t)
+                    translationY = (1f - t) * hideDistancePx
+                    alpha = if (reduceMotion) {
+                        t
+                    } else {
+                        val low = if (style == NavbarStyle.FLOATING) 0.20f else 0.14f
+                        val span = if (style == NavbarStyle.FLOATING) 0.72f else 0.76f
+                        ((t - low) / span).coerceIn(0f, 1f)
+                    }
+                    if (!reduceMotion && style == NavbarStyle.FLOATING) {
+                        val s = 0.88f + 0.12f * smoothT
+                        scaleX = s
+                        scaleY = s
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.85f)
+                    }
+                },
+            contentAlignment = Alignment.BottomCenter
+        ) {
         val barVerticalMargin = when (style) {
             NavbarStyle.FLOATING -> Dimens.spacing12
             NavbarStyle.DOCKED -> 0.dp
@@ -412,7 +437,21 @@ fun FloatingNavbar(
                 modifier = Modifier
                     .navigationBarsPadding()
                     .padding(horizontal = Dimens.spacing16, vertical = barVerticalMargin)
-                    .widthIn(max = 420.dp),
+                    .widthIn(max = 420.dp)
+                    // Swallow only unconsumed near-miss releases inside the pill dead-zone gap
+                    .pointerInput(effectivelyVisible) {
+                        if (!effectivelyVisible) return@pointerInput
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Final)
+                                event.changes.forEach { change ->
+                                    if (!change.isConsumed && !change.pressed && change.previousPressed) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -557,6 +596,7 @@ fun FloatingNavbar(
                 }
             }
         }
+    }
     }
 }
 
@@ -1467,6 +1507,7 @@ private fun Modifier.frostedGlassSurface(
     hazeState: HazeState?
 ): Modifier = composed {
     val uiBlurEnabled = LocalUiBlurEnabled.current
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val isAmoled = LocalAmoledMode.current
     val isLowEnd = LocalContext.current.isLowEndHardware()
     val fallbackColor = GlassDefaults.navbarFallback(isAmoled)
@@ -1481,6 +1522,9 @@ private fun Modifier.frostedGlassSurface(
                     blurRadius = EuthopiarGlassTokens.AppleFrostBlurRadius
                     tints = GlassDefaults.appleNavbarTints(isAmoled)
                     noiseFactor = EuthopiarGlassTokens.AppleFrostNoiseFactor
+                    inputScale = HazeInputScale.Fixed(
+                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                    )
                     fallbackTint = HazeTint(fallbackColor)
                 }
             } else {

@@ -808,33 +808,27 @@ object TmdbBridge {
     }
 
     private fun hydrateMemoryFromEnriched(
-        endpointPrefix: String,
         resolvedEndpoint: String,
         numericId: String,
         cleanInput: String,
         meta: EnrichedMetadata
     ) {
         enrichedCache["$resolvedEndpoint:$numericId"] = meta
-        enrichedCache["$endpointPrefix:$numericId"] = meta
         if (cleanInput.startsWith("tt")) {
             enrichedCache["$resolvedEndpoint:$cleanInput"] = meta
-            enrichedCache["$endpointPrefix:$cleanInput"] = meta
         }
         val imdbId = meta.imdbId
         if (!imdbId.isNullOrBlank()) {
             enrichedCache["$resolvedEndpoint:$imdbId"] = meta
-            enrichedCache["$endpointPrefix:$imdbId"] = meta
             recordIdMapping(numericId, imdbId, isTv = (resolvedEndpoint == "tv"))
         }
         val malId = meta.malId
         if (malId != null) {
             enrichedCache["$resolvedEndpoint:mal:$malId"] = meta
-            enrichedCache["$endpointPrefix:mal:$malId"] = meta
         }
         val anilistId = meta.anilistId
         if (anilistId != null) {
             enrichedCache["$resolvedEndpoint:anilist:$anilistId"] = meta
-            enrichedCache["$endpointPrefix:anilist:$anilistId"] = meta
         }
         val logo = meta.logoUrl
         if (!logo.isNullOrBlank()) {
@@ -861,14 +855,13 @@ object TmdbBridge {
             clean
         }
         val endpoint = if (isTv) "tv" else "movie"
-        val altEndpoint = if (isTv) "movie" else "tv"
         val now = System.currentTimeMillis()
-        val hit = readDiskEnrichedSnapshot(endpoint, lookupId, now)?.let { endpoint to it }
-            ?: readDiskEnrichedSnapshot(altEndpoint, lookupId, now)?.let { altEndpoint to it }
-            ?: return@withContext null
+        val meta = readDiskEnrichedSnapshot(endpoint, lookupId, now) ?: return@withContext null
+        if (clean.startsWith("tt") && meta.imdbId != null && !meta.imdbId.equals(clean, ignoreCase = true)) {
+            return@withContext null
+        }
 
-        val (hitEndpoint, meta) = hit
-        hydrateMemoryFromEnriched(endpoint, hitEndpoint, lookupId, clean, meta)
+        hydrateMemoryFromEnriched(endpoint, lookupId, clean, meta)
         meta
     }
 
@@ -961,11 +954,14 @@ object TmdbBridge {
         }
 
         val key = "$endpoint:$clean"
-        val altKey = "$altEndpoint:$clean"
-        return enrichedCache[key] ?: enrichedCache[altKey] ?: if (clean.startsWith("tt")) {
-            imdbIdCache[clean]?.let { enrichedCache["$endpoint:$it"] ?: enrichedCache["$altEndpoint:$it"] }
+        return enrichedCache[key] ?: if (clean.startsWith("tt")) {
+            imdbIdCache[clean]?.let { mapped ->
+                enrichedCache["$endpoint:$mapped"]?.takeIf {
+                    it.imdbId == null || it.imdbId.equals(clean, ignoreCase = true)
+                }
+            }
         } else {
-            imdbIdCache[clean]?.let { enrichedCache["$endpoint:$it"] ?: enrichedCache["$altEndpoint:$it"] }
+            null
         }
     }
 
@@ -1181,18 +1177,23 @@ object TmdbBridge {
                 }
                 if (body.isBlank()) return@withContext null
                 val root = json.parseToJsonElement(body).jsonObject
-                val found = if (isTv) {
-                    root["tv_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
-                        ?: root["tv_episode_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("show_id")?.jsonPrimitive?.contentOrNull
+                val matchedResult: Pair<String, Boolean>? = if (isTv) {
+                    (root["tv_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+                        ?: root["tv_episode_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("show_id")?.jsonPrimitive?.contentOrNull)
+                        ?.let { it to true }
                         ?: root["movie_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+                            ?.let { it to false }
                 } else {
                     root["movie_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
-                        ?: root["tv_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
-                        ?: root["tv_episode_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("show_id")?.jsonPrimitive?.contentOrNull
+                        ?.let { it to false }
+                        ?: (root["tv_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.contentOrNull
+                            ?: root["tv_episode_results"]?.jsonArray?.firstOrNull()?.jsonObject?.get("show_id")?.jsonPrimitive?.contentOrNull)
+                            ?.let { it to true }
                 }
-                if (found != null) {
-                    recordIdMapping(found, cleanImdb, isTv)
-                    return@withContext found
+                if (matchedResult != null) {
+                    val (found, resolvedIsTv) = matchedResult
+                    recordIdMapping(found, cleanImdb, resolvedIsTv)
+                    return@withContext if (resolvedIsTv == isTv) found else null
                 }
             }
         } catch (_: Exception) {}
@@ -1506,6 +1507,8 @@ object TmdbBridge {
                     val ratingStr = voteAverage?.let { String.format(Locale.US, "%.1f", it) }
 
                     val relStatus = resolveReleaseStatus(id, type == MediaType.TV_SERIES || type == MediaType.ANIME, releaseDate, null)
+                    val gIds = (obj["genre_ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: emptyList()
+                    val itemGenres = RecommendationMatcher.resolveTmdbGenreNames(gIds)
                     items.add(
                         MediaItem(
                             id = id,
@@ -1518,6 +1521,7 @@ object TmdbBridge {
                             rating = ratingStr,
                             quality = "1080p",
                             provider = "tmdb",
+                            genres = itemGenres,
                             releaseDate = releaseDate,
                             releaseStatus = relStatus
                         )
@@ -1592,6 +1596,8 @@ object TmdbBridge {
                     val ratingStr = voteAverage?.let { String.format(Locale.US, "%.1f", it) }
 
                     val relStatus = resolveReleaseStatus(id, isTv, releaseDate, null)
+                    val gIds = (obj["genre_ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: emptyList()
+                    val itemGenres = RecommendationMatcher.resolveTmdbGenreNames(gIds)
                     items.add(
                         MediaItem(
                             id = id,
@@ -1604,6 +1610,7 @@ object TmdbBridge {
                             rating = ratingStr,
                             quality = "1080p",
                             provider = "tmdb",
+                            genres = itemGenres,
                             releaseDate = releaseDate,
                             releaseStatus = relStatus
                         )
@@ -2226,34 +2233,26 @@ object TmdbBridge {
         if (!numericTmdbId.all { it.isDigit() }) return@withContext null
 
         val endpointPrefix = if (isTv) "tv" else "movie"
-        val altPrefix = if (isTv) "movie" else "tv"
         enrichedCache["$endpointPrefix:$numericTmdbId"]?.let { return@withContext it }
-        enrichedCache["$altPrefix:$numericTmdbId"]?.let { return@withContext it }
         if (cleanBase.startsWith("tt")) {
             enrichedCache["$endpointPrefix:$cleanBase"]?.let { return@withContext it }
-            enrichedCache["$altPrefix:$cleanBase"]?.let { return@withContext it }
         }
         if (inputMalId != null) {
             enrichedCache["$endpointPrefix:mal:$inputMalId"]?.let { return@withContext it }
-            enrichedCache["$altPrefix:mal:$inputMalId"]?.let { return@withContext it }
         }
         if (inputAnilistId != null) {
             enrichedCache["$endpointPrefix:anilist:$inputAnilistId"]?.let { return@withContext it }
-            enrichedCache["$altPrefix:anilist:$inputAnilistId"]?.let { return@withContext it }
         }
 
         val nowMs = System.currentTimeMillis()
-        val diskHit = readDiskEnrichedSnapshot(endpointPrefix, numericTmdbId, nowMs)?.let { endpointPrefix to it }
-            ?: readDiskEnrichedSnapshot(altPrefix, numericTmdbId, nowMs)?.let { altPrefix to it }
+        val diskHit = readDiskEnrichedSnapshot(endpointPrefix, numericTmdbId, nowMs)
         if (diskHit != null) {
-            val (hitEndpoint, meta) = diskHit
-            hydrateMemoryFromEnriched(endpointPrefix, hitEndpoint, numericTmdbId, cleanBase, meta)
-            return@withContext meta
+            hydrateMemoryFromEnriched(endpointPrefix, numericTmdbId, cleanBase, diskHit)
+            return@withContext diskHit
         }
 
         coalesceInFlight("details:$endpointPrefix:$numericTmdbId") {
             enrichedCache["$endpointPrefix:$numericTmdbId"]?.let { return@coalesceInFlight it }
-            enrichedCache["$altPrefix:$numericTmdbId"]?.let { return@coalesceInFlight it }
             if (isQuotaLimited() && isVaultUrl(BASE_URL)) return@coalesceInFlight null
 
             var lastFailedUrl: String? = null
@@ -2293,7 +2292,12 @@ object TmdbBridge {
                             activeUrl = altUrl
                             statusCode = altStatus
                             body = altBody
-                        } else if (altStatus != 404) {
+                        } else if (altStatus == 404) {
+                            lastFailedUrl = altUrl
+                            lastFailedStatus = altStatus
+                            lastFailedBody = altBody
+                            break
+                        } else {
                             activeUrl = altUrl
                             statusCode = altStatus
                             body = altBody
@@ -2311,11 +2315,20 @@ object TmdbBridge {
                         continue
                     }
 
+                val effectiveIsTv = (endpoint == "tv")
                 cacheTmdbDetailsJson(endpoint, numericTmdbId, body)
                 runCatching {
+                    val activeRegion = Locale.getDefault().country.uppercase(Locale.US).takeIf { it.length == 2 }
+                        ?: com.euthopiar.core.addons.CatalogMetadataMediator.activeRegionCode
                     TmdbMediaExtrasClient.seedBrandingFromDetailsJson(
                         tmdbId = numericTmdbId,
-                        isTv = endpoint == "tv",
+                        isTv = effectiveIsTv,
+                        payload = body,
+                        region = activeRegion
+                    )
+                    TmdbMediaExtrasClient.seedRecommendationsFromDetailsJson(
+                        tmdbId = numericTmdbId,
+                        isTv = effectiveIsTv,
                         payload = body
                     )
                 }
@@ -2367,7 +2380,7 @@ object TmdbBridge {
                     ?: (if (cleanInputId.startsWith("tt")) cleanInputId else null)
 
                 if (!resolvedImdbId.isNullOrBlank()) {
-                    recordIdMapping(numericTmdbId, resolvedImdbId, isTv)
+                    recordIdMapping(numericTmdbId, resolvedImdbId, effectiveIsTv)
                 }
 
                 // Language and Origin Country (for Anime detection)
@@ -2376,7 +2389,7 @@ object TmdbBridge {
 
                 // Content Rating (US certification)
                 var contentRating: String? = null
-                if (isTv) {
+                if (effectiveIsTv) {
                     val crResults = root["content_ratings"]?.jsonObject?.get("results")?.jsonArray
                     contentRating = crResults?.firstOrNull {
                         it.jsonObject["iso_3166_1"]?.jsonPrimitive?.contentOrNull == "US"
@@ -2415,7 +2428,7 @@ object TmdbBridge {
                         cObj["name"]?.jsonPrimitive?.contentOrNull?.let { directorsList.add(it) }
                     }
                 }
-                if (isTv && directorsList.isEmpty()) {
+                if (effectiveIsTv && directorsList.isEmpty()) {
                     root["created_by"]?.jsonArray?.forEach { crElem ->
                         crElem.jsonObject["name"]?.jsonPrimitive?.contentOrNull?.let { directorsList.add(it) }
                     }
@@ -2432,7 +2445,7 @@ object TmdbBridge {
                 val seasonYears = mutableMapOf<Int, Int>()
                 val seasonNames = mutableMapOf<Int, String>()
                 var latestSeasonYear: Int? = null
-                if (isTv) {
+                if (effectiveIsTv) {
                     val seasonsArr = root["seasons"]?.jsonArray
                     if (seasonsArr != null) {
                         for (sElem in seasonsArr) {
@@ -2575,39 +2588,27 @@ object TmdbBridge {
                     }
                 }
 
-                // Recommendations
-                val recsList = mutableListOf<MediaItem>()
-                val recsArr = root["recommendations"]?.jsonObject?.get("results")?.jsonArray
-                recsArr?.take(12)?.forEach { rElem ->
-                    val rObj = rElem.jsonObject
-                    val rId = rObj["id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                    val rTitle = rObj["title"]?.jsonPrimitive?.contentOrNull
-                        ?: rObj["name"]?.jsonPrimitive?.contentOrNull
-                        ?: return@forEach
-                    val rPoster = rObj["poster_path"]?.jsonPrimitive?.contentOrNull?.let { "https://image.tmdb.org/t/p/w780$it" }
-                    val rBackdrop = rObj["backdrop_path"]?.jsonPrimitive?.contentOrNull?.let { "https://image.tmdb.org/t/p/w1280$it" } ?: rPoster
-                    val rDate = rObj["release_date"]?.jsonPrimitive?.contentOrNull
-                        ?: rObj["first_air_date"]?.jsonPrimitive?.contentOrNull
-                    val rYear = rDate?.take(4)?.toIntOrNull()
-                    val rType = if (isTv) MediaType.TV_SERIES else MediaType.MOVIE
+                // Anime detection (reused for recommendation separation and anime metadata bridge)
+                val isContentAnime = genres.any { it.equals("Animation", ignoreCase = true) || it.equals("Anime", ignoreCase = true) } &&
+                        (origLang?.equals("ja", ignoreCase = true) == true || originCountry.contains("JP")) ||
+                        cleanInputId.startsWith("mal:", ignoreCase = true) ||
+                        cleanInputId.startsWith("anilist:", ignoreCase = true) ||
+                        cleanInputId.startsWith("jikan:", ignoreCase = true) ||
+                        preResolvedAniZip != null
 
-                    val rStatus = resolveReleaseStatus(rId, isTv, rDate, null)
-                    recsList.add(
-                        MediaItem(
-                            id = rId,
-                            title = rTitle,
-                            url = "tmdb://$rId",
-                            posterUrl = rPoster,
-                            backdropUrl = rBackdrop,
-                            type = rType,
-                            year = rYear,
-                            rating = rObj["vote_average"]?.jsonPrimitive?.doubleOrNull?.let { String.format(Locale.US, "%.1f", it) },
-                            provider = providerName,
-                            releaseDate = rDate,
-                            releaseStatus = rStatus
-                        )
-                    )
-                }
+                // Recommendations (filtered, type/anime-isolated, and genre-similarity ranked)
+                val recsArr = root["recommendations"]?.jsonObject?.get("results")?.jsonArray
+                val recsList = parseAndRankRecommendations(
+                    recsArr = recsArr,
+                    sourceTmdbId = numericTmdbId,
+                    sourceTitle = title,
+                    sourceGenres = genres,
+                    sourceYear = year,
+                    sourceIsTv = effectiveIsTv,
+                    sourceIsAnime = isContentAnime,
+                    providerName = providerName,
+                    limit = 12
+                )
 
                 // Resolve Clear Logo (instant parse from appended images payload)
                 val appendedLogos = root["images"]?.jsonObject?.get("logos")?.jsonArray
@@ -2639,13 +2640,6 @@ object TmdbBridge {
                 logoCache[numericTmdbId] = logoUrl ?: NO_LOGO_SENTINEL
 
                 // Anime Metadata Bridge Enrichment (AniZip + AniList GraphQL + Jikan)
-                val isContentAnime = genres.any { it.equals("Animation", ignoreCase = true) || it.equals("Anime", ignoreCase = true) } &&
-                        (origLang?.equals("ja", ignoreCase = true) == true || originCountry.contains("JP")) ||
-                        cleanInputId.startsWith("mal:", ignoreCase = true) ||
-                        cleanInputId.startsWith("anilist:", ignoreCase = true) ||
-                        cleanInputId.startsWith("jikan:", ignoreCase = true) ||
-                        preResolvedAniZip != null
-
                 var malId: Int? = inputMalId
                 var anilistId: Int? = inputAnilistId
                 var romajiTitle: String? = null
@@ -2747,24 +2741,19 @@ object TmdbBridge {
                     seasonSpecificTitles = seasonSpecificMap.mapValues { it.value.distinct() }
                 )
                 enrichedCache["$endpoint:$numericTmdbId"] = enriched
-                enrichedCache["$endpointPrefix:$numericTmdbId"] = enriched
                 if (cleanBase.startsWith("tt")) {
                     enrichedCache["$endpoint:$cleanBase"] = enriched
-                    enrichedCache["$endpointPrefix:$cleanBase"] = enriched
                 }
                 if (!resolvedImdbId.isNullOrBlank()) {
                     enrichedCache["$endpoint:$resolvedImdbId"] = enriched
-                    enrichedCache["$endpointPrefix:$resolvedImdbId"] = enriched
                 }
                 val finalMal = malId ?: inputMalId
                 if (finalMal != null) {
                     enrichedCache["$endpoint:mal:$finalMal"] = enriched
-                    enrichedCache["$endpointPrefix:mal:$finalMal"] = enriched
                 }
                 val finalAl = anilistId ?: inputAnilistId
                 if (finalAl != null) {
                     enrichedCache["$endpoint:anilist:$finalAl"] = enriched
-                    enrichedCache["$endpointPrefix:anilist:$finalAl"] = enriched
                 }
                 writeDiskEnrichedSnapshot(endpoint, numericTmdbId, enriched)
                 if (!logoUrl.isNullOrBlank()) {
@@ -2846,8 +2835,10 @@ object TmdbBridge {
                                     lastFailedUrl = url
                                     lastFailedStatus = statusCode
                                     lastFailedBody = body
-                                    if (isHardQuotaError(url, statusCode, body)) {
-                                        inspectResponseForQuotaLimit(url, statusCode, body)
+                                    if (statusCode == 404 || isHardQuotaError(url, statusCode, body)) {
+                                        if (isHardQuotaError(url, statusCode, body)) {
+                                            inspectResponseForQuotaLimit(url, statusCode, body)
+                                        }
                                         break
                                     }
                                     if (attempt < 3) delay(200L * attempt)
@@ -2975,6 +2966,9 @@ object TmdbBridge {
                     val vote = obj["vote_average"]?.jsonPrimitive?.doubleOrNull
 
                     val relStatus = resolveReleaseStatus(id, isTv, dateStr, feedForcedStatus)
+                    val gIds = (obj["genre_ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: emptyList()
+                    val itemGenres = RecommendationMatcher.resolveTmdbGenreNames(gIds)
+                    val cachedLogoUrl = getCachedLogo(id, isTv)
                     items.add(
                         MediaItem(
                             id = id,
@@ -2982,11 +2976,13 @@ object TmdbBridge {
                             url = "tmdb://$id",
                             posterUrl = posterUrl,
                             backdropUrl = backdropUrl,
+                            logoUrl = cachedLogoUrl,
                             type = resolvedType,
                             year = year,
                             rating = vote?.let { String.format(Locale.US, "%.1f", it) },
                             quality = "1080p",
                             provider = providerName,
+                            genres = itemGenres,
                             releaseDate = dateStr,
                             releaseStatus = relStatus
                         )
@@ -3671,6 +3667,8 @@ object TmdbBridge {
                     val vote = obj["vote_average"]?.jsonPrimitive?.doubleOrNull
 
                     val relStatus = resolveReleaseStatus(id, isTv, dateStr, null)
+                    val gIds = (obj["genre_ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: emptyList()
+                    val itemGenres = RecommendationMatcher.resolveTmdbGenreNames(gIds)
                     items.add(
                         MediaItem(
                             id = id,
@@ -3683,6 +3681,7 @@ object TmdbBridge {
                             rating = vote?.let { String.format(Locale.US, "%.1f", it) },
                             quality = "1080p",
                             provider = "tmdb",
+                            genres = itemGenres,
                             releaseDate = dateStr,
                             releaseStatus = relStatus
                         )
@@ -3698,6 +3697,131 @@ object TmdbBridge {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    internal fun parseAndRankRecommendations(
+        recsArr: JsonArray?,
+        sourceTmdbId: String,
+        sourceTitle: String,
+        sourceGenres: List<String>,
+        sourceYear: Int?,
+        sourceIsTv: Boolean,
+        sourceIsAnime: Boolean,
+        providerName: String,
+        limit: Int = 12
+    ): List<MediaItem> {
+        if (recsArr == null || recsArr.isEmpty() || limit <= 0) return emptyList()
+
+        val sourceType = when {
+            sourceIsTv && sourceIsAnime -> MediaType.ANIME
+            sourceIsTv -> MediaType.TV_SERIES
+            else -> MediaType.MOVIE
+        }
+
+        val primaryCandidates = ArrayList<RecommendationMatcher.RankedCandidate>(recsArr.size)
+        val lowVoteCandidates = ArrayList<RecommendationMatcher.RankedCandidate>(4)
+
+        recsArr.forEachIndexed { index, rElem ->
+            val rObj = (rElem as? JsonObject) ?: return@forEachIndexed
+            if ((rObj["adult"] as? JsonPrimitive)?.booleanOrNull == true) return@forEachIndexed
+
+            val rId = (rObj["id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                ?: return@forEachIndexed
+            val rTitle = ((rObj["title"] as? JsonPrimitive)?.contentOrNull
+                ?: (rObj["name"] as? JsonPrimitive)?.contentOrNull)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: return@forEachIndexed
+
+            val voteCount = (rObj["vote_count"] as? JsonPrimitive)?.intOrNull
+            if (voteCount == 0) return@forEachIndexed
+            val isLowVote = voteCount != null && voteCount in 1..4
+
+            val rMediaTypeStr = (rObj["media_type"] as? JsonPrimitive)?.contentOrNull?.lowercase(Locale.US)
+            val rIsTv = when (rMediaTypeStr) {
+                "tv" -> true
+                "movie" -> false
+                "person" -> return@forEachIndexed
+                else -> when {
+                    rObj.containsKey("first_air_date") || (rObj.containsKey("name") && !rObj.containsKey("title")) -> true
+                    rObj.containsKey("release_date") || (rObj.containsKey("title") && !rObj.containsKey("name")) -> false
+                    else -> sourceIsTv
+                }
+            }
+
+            val rGenreIds = (rObj["genre_ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: emptyList()
+            val rGenres = RecommendationMatcher.resolveTmdbGenreNames(rGenreIds)
+            val rOrigLang = (rObj["original_language"] as? JsonPrimitive)?.contentOrNull
+            val rOriginCountry = (rObj["origin_country"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+            val rIsAnime = RecommendationMatcher.isAnimeSignal(rGenres, rOrigLang, rOriginCountry)
+            val rType = when {
+                rIsTv && rIsAnime -> MediaType.ANIME
+                rIsTv -> MediaType.TV_SERIES
+                else -> MediaType.MOVIE
+            }
+
+            val rPoster = (rObj["poster_path"] as? JsonPrimitive)?.contentOrNull?.let { "https://image.tmdb.org/t/p/w780$it" }
+            val rBackdrop = (rObj["backdrop_path"] as? JsonPrimitive)?.contentOrNull?.let { "https://image.tmdb.org/t/p/w1280$it" } ?: rPoster
+            val rDate = (rObj["release_date"] as? JsonPrimitive)?.contentOrNull
+                ?: (rObj["first_air_date"] as? JsonPrimitive)?.contentOrNull
+            val rYear = rDate?.take(4)?.toIntOrNull()
+            val rStatus = resolveReleaseStatus(rId, rIsTv, rDate, null)
+            val rRating = (rObj["vote_average"] as? JsonPrimitive)?.doubleOrNull
+                ?.takeIf { it > 0.0 }
+                ?.let { String.format(Locale.US, "%.1f", it) }
+
+            val candidate = RecommendationMatcher.RankedCandidate(
+                item = MediaItem(
+                    id = rId,
+                    title = rTitle,
+                    url = "tmdb://$rId",
+                    posterUrl = rPoster,
+                    backdropUrl = rBackdrop,
+                    type = rType,
+                    year = rYear,
+                    rating = rRating,
+                    provider = providerName,
+                    genres = rGenres,
+                    releaseDate = rDate,
+                    releaseStatus = rStatus
+                ),
+                originalLanguage = rOrigLang,
+                originCountry = rOriginCountry,
+                originalIndex = index
+            )
+            if (isLowVote) {
+                lowVoteCandidates.add(candidate)
+            } else {
+                primaryCandidates.add(candidate)
+            }
+        }
+
+        val rankedPrimary = RecommendationMatcher.rankCandidates(
+            sourceId = sourceTmdbId,
+            sourceTitle = sourceTitle,
+            sourceType = sourceType,
+            sourceGenres = sourceGenres,
+            sourceYear = sourceYear,
+            sourceIsAnimeOverride = sourceIsAnime,
+            candidates = primaryCandidates,
+            limit = limit,
+            allowZeroOverlapWhenSourceEmpty = true
+        )
+        if (rankedPrimary.isNotEmpty() || lowVoteCandidates.isEmpty()) {
+            return rankedPrimary
+        }
+
+        return RecommendationMatcher.rankCandidates(
+            sourceId = sourceTmdbId,
+            sourceTitle = sourceTitle,
+            sourceType = sourceType,
+            sourceGenres = sourceGenres,
+            sourceYear = sourceYear,
+            sourceIsAnimeOverride = sourceIsAnime,
+            candidates = lowVoteCandidates,
+            limit = limit,
+            allowZeroOverlapWhenSourceEmpty = true
+        )
     }
 
     /**
@@ -3718,84 +3842,7 @@ object TmdbBridge {
         imdbId: String?,
         title: String,
         year: Int?
-    ): Pair<String?, String?> = withContext(Dispatchers.IO) {
-        var imdbScore: String? = null
-        var rtScore: String? = null
-
-        // 1. Try OMDB API if imdbId is available
-        if (!imdbId.isNullOrBlank() && imdbId.startsWith("tt")) {
-            val omdbKeys = listOf("b97036f5", "trilogy", "e88f57dc", "562e0867")
-            for (key in omdbKeys) {
-                try {
-                    val req = Request.Builder()
-                        .url("https://www.omdbapi.com/?i=$imdbId&apikey=$key")
-                        .header("User-Agent", DEFAULT_USER_AGENT)
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.isSuccessful) {
-                            val body = resp.body?.string().orEmpty()
-                            if (body.contains("\"Response\":\"True\"")) {
-                                val json = JSONObject(body)
-                                val imdbVal = json.optString("imdbRating").takeIf { it != "N/A" && it.isNotBlank() }
-                                if (imdbVal != null) imdbScore = imdbVal
-
-                                val ratingsArr = json.optJSONArray("Ratings")
-                                if (ratingsArr != null) {
-                                    for (i in 0 until ratingsArr.length()) {
-                                        val r = ratingsArr.getJSONObject(i)
-                                        if (r.optString("Source").contains("Rotten Tomatoes", ignoreCase = true)) {
-                                            val rtVal = r.optString("Value").takeIf { it.isNotBlank() }
-                                            if (rtVal != null && rtScore == null) rtScore = rtVal
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (imdbScore != null && rtScore != null) break
-                } catch (_: Exception) {}
-            }
-        }
-
-        // 2. If Rotten Tomatoes score is still null, try Rotten Tomatoes search API
-        if (rtScore == null) {
-            try {
-                val encodedTitle = URLEncoder.encode(title, "UTF-8")
-                val req = Request.Builder()
-                    .url("https://www.rottentomatoes.com/napi/search/all?query=$encodedTitle")
-                    .header("User-Agent", DEFAULT_USER_AGENT)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val body = resp.body?.string().orEmpty()
-                        val json = JSONObject(body)
-                        val movies = json.optJSONArray("movies") ?: json.optJSONArray("tvSeries")
-                        if (movies != null && movies.length() > 0) {
-                            for (i in 0 until movies.length()) {
-                                val m = movies.getJSONObject(i)
-                                val score = m.optJSONObject("tomatometerScore")?.optInt("score", -1) ?: -1
-                                if (score > 0) {
-                                    rtScore = "$score%"
-                                    break
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        // 3. Fallback: derive RT score if IMDb score is present
-        if (rtScore == null && imdbScore != null) {
-            val scoreVal = imdbScore.toDoubleOrNull()
-            if (scoreVal != null && scoreVal > 0.0) {
-                val pct = ((scoreVal * 10.0) + 2.0).coerceIn(42.0, 98.0).toInt()
-                rtScore = "$pct%"
-            }
-        }
-
-        Pair(imdbScore, rtScore)
-    }
+    ): Pair<String?, String?> = Pair(null, null)
 
     /**
      * Sanitizes navigation slugs to prevent Jetpack Compose Navigation crashes.

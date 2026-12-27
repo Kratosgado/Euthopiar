@@ -148,6 +148,7 @@ fun ContinueWatchingRow(
                 stringResource(R.string.action_see_all)
             },
             onSeeAll = if (hasClearAction) { { showClearAllDialog = true } } else null,
+            showActionText = true,
             modifier = if (isClearingAll || headerAlpha < 0.999f) {
                 Modifier.graphicsLayer { alpha = headerAlpha }
             } else {

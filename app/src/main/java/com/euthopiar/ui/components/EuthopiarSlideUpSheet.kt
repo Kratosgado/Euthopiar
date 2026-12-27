@@ -1,6 +1,8 @@
 package com.euthopiar.ui.components
 
 import android.os.Build
+import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -25,9 +27,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +48,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
@@ -229,6 +235,8 @@ fun EuthopiarSlideUpSheet(
     }
 
     val rawDragAccumulator = remember { mutableFloatStateOf(0f) }
+    val dragStartOffsetPx = remember { mutableFloatStateOf(0f) }
+    val dragStartTimeMs = remember { mutableLongStateOf(0L) }
     val applyDragDelta: (Float) -> Float = { deltaY ->
         if (isDismissing) {
             0f
@@ -343,6 +351,7 @@ fun EuthopiarSlideUpSheet(
                         }
                     }
                     .clickable(
+                        enabled = !isDismissing,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { requestDismiss(0f) { currentOnDismiss() } }
@@ -379,6 +388,7 @@ fun EuthopiarSlideUpSheet(
                     )
                     .nestedScroll(nestedScrollConnection)
                     .clickable(
+                        enabled = !isDismissing,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {} // Consume taps inside sheet body
@@ -395,10 +405,28 @@ fun EuthopiarSlideUpSheet(
                                 orientation = Orientation.Vertical,
                                 onDragStarted = {
                                     rawDragAccumulator.floatValue = dragOffsetPx.value
+                                    dragStartOffsetPx.floatValue = dragOffsetPx.value
+                                    dragStartTimeMs.longValue = SystemClock.elapsedRealtime()
                                 },
                                 onDragStopped = { velocity ->
+                                    val elapsedSec = ((SystemClock.elapsedRealtime() - dragStartTimeMs.longValue) / 1000f)
+                                        .coerceAtLeast(0.016f)
+                                    val currentRaw = rawDragAccumulator.floatValue
+                                    val avgVelocity = (currentRaw - dragStartOffsetPx.floatValue) / elapsedSec
+                                    // Only infer flick velocity on very short forward gestures so intentional pauses/reversals never dismiss
+                                    val resolvedVelocity = if (
+                                        elapsedSec < 0.25f &&
+                                        velocity >= 0f &&
+                                        kotlin.math.abs(velocity) < 50f &&
+                                        currentRaw > 0f &&
+                                        avgVelocity > 0f
+                                    ) {
+                                        avgVelocity
+                                    } else {
+                                        velocity
+                                    }
                                     rawDragAccumulator.floatValue = 0f
-                                    settleDrag(velocity)
+                                    settleDrag(resolvedVelocity)
                                 }
                             )
                             .semantics(mergeDescendants = true) {
@@ -433,6 +461,24 @@ fun EuthopiarSlideUpSheet(
             )
         ) {
             IsolateSeparateWindowOverlayLocals {
+                val sheetView = LocalView.current
+                // Immediately pass touches through to the underlying screen once dismiss begins
+                DisposableEffect(sheetView, isDismissing) {
+                    val window = (sheetView.parent as? DialogWindowProvider)?.window
+                        ?: generateSequence(sheetView.parent) { it.parent }
+                            .filterIsInstance<DialogWindowProvider>()
+                            .firstOrNull()?.window
+                    if (window != null) {
+                        if (isDismissing) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+                        }
+                    }
+                    onDispose {
+                        window?.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+                    }
+                }
                 ApplyWindowBlurEffect(
                     enabled = effectiveBlur && !isOverVideo,
                     blurRadiusPx = EuthopiarDialogTokens.DefaultWindowBlurPx,

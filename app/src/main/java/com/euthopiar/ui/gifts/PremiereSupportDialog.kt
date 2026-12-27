@@ -13,10 +13,13 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,12 +37,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -54,7 +59,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.QrCode2
@@ -73,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -153,9 +161,14 @@ private val OkGreen = Color(0xFF34C759)
 private val OkSoft = Color(0xFF34C759).copy(alpha = 0.15f)
 private val OkLine = Color(0xFF34C759).copy(alpha = 0.34f)
 private val WarnAmber = Color(0xFFE5A93C)
-private val KofiCoral = Color(0xFFF57394)
-private val PatreonOrange = Color(0xFFFF424D)
-private val GithubDark = Color(0xFF161B22).copy(alpha = 0.90f)
+private val KofiCoral = Color(0xFFCC3654)      // 4.97:1 contrast with #FFFFFF
+private val PatreonOrange = Color(0xFFC93B22)  // 5.08:1 contrast with #FFFFFF
+private val GithubDark = Color(0xFF1A1F2B)     // 16.47:1 contrast with #FFFFFF
+private val GithubHeartPink = Color(0xFFF472B6)
+private val TonBlue = Color(0xFF0070B8)        // 5.24:1 contrast with #FFFFFF
+private val TonCardBlue = Color(0xFF0070B8)
+
+private enum class QrOverlayTab { KOFI, GRAM }
 
 private val PreviewSceneKeys = listOf(
     "pixel.alpine_station",
@@ -271,7 +284,9 @@ fun PremiereSupportOverlayContent(
     var selectedOneTimeIndex by remember { mutableIntStateOf(1) } // Default: $10+ Supporter Plus
     var selectedMonthlyIndex by remember { mutableIntStateOf(0) } // Default: $5/mo Member
     var qrExpanded by remember { mutableStateOf(false) }
+    var activeQrTab by remember { mutableStateOf(QrOverlayTab.KOFI) }
     var copiedEmail by remember { mutableStateOf(false) }
+    var copiedGramAddress by remember { mutableStateOf(false) }
     var flowState by remember { mutableStateOf<DonationFlowState>(DonationFlowState.Selecting) }
     var awaitingExternalReturn by remember { mutableStateOf(false) }
     var pollCheckIndex by remember { mutableIntStateOf(0) }
@@ -288,6 +303,13 @@ fun PremiereSupportOverlayContent(
         if (copiedEmail) {
             delay(1600L)
             copiedEmail = false
+        }
+    }
+
+    LaunchedEffect(copiedGramAddress) {
+        if (copiedGramAddress) {
+            delay(1600L)
+            copiedGramAddress = false
         }
     }
 
@@ -392,11 +414,13 @@ fun PremiereSupportOverlayContent(
     }
 
     BackHandler {
-        if (flowState is DonationFlowState.Selecting) {
-            onDismiss()
-        } else {
-            awaitingExternalReturn = false
-            flowState = DonationFlowState.Selecting
+        when {
+            flowState is DonationFlowState.Selecting && qrExpanded -> qrExpanded = false
+            flowState is DonationFlowState.Selecting -> onDismiss()
+            else -> {
+                awaitingExternalReturn = false
+                flowState = DonationFlowState.Selecting
+            }
         }
     }
 
@@ -491,12 +515,53 @@ fun PremiereSupportOverlayContent(
                             selectedMonthlyIndex = selectedMonthlyIndex,
                             onSelectMonthlyTier = { selectedMonthlyIndex = it },
                             providers = providers,
-                            onProviderClick = { provider -> startCheckout(provider, true) },
+                            onProviderClick = { provider ->
+                                if (!provider.supportsAutoVerify && provider.id.equals("gram", ignoreCase = true)) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    activeQrTab = QrOverlayTab.GRAM
+                                    qrExpanded = true
+                                } else {
+                                    startCheckout(provider, true)
+                                }
+                            },
                             qrExpanded = qrExpanded,
+                            activeQrTab = activeQrTab,
+                            onSelectQrTab = { activeQrTab = it },
                             onToggleQr = { qrExpanded = !qrExpanded },
+                            onDismissQr = { qrExpanded = false },
                             onQrPaidClick = {
-                                val first = providers.firstOrNull() ?: SupporterConfig.activeDefaultProviders().first()
-                                startCheckout(first, false)
+                                val kofi = providers.firstOrNull { it.id.equals("kofi", ignoreCase = true) }
+                                    ?: providers.firstOrNull { it.supportsAutoVerify }
+                                    ?: SupporterConfig.activeDefaultProviders().first()
+                                qrExpanded = false
+                                startCheckout(kofi, false)
+                            },
+                            copiedGramAddress = copiedGramAddress,
+                            onCopyGramAddress = {
+                                runCatching {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("Euthopiar GRAM / TON Address", SupporterConfig.GRAM_TON_ADDRESS),
+                                    )
+                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    copiedGramAddress = true
+                                    notifyMessage("Address copied")
+                                }.onFailure {
+                                    notifyMessage("Unable to copy address")
+                                }
+                            },
+                            onOpenGramWallet = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                val gramUrl = providers.firstOrNull { it.id.equals("gram", ignoreCase = true) }?.url
+                                    ?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                                    ?: SupporterConfig.GRAM_TON_URL
+                                openSupportUrlWithClipboardFallback(
+                                    context = context,
+                                    url = gramUrl,
+                                    clipboardLabel = "GRAM / TON",
+                                    onMessage = notifyMessage,
+                                )
+                                onProviderOpened?.invoke()
                             },
                             userEmail = resolvedEmail,
                             copiedEmail = copiedEmail,
@@ -685,8 +750,14 @@ private fun SelectingStateContent(
     providers: List<SupportProviderSpec>,
     onProviderClick: (SupportProviderSpec) -> Unit,
     qrExpanded: Boolean,
+    activeQrTab: QrOverlayTab,
+    onSelectQrTab: (QrOverlayTab) -> Unit,
     onToggleQr: () -> Unit,
+    onDismissQr: () -> Unit,
     onQrPaidClick: () -> Unit,
+    copiedGramAddress: Boolean,
+    onCopyGramAddress: () -> Unit,
+    onOpenGramWallet: () -> Unit,
     userEmail: String?,
     copiedEmail: Boolean,
     onCopyEmail: () -> Unit,
@@ -898,211 +969,202 @@ private fun SelectingStateContent(
             )
         }
 
-        // 3. Scrollable Middle Area (Tier selector + Perforation + Providers + QR drawer)
+        // 3. Body Stage + Animated QR Overlay Layer (never buried below the scroll fold!)
         Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(EuthopiarColors.HairlineDividerSubtle))
-        Column(
+        val bodyScale by animateFloatAsState(
+            targetValue = if (qrExpanded && !reduceMotion) 0.965f else 1f,
+            animationSpec = if (reduceMotion) snap() else tween(220, easing = PremiereEase),
+            label = "supportBodyScale",
+        )
+        val bodyAlpha by animateFloatAsState(
+            targetValue = if (qrExpanded) 0.30f else 1f,
+            animationSpec = tween(if (qrExpanded) 220 else 160, easing = PremiereEase),
+            label = "supportBodyAlpha",
+        )
+
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxWidth(),
         ) {
-            // One-time / Monthly concentric Pill segmented control (48dp touch, zero relayout offset!)
-            val billingOptions = remember {
-                listOf(
-                    com.euthopiar.ui.components.EuthopiarSegmentOption(value = false, label = "One-time"),
-                    com.euthopiar.ui.components.EuthopiarSegmentOption(value = true, label = "Monthly"),
-                )
-            }
-            com.euthopiar.ui.components.EuthopiarSegmentedControl(
-                options = billingOptions,
-                selectedValue = isMonthly,
-                onSelect = onSelectMonthly,
-                shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
-                size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
-                equalWidth = true,
-                selectionRole = Role.Tab,
-            )
-
-            // Tier selector (pure white + depth shadow on active selection)
-            if (!isMonthly) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OneTimeTiers.forEachIndexed { idx, tier ->
-                        val active = idx == selectedOneTimeIndex
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(if (active) Modifier.whiteFocusElevation(ControlShape, 8.dp) else Modifier)
-                                .clip(ControlShape)
-                                .background(if (active) Color.White else InnerFill)
-                                .border(
-                                    width = if (active) 0.dp else 0.6.dp,
-                                    color = if (active) Color.Transparent else EuthopiarColors.HairlineDivider,
-                                    shape = ControlShape,
-                                )
-                                .pressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                                    role = Role.RadioButton,
-                                    onClickLabel = "${tier.priceLabel} ${tier.title}",
-                                    onClick = { onSelectOneTime(idx) },
-                                )
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = tier.priceLabel,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.5.sp,
-                                        color = if (active) FocusInk else EuthopiarColors.TextWhite96,
-                                    ).tabularNumbers(),
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = tier.title,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                                        fontSize = 11.5.sp,
-                                        color = if (active) FocusInkSecondary else EuthopiarColors.TextWhite54,
-                                    ),
-                                    maxLines = 1,
-                                )
-                            }
-                        }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = bodyScale
+                        scaleY = bodyScale
+                        alpha = bodyAlpha
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MonthlyTiers.forEachIndexed { idx, tier ->
-                        val active = idx == selectedMonthlyIndex
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .then(if (active) Modifier.whiteFocusElevation(ControlShape, 8.dp) else Modifier)
-                                .clip(ControlShape)
-                                .background(if (active) Color.White else InnerFill)
-                                .border(
-                                    width = if (active) 0.dp else 0.6.dp,
-                                    color = if (active) Color.Transparent else EuthopiarColors.HairlineDivider,
-                                    shape = ControlShape,
-                                )
-                                .pressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                                    role = Role.RadioButton,
-                                    onClickLabel = "${tier.priceLabel} ${tier.title}",
-                                    onClick = { onSelectMonthlyTier(idx) },
-                                )
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = tier.priceLabel,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 15.5.sp,
-                                        color = if (active) FocusInk else EuthopiarColors.TextWhite96,
-                                    ).tabularNumbers(),
-                                    maxLines = 1,
-                                )
-                                Text(
-                                    text = tier.title,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                                        fontSize = 11.5.sp,
-                                        color = if (active) FocusInkSecondary else EuthopiarColors.TextWhite54,
-                                    ),
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Internal ticket perforation line inside unified glass body
-            TicketPerforationLine()
-
-            // Dynamic extensible provider list (fetches from /support/config)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                providers.forEach { provider ->
-                    ProviderOptionCard(
-                        provider = provider,
-                        onClick = { onProviderClick(provider) },
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                // One-time / Monthly concentric Pill segmented control (48dp touch, zero relayout offset!)
+                val billingOptions = remember {
+                    listOf(
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(value = false, label = "One-time"),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(value = true, label = "Monthly"),
                     )
                 }
-            }
+                com.euthopiar.ui.components.EuthopiarSegmentedControl(
+                    options = billingOptions,
+                    selectedValue = isMonthly,
+                    onSelect = onSelectMonthly,
+                    shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
+                    size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+                    equalWidth = true,
+                    selectionRole = Role.Tab,
+                )
 
-            // Expandable inline QR drawer with direct verification button
-            AnimatedVisibility(
-                visible = qrExpanded,
-                enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(180, easing = PremiereEase)) + expandVertically(tween(240, easing = PremiereEase)),
-                exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(140, easing = PremiereEase)) + shrinkVertically(tween(200, easing = PremiereEase)),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .border(0.5.dp, EuthopiarColors.HairlineDividerSubtle, ControlShape)
-                        .background(InnerFillDeep, ControlShape)
-                        .padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                // Tier selector (pure white + depth shadow on active selection)
+                if (!isMonthly) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        QrTile(resId = R.drawable.qr_kofi, label = "Ko-fi")
+                        OneTimeTiers.forEachIndexed { idx, tier ->
+                            val active = idx == selectedOneTimeIndex
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (active) Modifier.whiteFocusElevation(ControlShape, 8.dp) else Modifier)
+                                    .clip(ControlShape)
+                                    .background(if (active) Color.White else InnerFill)
+                                    .border(
+                                        width = if (active) 0.dp else 0.6.dp,
+                                        color = if (active) Color.Transparent else EuthopiarColors.HairlineDivider,
+                                        shape = ControlShape,
+                                    )
+                                    .pressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                        role = Role.RadioButton,
+                                        onClickLabel = "${tier.priceLabel} ${tier.title}",
+                                        onClick = { onSelectOneTime(idx) },
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = tier.priceLabel,
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.5.sp,
+                                            color = if (active) FocusInk else EuthopiarColors.TextWhite96,
+                                        ).tabularNumbers(),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = tier.title,
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                            fontSize = 11.5.sp,
+                                            color = if (active) FocusInkSecondary else EuthopiarColors.TextWhite54,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Text(
-                        text = "Scan from another device using your Google email",
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontSize = 11.5.sp,
-                            color = EuthopiarColors.TextWhite54,
-                        ),
-                        textAlign = TextAlign.Center,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(PillShape)
-                            .background(InnerFillHover)
-                            .border(0.6.dp, EuthopiarColors.HairlineBorder, PillShape)
-                            .pressable(
-                                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                                role = Role.Button,
-                                onClickLabel = "I've paid — check now",
-                                onClick = onQrPaidClick,
-                            )
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.Center,
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            text = "I've paid — check now",
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                color = EuthopiarColors.TextWhite96,
-                            ),
-                        )
+                        MonthlyTiers.forEachIndexed { idx, tier ->
+                            val active = idx == selectedMonthlyIndex
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (active) Modifier.whiteFocusElevation(ControlShape, 8.dp) else Modifier)
+                                    .clip(ControlShape)
+                                    .background(if (active) Color.White else InnerFill)
+                                    .border(
+                                        width = if (active) 0.dp else 0.6.dp,
+                                        color = if (active) Color.Transparent else EuthopiarColors.HairlineDivider,
+                                        shape = ControlShape,
+                                    )
+                                    .pressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                        role = Role.RadioButton,
+                                        onClickLabel = "${tier.priceLabel} ${tier.title}",
+                                        onClick = { onSelectMonthlyTier(idx) },
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = tier.priceLabel,
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.5.sp,
+                                            color = if (active) FocusInk else EuthopiarColors.TextWhite96,
+                                        ).tabularNumbers(),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = tier.title,
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                            fontSize = 11.5.sp,
+                                            color = if (active) FocusInkSecondary else EuthopiarColors.TextWhite54,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Internal ticket perforation line inside unified glass body
+                TicketPerforationLine()
+
+                // Dynamic extensible 2-column provider grid (fetches from /support/config)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    providers.chunked(2).forEach { rowProviders ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowProviders.forEach { provider ->
+                                ProviderOptionCard(
+                                    provider = provider,
+                                    onClick = { onProviderClick(provider) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                )
+                            }
+                            if (rowProviders.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
+
+            // Rebuilt in-dialog animated QR overlay above the pinned footer
+            QrOverlayLayer(
+                visible = qrExpanded,
+                activeTab = activeQrTab,
+                onSelectTab = onSelectQrTab,
+                onDismiss = onDismissQr,
+                onQrPaidClick = onQrPaidClick,
+                copiedGramAddress = copiedGramAddress,
+                onCopyGramAddress = onCopyGramAddress,
+                onOpenGramWallet = onOpenGramWallet,
+                reduceMotion = reduceMotion,
+                modifier = Modifier.matchParentSize(),
+            )
         }
 
         // 4. Pinned Footer (Email Copy + Pure White Active QR Toggle)
@@ -1264,50 +1326,74 @@ private fun TicketPerforationLine() {
 private fun ProviderOptionCard(
     provider: SupportProviderSpec,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val styleKey = provider.brandStyle.trim().lowercase()
     val cardBg: Color
-    val primaryInk: Color
-    val metaBg: Color
-    val metaInk: Color
     val cardBorder: Color
-
+    val cardBorderWidth: androidx.compose.ui.unit.Dp
+    val iconTint: Color
+    val isBrandedTile: Boolean
     when (styleKey) {
         "kofi" -> {
             cardBg = KofiCoral
-            primaryInk = Color.White
-            metaBg = Color(0xFF0B0D14).copy(alpha = 0.22f)
-            metaInk = Color.White
-            cardBorder = Color.Transparent
+            cardBorder = Color.White.copy(alpha = 0.12f)
+            cardBorderWidth = 0.6.dp
+            iconTint = Color.White
+            isBrandedTile = true
         }
         "patreon" -> {
             cardBg = PatreonOrange
-            primaryInk = Color.White
-            metaBg = Color(0xFF0B0D14).copy(alpha = 0.22f)
-            metaInk = Color.White
-            cardBorder = Color.Transparent
+            cardBorder = Color.White.copy(alpha = 0.12f)
+            cardBorderWidth = 0.6.dp
+            iconTint = Color.White
+            isBrandedTile = true
         }
         "github" -> {
             cardBg = GithubDark
-            primaryInk = EuthopiarColors.TextWhite96
-            metaBg = Color.White.copy(alpha = 0.08f)
-            metaInk = EuthopiarColors.TextWhite72
-            cardBorder = EuthopiarColors.HairlineBorder
+            cardBorder = Color.White.copy(alpha = 0.16f)
+            cardBorderWidth = 0.7.dp
+            iconTint = GithubHeartPink
+            isBrandedTile = true
+        }
+        "gram", "ton" -> {
+            cardBg = TonCardBlue
+            cardBorder = Color.White.copy(alpha = 0.12f)
+            cardBorderWidth = 0.6.dp
+            iconTint = Color.White
+            isBrandedTile = true
         }
         else -> {
-            cardBg = InnerFillHover
-            primaryInk = EuthopiarColors.TextWhite96
-            metaBg = Color.White.copy(alpha = 0.08f)
-            metaInk = EuthopiarColors.TextWhite72
+            cardBg = InnerFill
             cardBorder = EuthopiarColors.HairlineBorder
+            cardBorderWidth = 0.6.dp
+            iconTint = EuthopiarColors.TextWhite72
+            isBrandedTile = false
+        }
+    }
+    val titleInk = if (isBrandedTile) Color.White else EuthopiarColors.TextWhite96
+    val metaInk = if (isBrandedTile) Color.White.copy(alpha = 0.86f) else EuthopiarColors.TextWhite54
+    val chevronInk = if (isBrandedTile) Color.White.copy(alpha = 0.72f) else EuthopiarColors.TextWhite45
+
+    val displayTitle = when (styleKey) {
+        "github" -> "GitHub"
+        "gram", "ton" -> "GRAM"
+        else -> provider.shortName.ifBlank { provider.name }
+    }
+    val feeTag = remember(provider.id, provider.feeNote, provider.zeroFee) {
+        when {
+            provider.zeroFee -> "0% fee"
+            !provider.feeNote.isNullOrBlank() && provider.feeNote!!.equals("0% tip fee", ignoreCase = true) -> "0% fee"
+            !provider.feeNote.isNullOrBlank() && provider.feeNote!!.equals("0% fees", ignoreCase = true) -> "0% fee"
+            else -> null
         }
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
+            .heightIn(min = 80.dp)
             .adaptiveGlassPressable(
-                liquidSwellScale = 1.015f,
+                liquidSwellScale = 1.012f,
                 frostedScaleDown = EuthopiarMotionTokens.PressScaleCard,
                 role = Role.Button,
                 onClickLabel = provider.name,
@@ -1315,96 +1401,512 @@ private fun ProviderOptionCard(
             )
             .clip(ControlShape)
             .background(cardBg)
+            .border(cardBorderWidth, cardBorder, ControlShape)
             .then(
-                if (cardBorder != Color.Transparent) {
-                    Modifier.border(0.6.dp, cardBorder, ControlShape)
+                if (isBrandedTile) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        val strokePx = 1.dp.toPx()
+                        val y = strokePx * 0.5f
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                0.0f to Color.Transparent,
+                                0.14f to Color.White.copy(alpha = 0.16f),
+                                0.86f to Color.White.copy(alpha = 0.16f),
+                                1.0f to Color.Transparent,
+                            ),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = strokePx,
+                        )
+                    }
                 } else {
                     Modifier
                 }
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+            .padding(horizontal = 11.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.weight(1f),
+            Box(
+                modifier = Modifier.size(18.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                ProviderBrandIcon(brandStyle = styleKey, tint = primaryInk, size = 15.dp)
+                ProviderBrandIcon(brandStyle = styleKey, tint = iconTint, size = 17.dp)
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = provider.name,
+                    text = displayTitle,
                     style = TextStyle(
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = primaryInk,
+                        fontSize = 13.5.sp,
+                        lineHeight = 16.sp,
+                        color = titleInk,
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            if (!provider.feeNote.isNullOrBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(metaBg)
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                ) {
+                if (!feeTag.isNullOrBlank()) {
                     Text(
-                        text = provider.feeNote!!,
+                        text = feeTag,
                         style = TextStyle(
                             fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.Normal,
                             fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
                             color = metaInk,
                         ).tabularNumbers(),
                         maxLines = 1,
                     )
                 }
             }
+            Icon(
+                imageVector = Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = chevronInk,
+                modifier = Modifier.size(14.dp),
+            )
         }
+        Spacer(modifier = Modifier.weight(1f))
         PaymentMethodTagRow(
             methods = provider.paymentMethods,
             brandStyle = styleKey,
+            compact = true,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
 
 @Composable
-private fun QrTile(resId: Int, label: String) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+private fun QrOverlayLayer(
+    visible: Boolean,
+    activeTab: QrOverlayTab,
+    onSelectTab: (QrOverlayTab) -> Unit,
+    onDismiss: () -> Unit,
+    onQrPaidClick: () -> Unit,
+    copiedGramAddress: Boolean,
+    onCopyGramAddress: () -> Unit,
+    onOpenGramWallet: () -> Unit,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val transition = updateTransition(targetState = visible, label = "qrOverlayTransition")
+    val scrimProgress by transition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                tween(220, easing = PremiereEase)
+            } else {
+                tween(160, easing = PremiereEase)
+            }
+        },
+        label = "qrScrimAlpha",
+    ) { shown -> if (shown) 1f else 0f }
+
+    val cardAlpha by transition.animateFloat(
+        transitionSpec = {
+            if (targetState) {
+                tween(190, easing = PremiereEase)
+            } else {
+                tween(160, easing = PremiereEase)
+            }
+        },
+        label = "qrCardAlpha",
+    ) { shown -> if (shown) 1f else 0f }
+
+    val cardScale by transition.animateFloat(
+        transitionSpec = {
+            when {
+                reduceMotion -> snap()
+                targetState -> spring(dampingRatio = 0.86f, stiffness = 420f)
+                else -> tween(160, easing = PremiereEase)
+            }
+        },
+        label = "qrCardScale",
+    ) { shown ->
+        when {
+            reduceMotion -> 1f
+            shown -> 1f
+            else -> if (transition.currentState) 0.96f else 0.94f
+        }
+    }
+
+    val cardTranslationYPx by transition.animateFloat(
+        transitionSpec = {
+            when {
+                reduceMotion -> snap()
+                targetState -> spring(dampingRatio = 0.86f, stiffness = 420f)
+                else -> tween(160, easing = PremiereEase)
+            }
+        },
+        label = "qrCardOffsetY",
+    ) { shown ->
+        when {
+            reduceMotion -> 0f
+            shown -> 0f
+            else -> with(density) { (if (transition.currentState) 20.dp else 28.dp).toPx() }
+        }
+    }
+
+    if (!visible && cardAlpha <= 0.004f && scrimProgress <= 0.004f) return
+
+    BoxWithConstraints(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
     ) {
+        // Dim scrim (tap outside to dismiss)
         Box(
             modifier = Modifier
-                .size(92.dp)
-                .clip(ControlShape)
-                .background(Color.White)
-                .padding(6.dp),
-            contentAlignment = Alignment.Center,
+                .fillMaxSize()
+                .graphicsLayer { alpha = scrimProgress }
+                .background(Color.Black.copy(alpha = 0.38f))
+                .then(
+                    if (visible) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
+        )
+
+        val qrBoxSize = (maxHeight - 154.dp).coerceIn(112.dp, 148.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .graphicsLayer {
+                    alpha = cardAlpha
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    translationY = cardTranslationYPx
+                }
+                .glassElevationShadow(
+                    cornerRadius = 16.dp,
+                    elevationAlpha = 0.34f,
+                    ambientBlur = 18.dp,
+                    ambientDrop = 8.dp,
+                )
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF0E1118).copy(alpha = 0.94f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Image(
-                painter = painterResource(id = resId),
-                contentDescription = "$label QR code",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(6.dp)),
+            QrTabSwitcher(
+                activeTab = activeTab,
+                onSelectTab = onSelectTab,
+                reduceMotion = reduceMotion,
+            )
+
+            AnimatedContent(
+                targetState = activeTab,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        (fadeIn(tween(190, easing = PremiereEase)) +
+                            scaleIn(initialScale = 0.97f, animationSpec = tween(210, easing = PremiereEase))) togetherWith
+                            (fadeOut(tween(120, easing = PremiereEase)) +
+                                scaleOut(targetScale = 0.97f, animationSpec = tween(120, easing = PremiereEase)))
+                    }
+                },
+                label = "qrOverlayTabContent",
+                modifier = Modifier.fillMaxWidth(),
+            ) { tab ->
+                when (tab) {
+                    QrOverlayTab.KOFI -> Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        QrTile(resId = R.drawable.qr_kofi, label = "Ko-fi", size = qrBoxSize)
+                        Text(
+                            text = "Scan from another device using your Google email",
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.5.sp,
+                                color = EuthopiarColors.TextWhite72,
+                            ),
+                            textAlign = TextAlign.Center,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(36.dp)
+                                .whiteFocusElevation(PillShape, 4.dp)
+                                .clip(PillShape)
+                                .background(Color.White)
+                                .pressable(
+                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Button,
+                                    onClickLabel = "I've paid — check now",
+                                    onClick = onQrPaidClick,
+                                )
+                                .padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "I've paid — check now",
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    color = FocusInk,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    QrOverlayTab.GRAM -> Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        QrTile(resId = R.drawable.qr_gram, label = "GRAM / TON", size = qrBoxSize)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "Add your Gmail or Discord name in the memo",
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 15.sp,
+                                    color = EuthopiarColors.TextWhite72,
+                                ),
+                                textAlign = TextAlign.Center,
+                            )
+                            val addr = SupporterConfig.GRAM_TON_ADDRESS
+                            Text(
+                                text = "${addr.take(6)}…${addr.takeLast(6)}",
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontSize = 10.5.sp,
+                                    color = EuthopiarColors.TextWhite45,
+                                ).tabularNumbers(),
+                                maxLines = 1,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(PillShape)
+                                    .background(if (copiedGramAddress) OkSoft else InnerFillHover)
+                                    .border(
+                                        width = 0.6.dp,
+                                        color = if (copiedGramAddress) OkLine else EuthopiarColors.HairlineBorder,
+                                        shape = PillShape,
+                                    )
+                                    .pressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                        role = Role.Button,
+                                        onClickLabel = "Copy GRAM address",
+                                        onClick = onCopyGramAddress,
+                                    )
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Icon(
+                                    imageVector = if (copiedGramAddress) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                    contentDescription = null,
+                                    tint = if (copiedGramAddress) OkGreen else EuthopiarColors.TextWhite96,
+                                    modifier = Modifier.size(13.5.dp),
+                                )
+                                Text(
+                                    text = if (copiedGramAddress) "Copied" else "Copy address",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = if (copiedGramAddress) OkGreen else EuthopiarColors.TextWhite96,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .whiteFocusElevation(PillShape, 4.dp)
+                                    .clip(PillShape)
+                                    .background(Color.White)
+                                    .pressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                        role = Role.Button,
+                                        onClickLabel = "Open wallet",
+                                        onClick = onOpenGramWallet,
+                                    )
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = FocusInk,
+                                    modifier = Modifier.size(13.5.dp),
+                                )
+                                Text(
+                                    text = "Open wallet",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = FocusInk,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QrTabSwitcher(
+    activeTab: QrOverlayTab,
+    onSelectTab: (QrOverlayTab) -> Unit,
+    reduceMotion: Boolean,
+) {
+    val activeIndex = if (activeTab == QrOverlayTab.KOFI) 0f else 1f
+    val slideFraction by animateFloatAsState(
+        targetValue = activeIndex,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.86f, stiffness = 420f),
+        label = "qrTabSlide",
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(PillShape)
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(0.6.dp, EuthopiarColors.HairlineDivider, PillShape)
+            .padding(3.dp),
+    ) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val segmentWidth = maxWidth / 2f
+        val segmentWidthPx = with(density) { segmentWidth.toPx() }
+        Box(
+            modifier = Modifier
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .graphicsLayer { translationX = segmentWidthPx * slideFraction }
+                .whiteFocusElevation(RoundedCornerShape(6.dp), 4.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.White),
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            QrTabOption(
+                label = "Ko-fi QR",
+                brandStyle = "kofi",
+                selected = activeTab == QrOverlayTab.KOFI,
+                onClick = { onSelectTab(QrOverlayTab.KOFI) },
+                modifier = Modifier.weight(1f),
+            )
+            QrTabOption(
+                label = "GRAM / TON",
+                brandStyle = "gram",
+                selected = activeTab == QrOverlayTab.GRAM,
+                onClick = { onSelectTab(QrOverlayTab.GRAM) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QrTabOption(
+    label: String,
+    brandStyle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val inkColor by animateColorAsState(
+        targetValue = if (selected) FocusInk else EuthopiarColors.TextWhite72,
+        animationSpec = tween(160, easing = PremiereEase),
+        label = "qrTabInk",
+    )
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+    ) {
+        if (brandStyle == "gram") {
+            ProviderBrandIcon(
+                brandStyle = "gram",
+                tint = if (selected) TonCardBlue else EuthopiarColors.TextWhite72,
+                size = 12.5.dp,
             )
         }
         Text(
             text = label,
             style = TextStyle(
                 fontFamily = AppFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.5.sp,
-                color = EuthopiarColors.TextWhite72,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 12.sp,
+                color = inkColor,
             ),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun QrTile(resId: Int, label: String, size: androidx.compose.ui.unit.Dp = 144.dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(ControlShape)
+            .background(Color.White)
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(id = resId),
+            contentDescription = "$label QR code",
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(8.dp)),
         )
     }
 }
@@ -1424,7 +1926,8 @@ private fun VerifyingStateContent(
     val swatchColor = when (provider.brandStyle.lowercase()) {
         "kofi" -> KofiCoral
         "patreon" -> PatreonOrange
-        "github" -> Color(0xFFEA4AAA)
+        "github" -> GithubHeartPink
+        "gram", "ton" -> TonBlue
         else -> Color.White
     }
     val activeStep = when {

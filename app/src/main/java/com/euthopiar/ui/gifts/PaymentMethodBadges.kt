@@ -23,9 +23,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -66,60 +68,88 @@ fun ProviderBrandIcon(
     when (brandStyle.trim().lowercase(Locale.US)) {
         "kofi" -> {
             Canvas(modifier = modifier.size(size)) {
-                val w = this.size.width
-                val h = this.size.height
-                // Cup body
-                drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(w * 0.14f, h * 0.28f),
-                    size = Size(w * 0.56f, h * 0.52f),
-                    cornerRadius = CornerRadius(w * 0.18f, w * 0.18f),
+                val k = minOf(this.size.width, this.size.height) / 24f
+                val ox = (this.size.width - 24f * k) / 2f
+                val oy = (this.size.height - 24f * k) / 2f
+                // Seamless rounded cafe-mug D-handle tucked into the right wall
+                val handle = Path().apply {
+                    moveTo(ox + 15.6f * k, oy + 8.4f * k)
+                    lineTo(ox + 17.6f * k, oy + 8.4f * k)
+                    cubicTo(
+                        ox + 21.4f * k, oy + 8.4f * k,
+                        ox + 21.4f * k, oy + 14.0f * k,
+                        ox + 17.6f * k, oy + 14.0f * k,
+                    )
+                    lineTo(ox + 15.6f * k, oy + 14.0f * k)
+                }
+                drawPath(
+                    path = handle,
+                    color = tint,
+                    style = Stroke(width = 2.0f * k, cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
-                // Cup handle
-                drawArc(
-                    color = Color.White,
-                    startAngle = -80f,
-                    sweepAngle = 160f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.56f, h * 0.34f),
-                    size = Size(w * 0.30f, h * 0.32f),
-                    style = Stroke(width = w * 0.10f, cap = StrokeCap.Round),
-                )
-                // Tiny coral heart inside cup
-                val heart = Path().apply {
-                    moveTo(w * 0.42f, h * 0.67f)
-                    cubicTo(w * 0.24f, h * 0.56f, w * 0.26f, h * 0.41f, w * 0.35f, h * 0.41f)
-                    cubicTo(w * 0.39f, h * 0.41f, w * 0.41f, h * 0.44f, w * 0.42f, h * 0.47f)
-                    cubicTo(w * 0.43f, h * 0.44f, w * 0.45f, h * 0.41f, w * 0.49f, h * 0.41f)
-                    cubicTo(w * 0.58f, h * 0.41f, w * 0.60f, h * 0.56f, w * 0.42f, h * 0.67f)
+                // Cup body with even-odd heart cutout so heart always matches the exact surface behind it
+                val cup = Path().apply {
+                    fillType = PathFillType.EvenOdd
+                    addRoundRect(
+                        RoundRect(
+                            left = ox + 2.0f * k,
+                            top = oy + 5.6f * k,
+                            right = ox + 16.4f * k,
+                            bottom = oy + 18.8f * k,
+                            topLeftCornerRadius = CornerRadius(1.8f * k, 1.8f * k),
+                            topRightCornerRadius = CornerRadius(1.8f * k, 1.8f * k),
+                            bottomRightCornerRadius = CornerRadius(4.2f * k, 4.2f * k),
+                            bottomLeftCornerRadius = CornerRadius(4.2f * k, 4.2f * k),
+                        )
+                    )
+                    moveTo(ox + 9.2f * k, oy + 15.8f * k)
+                    cubicTo(
+                        ox + 5.2f * k, oy + 13.3f * k,
+                        ox + 5.2f * k, oy + 9.5f * k,
+                        ox + 7.45f * k, oy + 9.5f * k,
+                    )
+                    cubicTo(
+                        ox + 8.4f * k, oy + 9.5f * k,
+                        ox + 8.95f * k, oy + 10.1f * k,
+                        ox + 9.2f * k, oy + 10.75f * k,
+                    )
+                    cubicTo(
+                        ox + 9.45f * k, oy + 10.1f * k,
+                        ox + 10.0f * k, oy + 9.5f * k,
+                        ox + 10.95f * k, oy + 9.5f * k,
+                    )
+                    cubicTo(
+                        ox + 13.2f * k, oy + 9.5f * k,
+                        ox + 13.2f * k, oy + 13.3f * k,
+                        ox + 9.2f * k, oy + 15.8f * k,
+                    )
                     close()
                 }
-                drawPath(heart, color = Color(0xFFF57394))
+                drawPath(path = cup, color = tint)
             }
         }
         "patreon" -> {
             Canvas(modifier = modifier.size(size)) {
-                val w = this.size.width
-                val h = this.size.height
-                drawRoundRect(
+                drawPath(
+                    path = buildPatreonWavePath(this.size.width, this.size.height),
                     color = tint,
-                    topLeft = Offset(w * 0.14f, h * 0.14f),
-                    size = Size(w * 0.18f, h * 0.72f),
-                    cornerRadius = CornerRadius(w * 0.04f, w * 0.04f),
-                )
-                drawCircle(
-                    color = tint,
-                    radius = w * 0.25f,
-                    center = Offset(w * 0.63f, h * 0.40f),
                 )
             }
         }
         "github" -> Icon(
             imageVector = Icons.Outlined.Favorite,
             contentDescription = null,
-            tint = Color(0xFFEA4AAA),
+            tint = if (tint == Color.Unspecified) Color(0xFFF472B6) else tint,
             modifier = modifier.size(size),
         )
+        "gram", "ton" -> {
+            Canvas(modifier = modifier.size(size)) {
+                drawPath(
+                    path = buildTonDiamondPath(this.size.width, this.size.height),
+                    color = tint,
+                )
+            }
+        }
         else -> Icon(
             imageVector = Icons.Outlined.OpenInNew,
             contentDescription = null,
@@ -135,6 +165,7 @@ fun PaymentMethodTagRow(
     methods: List<String>,
     brandStyle: String,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     if (methods.isEmpty()) return
 
@@ -153,6 +184,16 @@ fun PaymentMethodTagRow(
             chipInk = Color(0xFF141720)
             chipBorder = Color.Transparent
         }
+        "gram", "ton" -> {
+            chipBg = Color.White.copy(alpha = 0.96f)
+            chipInk = Color(0xFF0A2233)
+            chipBorder = Color.Transparent
+        }
+        "github" -> {
+            chipBg = Color.White.copy(alpha = 0.96f)
+            chipInk = Color(0xFF141720)
+            chipBorder = Color.Transparent
+        }
         else -> {
             chipBg = Color.White.copy(alpha = 0.08f)
             chipInk = Color.White.copy(alpha = 0.92f)
@@ -162,8 +203,8 @@ fun PaymentMethodTagRow(
 
     FlowRow(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
     ) {
         methods.forEach { rawKey ->
             PaymentMethodTagChip(
@@ -171,6 +212,7 @@ fun PaymentMethodTagRow(
                 bgColor = chipBg,
                 inkColor = chipInk,
                 borderColor = chipBorder,
+                compact = compact,
             )
         }
     }
@@ -182,6 +224,7 @@ private fun PaymentMethodTagChip(
     bgColor: Color,
     inkColor: Color,
     borderColor: Color,
+    compact: Boolean = false,
 ) {
     val clean = methodKey.trim().lowercase(Locale.US)
     val label = when (clean) {
@@ -193,6 +236,9 @@ private fun PaymentMethodTagChip(
         "link" -> "Link"
         "upi" -> "UPI"
         "rupay" -> "RuPay"
+        "gram" -> "GRAM"
+        "ton" -> "TON"
+        "usdt" -> "USDT"
         else -> clean.replace('_', ' ').replaceFirstChar { ch ->
             if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
         }
@@ -200,7 +246,7 @@ private fun PaymentMethodTagChip(
 
     Row(
         modifier = Modifier
-            .height(20.dp)
+            .height(if (compact) 18.dp else 20.dp)
             .clip(TagShape)
             .background(bgColor)
             .then(
@@ -210,9 +256,9 @@ private fun PaymentMethodTagChip(
                     Modifier
                 }
             )
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = if (compact) 4.5.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
     ) {
         PaymentMethodMiniMark(methodKey = clean, inkColor = inkColor)
         Text(
@@ -220,8 +266,8 @@ private fun PaymentMethodTagChip(
             style = TextStyle(
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 10.sp,
-                lineHeight = 10.sp,
+                fontSize = if (compact) 9.5.sp else 10.sp,
+                lineHeight = if (compact) 9.5.sp else 10.sp,
                 color = inkColor,
             ),
             maxLines = 1,
@@ -236,6 +282,31 @@ private fun PaymentMethodMiniMark(
     inkColor: Color,
 ) {
     when (methodKey) {
+        "visa" -> {
+            Canvas(modifier = Modifier.size(width = 11.dp, height = 8.dp)) {
+                val w = size.width
+                val h = size.height
+                val wing = Path().apply {
+                    moveTo(w * 0.04f, h * 0.14f)
+                    lineTo(w * 0.30f, h * 0.14f)
+                    lineTo(w * 0.38f, h * 0.42f)
+                    lineTo(w * 0.18f, h * 0.34f)
+                    close()
+                }
+                drawPath(wing, color = Color(0xFFF7B600))
+                val vStroke = Path().apply {
+                    moveTo(w * 0.24f, h * 0.14f)
+                    lineTo(w * 0.47f, h * 0.88f)
+                    lineTo(w * 0.62f, h * 0.88f)
+                    lineTo(w * 0.94f, h * 0.14f)
+                    lineTo(w * 0.77f, h * 0.14f)
+                    lineTo(w * 0.55f, h * 0.69f)
+                    lineTo(w * 0.40f, h * 0.14f)
+                    close()
+                }
+                drawPath(vStroke, color = Color(0xFF1A1F71))
+            }
+        }
         "paypal" -> {
             Canvas(modifier = Modifier.size(width = 8.dp, height = 10.dp)) {
                 val w = size.width
@@ -333,6 +404,146 @@ private fun PaymentMethodMiniMark(
                 drawPath(path, color = inkColor)
             }
         }
+        "gram", "ton" -> {
+            Canvas(modifier = Modifier.size(10.dp)) {
+                drawPath(
+                    path = buildTonDiamondPath(size.width, size.height),
+                    color = Color(0xFF0077BA),
+                )
+            }
+        }
+        "usdt" -> {
+            Canvas(modifier = Modifier.size(9.dp)) {
+                val w = size.width
+                val h = size.height
+                drawCircle(color = Color(0xFF26A17B), radius = size.minDimension * 0.48f)
+                val bar = 1.05.dp.toPx()
+                drawLine(
+                    color = Color.White,
+                    start = Offset(w * 0.25f, h * 0.34f),
+                    end = Offset(w * 0.75f, h * 0.34f),
+                    strokeWidth = bar,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(w * 0.50f, h * 0.34f),
+                    end = Offset(w * 0.50f, h * 0.76f),
+                    strokeWidth = bar,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
         else -> Unit
+    }
+}
+
+/**
+ * Official modern Patreon organic P-wave emblem normalized inside a 24x24 virtual grid.
+ */
+private fun buildPatreonWavePath(width: Float, height: Float): Path {
+    val k = minOf(width, height) / 24f
+    val ox = (width - 24f * k) / 2f
+    val oy = (height - 24f * k) / 2f
+    return Path().apply {
+        moveTo(ox + 21.68f * k, oy + 7.77f * k)
+        cubicTo(
+            ox + 21.68f * k, oy + 5.06f * k,
+            ox + 19.57f * k, oy + 2.84f * k,
+            ox + 17.09f * k, oy + 2.04f * k,
+        )
+        cubicTo(
+            ox + 14.02f * k, oy + 1.05f * k,
+            ox + 9.97f * k, oy + 1.19f * k,
+            ox + 7.04f * k, oy + 2.58f * k,
+        )
+        cubicTo(
+            ox + 3.48f * k, oy + 4.25f * k,
+            ox + 2.36f * k, oy + 7.93f * k,
+            ox + 2.32f * k, oy + 11.59f * k,
+        )
+        cubicTo(
+            ox + 2.29f * k, oy + 14.61f * k,
+            ox + 2.59f * k, oy + 22.54f * k,
+            ox + 7.07f * k, oy + 22.60f * k,
+        )
+        cubicTo(
+            ox + 10.39f * k, oy + 22.64f * k,
+            ox + 10.89f * k, oy + 18.36f * k,
+            ox + 12.43f * k, oy + 16.29f * k,
+        )
+        cubicTo(
+            ox + 13.52f * k, oy + 14.82f * k,
+            ox + 14.93f * k, oy + 14.41f * k,
+            ox + 16.67f * k, oy + 13.98f * k,
+        )
+        cubicTo(
+            ox + 19.65f * k, oy + 13.24f * k,
+            ox + 21.68f * k, oy + 10.89f * k,
+            ox + 21.68f * k, oy + 7.77f * k,
+        )
+        close()
+    }
+}
+
+/**
+ * Official TON/GRAM faceted crystal diamond emblem normalized inside a 24x24 virtual grid.
+ * Uses [PathFillType.EvenOdd] so the twin inner facets remain transparent on any surface.
+ */
+private fun buildTonDiamondPath(width: Float, height: Float): Path {
+    val k = minOf(width, height) / 24f
+    val ox = (width - 24f * k) / 2f
+    val oy = (height - 24f * k) / 2f
+    val tScale = 21.2f / 28.315f
+    fun tx(x: Float): Float = ox + (12f + (x - 28f) * tScale) * k
+    fun ty(y: Float): Float = oy + (12f + (y - 29.785f) * tScale) * k
+
+    return Path().apply {
+        fillType = PathFillType.EvenOdd
+        // Outer symmetric rounded crystal contour
+        moveTo(tx(37.5603f), ty(15.6277f))
+        lineTo(tx(18.4386f), ty(15.6277f))
+        cubicTo(
+            tx(14.9228f), ty(15.6277f),
+            tx(12.6944f), ty(19.4202f),
+            tx(14.4632f), ty(22.4861f),
+        )
+        lineTo(tx(26.2644f), ty(42.9409f))
+        cubicTo(
+            tx(27.0345f), ty(44.2765f),
+            tx(28.9644f), ty(44.2765f),
+            tx(29.7345f), ty(42.9409f),
+        )
+        lineTo(tx(41.5381f), ty(22.4861f))
+        cubicTo(
+            tx(43.3045f), ty(19.4251f),
+            tx(41.0761f), ty(15.6277f),
+            tx(37.5603f), ty(15.6277f),
+        )
+        close()
+        // Left facet cutout
+        moveTo(tx(26.2548f), ty(36.8068f))
+        lineTo(tx(23.6847f), ty(31.8327f))
+        lineTo(tx(17.4833f), ty(20.7414f))
+        cubicTo(
+            tx(17.0742f), ty(20.0315f),
+            tx(17.5795f), ty(19.1218f),
+            tx(18.4362f), ty(19.1218f),
+        )
+        lineTo(tx(26.2524f), ty(19.1218f))
+        lineTo(tx(26.2524f), ty(36.8068f))
+        close()
+        // Right facet cutout
+        moveTo(tx(38.5108f), ty(20.7390f))
+        lineTo(tx(32.3118f), ty(31.8351f))
+        lineTo(tx(29.7417f), ty(36.8068f))
+        lineTo(tx(29.7417f), ty(19.1194f))
+        lineTo(tx(37.5579f), ty(19.1194f))
+        cubicTo(
+            tx(38.4146f), ty(19.1194f),
+            tx(38.9199f), ty(20.0291f),
+            tx(38.5108f), ty(20.7390f),
+        )
+        close()
     }
 }

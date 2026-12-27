@@ -71,6 +71,7 @@ import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.util.findActivity
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeL
 import com.euthopiar.ui.theme.ShapeM
@@ -118,6 +119,9 @@ fun AppearanceSettingsPage(
     val amoledMode by viewModel.amoledMode.collectAsState()
     val uiBlurEnabled by viewModel.uiBlurEnabled.collectAsState()
     val glassStyle by viewModel.glassStyle.collectAsState()
+    val glassPerformanceMode by viewModel.glassPerformanceMode.collectAsState()
+    val progressiveTopBlur by viewModel.progressiveTopBlur.collectAsState()
+    val preferredRefreshRateHz by viewModel.preferredRefreshRateHz.collectAsState()
     val mediaDetailsLayoutStyle by viewModel.mediaDetailsLayoutStyle.collectAsState()
     val episodeLayoutStyle by viewModel.episodeLayoutStyle.collectAsState()
     val appLanguageTag by viewModel.appLanguageTag.collectAsState()
@@ -826,6 +830,90 @@ fun AppearanceSettingsPage(
         )
 
         OpenSettingsToggleRow(
+            title = stringResource(R.string.settings_glass_perf_title),
+            subtitle = stringResource(R.string.settings_glass_perf_subtitle),
+            checked = glassPerformanceMode,
+            onCheckedChange = { viewModel.setGlassPerformanceMode(it) },
+            hazeState = hazeState
+        )
+
+        OpenSettingsToggleRow(
+            title = stringResource(R.string.settings_progressive_blur_title),
+            subtitle = stringResource(R.string.settings_progressive_blur_subtitle),
+            checked = progressiveTopBlur,
+            onCheckedChange = { viewModel.setProgressiveTopBlur(it) },
+            hazeState = hazeState
+        )
+
+        val hostActivity = remember(context) { context.findActivity() }
+        val config = androidx.compose.ui.platform.LocalConfiguration.current
+        val refreshRateOptions = remember(hostActivity, config.screenWidthDp, config.screenHeightDp) {
+            val supported = hostActivity?.let { com.euthopiar.ui.util.DisplayRefreshRates.supportedRefreshRates(it) }
+                .orEmpty()
+            if (supported.size > 1) listOf(0) + supported else emptyList()
+        }
+        if (refreshRateOptions.isNotEmpty()) {
+            val activeRate = if (preferredRefreshRateHz in refreshRateOptions) preferredRefreshRateHz else 0
+            val autoLabel = stringResource(R.string.settings_refresh_rate_auto)
+            val compactLabels = refreshRateOptions.size >= 4
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        drawLine(
+                            color = SettingsTokens.HairlineDivider,
+                            start = Offset(0f, size.height),
+                            end = Offset(size.width, size.height),
+                            strokeWidth = SettingsTokens.HairlineWidth.toPx()
+                        )
+                    }
+                    .padding(vertical = 15.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.settings_refresh_rate_title),
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            lineHeight = 19.sp,
+                            color = SettingsTokens.TextWhite96
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (activeRate == 0) {
+                            stringResource(R.string.settings_refresh_rate_auto_desc)
+                        } else {
+                            stringResource(R.string.settings_refresh_rate_fixed_desc, activeRate)
+                        },
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = SettingsTokens.TextWhite54
+                        )
+                    )
+                }
+                MonochromeSegmentedPillRow(
+                    options = refreshRateOptions,
+                    selected = activeRate,
+                    onSelected = { hz -> viewModel.setPreferredRefreshRateHz(hz) },
+                    hazeState = hazeState,
+                    equalWidth = refreshRateOptions.size <= 3,
+                    labelProvider = { hz ->
+                        when {
+                            hz == 0 -> autoLabel
+                            compactLabels -> "$hz"
+                            else -> "$hz Hz"
+                        }
+                    }
+                )
+            }
+        }
+
+        OpenSettingsToggleRow(
             title = stringResource(R.string.settings_amoled_title),
             subtitle = stringResource(R.string.settings_amoled_subtitle),
             checked = amoledMode,
@@ -1088,9 +1176,9 @@ private fun LiveInterfaceMiniPosterRow(
                     val density = LocalDensity.current
                     val miniStrokePx = with(density) { 1.35.dp.toPx() }
                     val outlineBrush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.90f),
-                        0.65f to Color(0xFFC8D2E3).copy(alpha = 0.48f),
-                        1.0f to Color(0xFF7B859A).copy(alpha = 0.22f)
+                        0.0f to Color.White.copy(alpha = 0.92f),
+                        0.58f to Color(0xFFCBD5E1).copy(alpha = 0.54f),
+                        1.0f to Color(0xFF8D99AE).copy(alpha = 0.28f)
                     )
                     Box(modifier = Modifier.padding(start = 5.dp, bottom = 3.dp)) {
                         Text(
@@ -1113,7 +1201,7 @@ private fun LiveInterfaceMiniPosterRow(
                                 fontSize = 20.sp,
                                 lineHeight = 22.sp,
                                 fontFeatureSettings = "tnum",
-                                color = Color(0xFF0A0C12).copy(alpha = 0.85f)
+                                color = Color(0xFF0A0C12)
                             )
                         )
                     }

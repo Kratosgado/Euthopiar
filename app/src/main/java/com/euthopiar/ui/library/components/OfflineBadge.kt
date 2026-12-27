@@ -80,8 +80,8 @@ fun OfflinePosterBadge(
 
     val a11yDesc = when (downloadItem.state) {
         DownloadState.QUEUED -> "Download queued"
-        DownloadState.DOWNLOADING -> "Downloading, ${downloadItem.progressPercentage.toInt()} percent"
-        DownloadState.PAUSED -> "Download paused, ${downloadItem.progressPercentage.toInt()} percent"
+        DownloadState.DOWNLOADING -> "Downloading, ${downloadItem.progressPercentage.toInt().coerceIn(0, 100)} percent"
+        DownloadState.PAUSED -> "Download paused, ${downloadItem.progressPercentage.toInt().coerceIn(0, 100)} percent"
         DownloadState.COMPLETED -> "Downloaded and ready offline"
         DownloadState.FAILED -> "Download failed"
     }

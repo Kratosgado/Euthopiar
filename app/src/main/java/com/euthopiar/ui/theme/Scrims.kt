@@ -20,3 +20,19 @@ val PlayerBottomScrim = Brush.verticalGradient(
         1.00f to Color.Black.copy(alpha = 0.88f)
     )
 )
+
+/**
+ * 16-stop cubic ease-in vertical floor scrim behind floating bottom navigation bars
+ * so bright scrolling posters melt smoothly without visible 8-bit gradient banding.
+ */
+fun floatingBarFloorScrimBrush(
+    baseColor: Color,
+    maxAlpha: Float = 0.72f
+): Brush {
+    val stops = Array(16) { idx ->
+        val t = idx / 15f
+        val eased = t * t * t
+        t to baseColor.copy(alpha = maxAlpha * eased)
+    }
+    return Brush.verticalGradient(colorStops = stops)
+}

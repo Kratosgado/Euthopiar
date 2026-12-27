@@ -821,7 +821,8 @@ class IndexedTsExtractor(private val indexProvider: () -> TsIndex) : Extractor {
     private val ix: TsIndex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { indexProvider() }
 
     private val delegate = TsExtractor(
-        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+        DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS or
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
                 DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
                 DefaultTsPayloadReaderFactory.FLAG_IGNORE_SPLICE_INFO_STREAM
     )

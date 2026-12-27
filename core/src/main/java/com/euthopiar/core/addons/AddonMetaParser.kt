@@ -51,7 +51,13 @@ object AddonMetaParser {
                 ?: meta.string("releaseInfo")?.take(4)?.toIntOrNull()
                 ?: meta.string("released")?.take(4)?.toIntOrNull()
 
-            val imdbRating = meta.string("imdbRating") ?: meta.string("rating")
+            val extraRatings = meta.parseAddonRatings()
+            val imdbRating = meta.string("imdbRating")
+                ?: meta.string("rating")
+                ?: extraRatings.imdbRating
+                ?: extraRatings.tmdbRating
+            val originalLanguage = meta.string("language")?.lowercase(java.util.Locale.US)
+            val originCountry = meta.parseAddonOriginCountries()
             val poster = meta.string("poster")
             val background = meta.string("background")
                 ?: meta.string("banner")
@@ -263,7 +269,11 @@ object AddonMetaParser {
                 trailerUrl = trailerUrl,
                 trailers = parsedTrailers,
                 directors = directors,
-                seasonPosters = seasonPosters
+                seasonPosters = seasonPosters,
+                originalLanguage = originalLanguage,
+                originCountry = originCountry,
+                voteCount = extraRatings.preferredVotes,
+                tmdbRating = extraRatings.tmdbRating
             )
         } catch (e: Exception) {
             try {

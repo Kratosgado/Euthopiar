@@ -324,7 +324,13 @@ fun AppNavHost(
         com.euthopiar.core.network.VaultCallTelemetry.markScreen(currentRoute)
     }
     val isFullscreenRoute: (String?) -> Boolean = { route ->
-        route != null && (route.startsWith("details") || route.startsWith("player") || route.startsWith("settings/") || route.startsWith("recommender"))
+        route != null && (
+            route.startsWith("details") ||
+            route.startsWith("player") ||
+            route.startsWith("settings/") ||
+            route.startsWith("recommender") ||
+            route.startsWith("catalog_rail")
+        )
     }
     val isFullscreen = isFullscreenRoute(currentRoute)
     val isAnyFullscreenVisible = isFullscreen || visibleEntries.any { isFullscreenRoute(it.destination.route) }
@@ -339,6 +345,7 @@ fun AppNavHost(
     val isAmoledMode by preferencesRepository.amoledMode.collectAsState(initial = true)
     val isUiBlurEnabled by preferencesRepository.uiBlurEnabled.collectAsState(initial = true)
     val glassStyle by preferencesRepository.glassStyle.collectAsState(initial = com.euthopiar.data.preferences.GlassStyle.LIQUID)
+    val isGlassPerfMode by preferencesRepository.glassPerformanceMode.collectAsState(initial = false)
     val giftManager = remember(context) { com.euthopiar.data.gifts.GiftManager.getInstance(context) }
     val giftEntitlements by giftManager.entitlements.collectAsState()
     val pendingEquipPromptGrant by giftManager.pendingEquipPromptGrant.collectAsState()
@@ -662,6 +669,7 @@ fun AppNavHost(
             ) { innerPadding ->
                 val isLowEndDevice = remember(context) { context.isLowEndHardware() }
                 val captureLiquidBackdrop = isUiBlurEnabled &&
+                    !isGlassPerfMode &&
                     glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID &&
                     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                     !isLowEndDevice
@@ -794,6 +802,20 @@ fun AppNavHost(
                     liquidBackdropController = if (captureLiquidBackdrop && isHomeActiveRoute) liquidBackdropController else null,
                     onOpenGiftBox = { navController.navigateSafely("settings/gifts") },
                     onOpenRecommender = { navController.navigateSafely("recommender") },
+                    onOpenCatalogRail = { title, items, provider, presets ->
+                        val key = "${provider.id}|$title"
+                        com.euthopiar.ui.home.CatalogRailSession.payload =
+                            com.euthopiar.ui.home.CatalogRailSession.Payload(
+                                key = key,
+                                title = title,
+                                initialItems = items,
+                                provider = provider,
+                                presets = presets
+                            )
+                        navController.navigateSafely(
+                            "catalog_rail?key=${rfc3986Encode(key)}&title=${rfc3986Encode(title)}&provider=${rfc3986Encode(provider.id)}"
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .then(navbarHazeModifier),
@@ -1637,6 +1659,47 @@ fun AppNavHost(
                 com.euthopiar.ui.gifts.SupportersWallScreen(
                     onBack = { navController.popBackStack() },
                     onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                )
+            }
+
+            composable(
+                route = "catalog_rail?key={key}&title={title}&provider={provider}",
+                arguments = listOf(
+                    navArgument("key") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("provider") { type = NavType.StringType; defaultValue = "all" }
+                ),
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion, isRtl = isRtl) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion, isRtl = isRtl) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion, isRtl = isRtl) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion, isRtl = isRtl) }
+            ) { backStackEntry ->
+                val routeKey = backStackEntry.arguments?.getString("key").orEmpty()
+                val fallbackTitle = backStackEntry.arguments?.getString("title").orEmpty()
+                val fallbackProvider = backStackEntry.arguments?.getString("provider").orEmpty()
+                com.euthopiar.ui.home.CatalogRailScreen(
+                    routeKey = routeKey,
+                    fallbackTitle = fallbackTitle,
+                    fallbackProviderId = fallbackProvider,
+                    onBack = {
+                        val currentEntry = navController.currentBackStackEntry
+                        if (currentEntry != null && currentEntry.lifecycle.currentState != Lifecycle.State.RESUMED) {
+                            return@CatalogRailScreen
+                        }
+                        navController.popBackStack()
+                    },
+                    onMediaClick = { item: MediaItem ->
+                        navController.navigateSafely(
+                            buildDetailsRoute(
+                                mediaId = item.id,
+                                provider = item.provider,
+                                type = item.type.name,
+                                title = item.title,
+                                posterUrl = item.posterUrl ?: item.backdropUrl,
+                                logoUrl = item.logoUrl
+                            )
+                        )
+                    }
                 )
             }
 

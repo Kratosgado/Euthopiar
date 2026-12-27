@@ -40,6 +40,13 @@ class SessionResumeGuard {
         private set
     var requiresContinuousPlayBeforeComplete: Boolean = false
         private set
+    var awaitingSeekCommit: Boolean = false
+        private set
+    var readySettleElapsedMs: Long = 0L
+        private set
+    private var seekCommitWaitElapsedMs: Long = 0L
+    private var lastActualDurationMs: Long = 0L
+    private var lastIsLiveOrOffline: Boolean = false
 
     fun beginSession(
         savedPositionMs: Long,
@@ -59,6 +66,11 @@ class SessionResumeGuard {
         clipClass = ClipDurationClass.NORMAL
         sourceContinuousPlayMs = 0L
         requiresContinuousPlayBeforeComplete = false
+        awaitingSeekCommit = false
+        readySettleElapsedMs = 0L
+        seekCommitWaitElapsedMs = 0L
+        lastActualDurationMs = 0L
+        lastIsLiveOrOffline = false
     }
 
     fun updateExpectedDurationMs(metadataDurationMs: Long) {
@@ -66,6 +78,50 @@ class SessionResumeGuard {
         if (candidate > expectedDurationMs) {
             expectedDurationMs = candidate
         }
+    }
+
+    /**
+     * Updates [expectedDurationMs] from late metadata (e.g. TV episode details arriving after
+     * STATE_READY) and re-classifies the active duration so bogus clips longer than 95s are
+     * caught mid-session without clobbering already-blocked bogus states.
+     */
+    fun updateExpectedDurationAndReclassify(
+        metadataDurationMs: Long,
+        actualDurationMs: Long = 0L,
+        isLiveOrOffline: Boolean? = null
+    ): ClipDurationClass {
+        updateExpectedDurationMs(metadataDurationMs)
+        val effectiveActual = if (actualDurationMs > 0L) actualDurationMs else lastActualDurationMs
+        val effectiveLiveOrOffline = isLiveOrOffline ?: lastIsLiveOrOffline
+        if (effectiveLiveOrOffline || effectiveActual <= 0L || clipClass == ClipDurationClass.BOGUS_SHORT) {
+            return clipClass
+        }
+        return classifyActiveDuration(effectiveActual, isLiveOrOffline = false)
+    }
+
+    /**
+     * Re-checks duration when playback hits STATE_ENDED, catching corrupt 0ms / unknown durations
+     * as [ClipDurationClass.BOGUS_SHORT] for non-live, non-offline streams.
+     */
+    fun classifyOnEnded(
+        actualDurationMs: Long,
+        isLiveOrOffline: Boolean
+    ): ClipDurationClass {
+        if (isLiveOrOffline) return clipClass
+        val isBogus = StreamDurationGuard.isSuspiciouslyShortDuration(
+            actualDurationMs = actualDurationMs,
+            expectedDurationMs = expectedDurationMs,
+            isLiveOrOffline = false,
+            isEnded = true
+        )
+        if (isBogus) {
+            clipClass = ClipDurationClass.BOGUS_SHORT
+            phase = ResumeGuardPhase.BLOCKED_BOGUS_SHORT
+            awaitingSeekCommit = false
+            readySettleElapsedMs = 0L
+            seekCommitWaitElapsedMs = 0L
+        }
+        return clipClass
     }
 
     fun prepareSourceSwitch(requestedTargetMs: Long?) {
@@ -79,12 +135,21 @@ class SessionResumeGuard {
         activeSeekTargetMs = target
         phase = if (target != null) ResumeGuardPhase.SEEKING_RESUME else ResumeGuardPhase.LANDED
         requiresContinuousPlayBeforeComplete = false
+        awaitingSeekCommit = false
+        readySettleElapsedMs = 0L
+        seekCommitWaitElapsedMs = 0L
+        lastActualDurationMs = 0L
+        lastIsLiveOrOffline = false
     }
 
     fun classifyActiveDuration(
         actualDurationMs: Long,
         isLiveOrOffline: Boolean
     ): ClipDurationClass {
+        lastIsLiveOrOffline = isLiveOrOffline
+        if (actualDurationMs > 0L) {
+            lastActualDurationMs = actualDurationMs
+        }
         if (isLiveOrOffline || actualDurationMs <= 0L) {
             clipClass = ClipDurationClass.NORMAL
             return clipClass
@@ -98,6 +163,9 @@ class SessionResumeGuard {
         if (isBogus) {
             clipClass = ClipDurationClass.BOGUS_SHORT
             phase = ResumeGuardPhase.BLOCKED_BOGUS_SHORT
+            awaitingSeekCommit = false
+            readySettleElapsedMs = 0L
+            seekCommitWaitElapsedMs = 0L
             return clipClass
         }
         if (expected >= 5 * 60_000L && actualDurationMs < (expected * 0.95).toLong()) {
@@ -123,21 +191,86 @@ class SessionResumeGuard {
         }
     }
 
-    fun onSeekClampedByEngine(actualPositionMs: Long) {
+    fun onSeekClampedByEngine(actualPositionMs: Long, actualDurationMs: Long = 0L) {
         if (clipClass == ClipDurationClass.BOGUS_SHORT) return
+        if (phase != ResumeGuardPhase.SEEKING_RESUME && phase != ResumeGuardPhase.SEEKING_USER) return
+        if (phase == ResumeGuardPhase.SEEKING_USER && awaitingSeekCommit) return
         val target = activeSeekTargetMs ?: return
-        val tol = asymmetricToleranceMs(expectedDurationMs)
-        if (target > 10_000L && actualPositionMs < target - tol) {
+        val safeActualDuration = actualDurationMs.coerceAtLeast(0L)
+        val refDuration = maxOf(safeActualDuration, expectedDurationMs)
+        val tol = asymmetricToleranceMs(refDuration)
+        val clampedTarget = if (safeActualDuration > 0L) clampTargetForDuration(target, safeActualDuration) else target
+        if (clampedTarget > 10_000L && actualPositionMs < clampedTarget - tol) {
             phase = ResumeGuardPhase.BLOCKED_UNSEEKABLE
+            awaitingSeekCommit = false
+            readySettleElapsedMs = 0L
+            seekCommitWaitElapsedMs = 0L
         }
     }
 
-    fun onUserSeekRequested(targetMs: Long) {
+    fun onUserSeekRequested(targetMs: Long, clearSeekClamped: (() -> Unit)? = null) {
         if (clipClass == ClipDurationClass.BOGUS_SHORT) return
+        clearSeekClamped?.invoke()
         val safeTarget = targetMs.coerceAtLeast(0L)
         coldResumeTargetMs = null
         activeSeekTargetMs = safeTarget
         phase = ResumeGuardPhase.SEEKING_USER
+        awaitingSeekCommit = true
+        readySettleElapsedMs = 0L
+        seekCommitWaitElapsedMs = 0L
+    }
+
+    fun onSeekDispatched() {
+        if (clipClass == ClipDurationClass.BOGUS_SHORT) return
+        awaitingSeekCommit = true
+        readySettleElapsedMs = 0L
+        seekCommitWaitElapsedMs = 0L
+    }
+
+    fun onSeekCommitted() {
+        awaitingSeekCommit = false
+        readySettleElapsedMs = 0L
+        seekCommitWaitElapsedMs = 0L
+    }
+
+    /**
+     * Advances the post-seek settle timer on player ticker ticks.
+     * Pre-seek STATE_READY ticks are held back until [onSeekCommitted] fires (or
+     * [SEEK_COMMIT_GRACE_MS] elapses), and buffering resets the settle clock so slow exact-frame
+     * or remote progressive MKV seeks never trip [ResumeGuardPhase.BLOCKED_UNSEEKABLE] early.
+     */
+    fun advanceReadySettle(
+        deltaWallMs: Long,
+        isBuffering: Boolean,
+        isRemoteProgressive: Boolean = false
+    ): Boolean {
+        val safeDelta = deltaWallMs.coerceAtLeast(0L)
+        if (isBuffering) {
+            awaitingSeekCommit = false
+            readySettleElapsedMs = 0L
+            seekCommitWaitElapsedMs = 0L
+            return false
+        }
+        if (phase != ResumeGuardPhase.SEEKING_RESUME && phase != ResumeGuardPhase.SEEKING_USER) {
+            awaitingSeekCommit = false
+            readySettleElapsedMs = 0L
+            seekCommitWaitElapsedMs = 0L
+            return false
+        }
+        if (awaitingSeekCommit) {
+            seekCommitWaitElapsedMs += safeDelta
+            if (seekCommitWaitElapsedMs < SEEK_COMMIT_GRACE_MS) {
+                return false
+            }
+            awaitingSeekCommit = false
+        }
+        readySettleElapsedMs += safeDelta
+        val thresholdMs = when {
+            phase == ResumeGuardPhase.SEEKING_USER && isRemoteProgressive -> READY_SETTLE_REMOTE_PROGRESSIVE_USER_MS
+            phase == ResumeGuardPhase.SEEKING_USER -> READY_SETTLE_USER_MS
+            else -> READY_SETTLE_RESUME_MS
+        }
+        return readySettleElapsedMs >= thresholdMs
     }
 
     fun restartFromBeginning() {
@@ -146,6 +279,9 @@ class SessionResumeGuard {
         canonicalProgressMs = 0L
         sourceContinuousPlayMs = 0L
         requiresContinuousPlayBeforeComplete = false
+        awaitingSeekCommit = false
+        readySettleElapsedMs = 0L
+        seekCommitWaitElapsedMs = 0L
         if (clipClass != ClipDurationClass.BOGUS_SHORT) {
             phase = ResumeGuardPhase.LANDED
         }
@@ -185,8 +321,14 @@ class SessionResumeGuard {
                         canonicalProgressMs = actualPositionMs
                     }
                     activeSeekTargetMs = null
+                    awaitingSeekCommit = false
+                    readySettleElapsedMs = 0L
+                    seekCommitWaitElapsedMs = 0L
                 } else if (hasPassedReadySettle && actualPositionMs < clampedTarget - tol) {
                     phase = ResumeGuardPhase.BLOCKED_UNSEEKABLE
+                    awaitingSeekCommit = false
+                    readySettleElapsedMs = 0L
+                    seekCommitWaitElapsedMs = 0L
                 }
             }
             ResumeGuardPhase.SEEKING_USER -> {
@@ -196,12 +338,21 @@ class SessionResumeGuard {
                     canonicalProgressMs = actualPositionMs.coerceAtLeast(0L)
                     activeSeekTargetMs = null
                     phase = ResumeGuardPhase.LANDED
+                    awaitingSeekCommit = false
+                    readySettleElapsedMs = 0L
+                    seekCommitWaitElapsedMs = 0L
                 } else if (actualPositionMs >= clampedTarget - tol) {
                     canonicalProgressMs = actualPositionMs
                     activeSeekTargetMs = null
                     phase = ResumeGuardPhase.LANDED
+                    awaitingSeekCommit = false
+                    readySettleElapsedMs = 0L
+                    seekCommitWaitElapsedMs = 0L
                 } else if (hasPassedReadySettle && target > 10_000L && actualPositionMs < clampedTarget - tol) {
                     phase = ResumeGuardPhase.BLOCKED_UNSEEKABLE
+                    awaitingSeekCommit = false
+                    readySettleElapsedMs = 0L
+                    seekCommitWaitElapsedMs = 0L
                 }
             }
             ResumeGuardPhase.BLOCKED_UNSEEKABLE -> {
@@ -289,6 +440,10 @@ class SessionResumeGuard {
         const val BACKWARD_DRIFT_GUARD_MS = 10_000L
         const val SHORTER_CUT_COMPLETE_PLAY_MS = 30_000L
         const val COMPLETION_RATIO = 0.90f
+        const val READY_SETTLE_RESUME_MS = 2_500L
+        const val READY_SETTLE_USER_MS = 6_000L
+        const val READY_SETTLE_REMOTE_PROGRESSIVE_USER_MS = 10_000L
+        const val SEEK_COMMIT_GRACE_MS = 3_000L
 
         fun asymmetricToleranceMs(durationMs: Long): Long {
             if (durationMs <= 0L) return 20_000L

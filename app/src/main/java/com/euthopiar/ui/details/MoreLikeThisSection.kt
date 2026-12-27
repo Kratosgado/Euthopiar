@@ -4,7 +4,11 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -181,10 +185,11 @@ internal fun MoreLikeThisSection(
     onNavigateToMedia: ((MediaItem) -> Unit)?,
     onAddToPlaylistMedia: ((MediaItem) -> Unit)? = null,
     onOpenRecommender: (() -> Unit)? = null,
+    isLoadingRecommendations: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val showRecommenderPortal = onOpenRecommender != null && detail.type != MediaType.LIVE_TV
-    if (recommendations.isEmpty() && !showRecommenderPortal) return
+    if (recommendations.isEmpty() && !isLoadingRecommendations && !showRecommenderPortal) return
 
     val cleanDetailTitle = remember(detail.title) { sanitizeTitle(detail.title) }
     val frontPosterUrl = detail.posterUrl?.takeIf { it.isNotBlank() } ?: detail.backdropUrl?.takeIf { it.isNotBlank() }
@@ -253,14 +258,60 @@ internal fun MoreLikeThisSection(
         }
 
         if (recommendations.isEmpty()) {
-            Text(
-                text = stringResource(R.string.details_no_related),
-                style = AppTypography.bodySmall,
-                color = TextTertiary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing8)
-            )
+            if (isLoadingRecommendations) {
+                val reduceMotion = LocalReduceMotion.current
+                val shimmerAlpha = if (reduceMotion) {
+                    0.07f
+                } else {
+                    val pulse by rememberInfiniteTransition(label = "recsPlaceholder").animateFloat(
+                        initialValue = 0.05f,
+                        targetValue = 0.11f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(900),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "recsPlaceholderAlpha"
+                    )
+                    pulse
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Dimens.spacing16),
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+                ) {
+                    repeat(3) {
+                        Column(
+                            modifier = Modifier.width(212.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = shimmerAlpha))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(124.dp)
+                                    .height(11.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = shimmerAlpha * 0.85f))
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.details_no_related),
+                    style = AppTypography.bodySmall,
+                    color = TextTertiary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing8)
+                )
+            }
             return
         }
 

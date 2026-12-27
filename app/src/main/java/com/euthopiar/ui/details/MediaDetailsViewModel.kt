@@ -50,7 +50,10 @@ sealed interface MediaDetailsUiState {
         val posterUrl: String? = null,
         val logoUrl: String? = null
     ) : MediaDetailsUiState
-    data class Success(val detail: MediaDetail) : MediaDetailsUiState
+    data class Success(
+        val detail: MediaDetail,
+        val recsLoading: Boolean = false
+    ) : MediaDetailsUiState
     data class Error(
         val error: UserError = UserError.Unknown,
         val message: String = ""
@@ -116,8 +119,10 @@ class MediaDetailsViewModel(
     private var castProfileJob: Job? = null
     private var trailerEnrichJob: Job? = null
     private var brandingEnrichJob: Job? = null
+    private var recsEnrichJob: Job? = null
     private var seasonExtrasEnrichJob: Job? = null
     private var brandingLoadedKey: String? = null
+    private var recsLoadedKey: String? = null
     private val enrichedSeasonExtrasKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var castRequestSeq: Long = 0L
 
@@ -208,7 +213,7 @@ class MediaDetailsViewModel(
             }
         }
 
-        if (currentMediaId == mediaId && _uiState.value is MediaDetailsUiState.Success) return
+        if (currentMediaId == mediaId && currentType == type && _uiState.value is MediaDetailsUiState.Success) return
 
         currentMediaId = mediaId
         currentProvider = provider
@@ -219,8 +224,10 @@ class MediaDetailsViewModel(
         _trailers.value = emptyList()
         _providerBranding.value = null
         brandingEnrichJob?.cancel()
+        recsEnrichJob?.cancel()
         seasonExtrasEnrichJob?.cancel()
         brandingLoadedKey = null
+        recsLoadedKey = null
         dismissCastDialog()
 
         val isTv = type == MediaType.TV_SERIES || type == MediaType.ANIME
@@ -284,24 +291,45 @@ class MediaDetailsViewModel(
                 }
 
                 // 1. Immediately reveal the screen with core details and existing cast
-                _cast.value = detail.cast
-                val initialTrailers = TmdbMediaExtrasClient.resolveTrailers(detail)
+                // Swap in schema-v2 cached TMDB viewer-curated recommendations (0 network calls)
+                val cachedRecs = if (detail.type != MediaType.LIVE_TV) {
+                    runCatching {
+                        TmdbMediaExtrasClient.loadCachedRecommendations(
+                            mediaId = detail.id,
+                            imdbId = detail.imdbId,
+                            type = detail.type
+                        )
+                    }.getOrNull()
+                } else emptyList()
+                val initialDetail = if (cachedRecs != null) {
+                    detail.copy(recommendations = cachedRecs)
+                } else {
+                    detail
+                }
+                val initialRecsLoading = detail.type != MediaType.LIVE_TV &&
+                    cachedRecs == null &&
+                    initialDetail.recommendations.isEmpty()
+                _cast.value = initialDetail.cast
+                val initialTrailers = TmdbMediaExtrasClient.resolveTrailers(initialDetail)
                 _trailers.value = initialTrailers
-                enrichTrailerTitlesIfNeeded(detail.id, initialTrailers)
-                observedMediaIds.value = mediaId to detail.id
-                _uiState.value = MediaDetailsUiState.Success(detail)
+                enrichTrailerTitlesIfNeeded(initialDetail.id, initialTrailers)
+                observedMediaIds.value = mediaId to initialDetail.id
+                _uiState.value = MediaDetailsUiState.Success(
+                    detail = initialDetail,
+                    recsLoading = initialRecsLoading
+                )
 
-                if ((detail.type == MediaType.TV_SERIES || detail.type == MediaType.ANIME) &&
-                    detail.episodes.isNotEmpty()
+                if ((initialDetail.type == MediaType.TV_SERIES || initialDetail.type == MediaType.ANIME) &&
+                    initialDetail.episodes.isNotEmpty()
                 ) {
-                    if (!repository.isSeasonLoaded(detail, _selectedSeason.value)) {
+                    if (!repository.isSeasonLoaded(initialDetail, _selectedSeason.value)) {
                         ensureSeasonEpisodesLoaded(_selectedSeason.value)
                     }
-                    enrichSeasonExtras(detail, _selectedSeason.value)
+                    enrichSeasonExtras(initialDetail, _selectedSeason.value)
                 }
 
-                // 2. Asynchronously fetch studio/network & OTT platform logos once per tab
-                enrichMediaBranding(detail)
+                // 2. Asynchronously fetch studio/network, OTT logos & TMDB recommendations once per tab
+                enrichMediaBranding(initialDetail)
 
                 // 3. Asynchronously enrich cast members in the background without gating the UI
                 launch {
@@ -361,6 +389,12 @@ class MediaDetailsViewModel(
                     if (latest is MediaDetailsUiState.Success && latest.detail.id == detail.id) {
                         _providerBranding.value = cached
                     }
+                    enrichRecommendationsIfNeeded(detail)
+                    return@launch
+                }
+
+                if (com.euthopiar.core.util.TmdbBridge.isQuotaLimited()) {
+                    clearRecsLoadingIfCurrent(detail.id, detail.type)
                     return@launch
                 }
 
@@ -381,10 +415,109 @@ class MediaDetailsViewModel(
                 if (latest is MediaDetailsUiState.Success && latest.detail.id == detail.id && branding != null) {
                     _providerBranding.value = branding
                 }
+
+                // Apply recommendations piggybacked onto fetchMediaBranding (0 extra CF requests)
+                val seededRecs = TmdbMediaExtrasClient.loadCachedRecommendations(
+                    mediaId = detail.id,
+                    imdbId = detail.imdbId,
+                    type = detail.type
+                )
+                if (seededRecs != null) {
+                    applyRecommendationsIfCurrent(detail.id, detail.type, seededRecs)
+                } else {
+                    enrichRecommendationsIfNeeded(detail)
+                }
             } catch (t: Throwable) {
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 if (brandingLoadedKey == key) brandingLoadedKey = null
+                clearRecsLoadingIfCurrent(detail.id, detail.type)
             }
+        }
+    }
+
+    private fun enrichRecommendationsIfNeeded(detail: MediaDetail) {
+        if (detail.type == MediaType.LIVE_TV) return
+        val key = "${detail.type.name}:${detail.id}"
+        if (recsLoadedKey == key) return
+        recsLoadedKey = key
+        recsEnrichJob?.cancel()
+        recsEnrichJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cached = TmdbMediaExtrasClient.loadCachedRecommendations(
+                    mediaId = detail.id,
+                    imdbId = detail.imdbId,
+                    type = detail.type
+                )
+                if (cached != null) {
+                    applyRecommendationsIfCurrent(detail.id, detail.type, cached)
+                    return@launch
+                }
+
+                if (com.euthopiar.core.util.TmdbBridge.isQuotaLimited()) {
+                    clearRecsLoadingIfCurrent(detail.id, detail.type)
+                    return@launch
+                }
+
+                delay(700L)
+                val stillCurrent = _uiState.value
+                if (stillCurrent !is MediaDetailsUiState.Success ||
+                    stillCurrent.detail.id != detail.id ||
+                    stillCurrent.detail.type != detail.type
+                ) {
+                    return@launch
+                }
+
+                val fetched = TmdbMediaExtrasClient.fetchRecommendations(
+                    mediaId = detail.id,
+                    imdbId = detail.imdbId,
+                    type = detail.type,
+                    sourceTitle = detail.title,
+                    sourceGenres = detail.genres,
+                    sourceYear = detail.year,
+                    sourceOriginalLanguage = detail.originalLanguage,
+                    sourceOriginCountry = detail.originCountry
+                )
+                if (fetched != null) {
+                    applyRecommendationsIfCurrent(detail.id, detail.type, fetched)
+                } else {
+                    clearRecsLoadingIfCurrent(detail.id, detail.type)
+                }
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                if (recsLoadedKey == key) recsLoadedKey = null
+                clearRecsLoadingIfCurrent(detail.id, detail.type)
+            }
+        }
+    }
+
+    private fun applyRecommendationsIfCurrent(
+        detailId: String,
+        detailType: MediaType,
+        recs: List<com.euthopiar.core.model.MediaItem>
+    ) {
+        val latest = _uiState.value
+        if (latest is MediaDetailsUiState.Success &&
+            latest.detail.id == detailId &&
+            latest.detail.type == detailType
+        ) {
+            _uiState.value = latest.copy(
+                detail = latest.detail.copy(recommendations = recs),
+                recsLoading = false
+            )
+        }
+    }
+
+    private fun clearRecsLoadingIfCurrent(
+        detailId: String,
+        detailType: MediaType
+    ) {
+        val latest = _uiState.value
+        if (latest is MediaDetailsUiState.Success &&
+            latest.detail.id == detailId &&
+            latest.detail.type == detailType &&
+            latest.recsLoading
+        ) {
+            _uiState.value = latest.copy(recsLoading = false)
         }
     }
 

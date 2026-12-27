@@ -188,6 +188,20 @@ class MainActivity : ComponentActivity() {
             val selectedLanguageTag by preferencesRepository.appLanguageTag.collectAsState(
                 initial = AppLocaleManager.readSavedTagSync(this@MainActivity)
             )
+            val preferredRefreshRateHz by preferencesRepository.preferredRefreshRateHz.collectAsState(initial = -1)
+            val baseConfigForDisplay = LocalConfiguration.current
+            androidx.compose.runtime.LaunchedEffect(
+                preferredRefreshRateHz,
+                baseConfigForDisplay.screenWidthDp,
+                baseConfigForDisplay.screenHeightDp
+            ) {
+                if (preferredRefreshRateHz >= 0) {
+                    com.euthopiar.ui.util.DisplayRefreshRates.applyRefreshRate(
+                        activity = this@MainActivity,
+                        targetHz = preferredRefreshRateHz
+                    )
+                }
+            }
             androidx.compose.runtime.LaunchedEffect(selectedLanguageTag) {
                 com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
                     appLanguageTag = selectedLanguageTag,

@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
@@ -79,8 +80,12 @@ object TmdbMediaExtrasClient {
     private const val MAX_PERSON_CACHE = 64
     private const val MAX_SEASON_CACHE = 64
     private const val MAX_BRANDING_CACHE = 64
+    private const val MAX_RECS_CACHE = 80
     private const val MAX_TITLE_CACHE = 200
     private const val BRANDING_DISK_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val RECS_DISK_TTL_MS = 14L * 24L * 60L * 60L * 1000L
+    private const val EMPTY_RECS_DISK_TTL_MS = 24L * 60L * 60L * 1000L
+    private const val RECS_SCHEMA_VERSION = 2
     private const val SEASON_DISK_TTL_MS = 3L * 24L * 60L * 60L * 1000L
     private const val PERSON_DISK_TTL_MS = 14L * 24L * 60L * 60L * 1000L
     private const val MAX_DISK_FILES_PER_DIR = 220
@@ -88,6 +93,13 @@ object TmdbMediaExtrasClient {
 
     @Serializable
     private data class DiskBrandingSnapshot(val savedAtMs: Long, val value: MediaProviderBranding)
+
+    @Serializable
+    private data class DiskRecommendationsSnapshot(
+        val savedAtMs: Long,
+        val items: List<MediaItem>,
+        val schemaVersion: Int = 1
+    )
 
     @Serializable
     private data class DiskSeasonExtrasSnapshot(val savedAtMs: Long, val value: SeasonExtras)
@@ -205,6 +217,33 @@ object TmdbMediaExtrasClient {
         }
     }
 
+    private fun readDiskRecommendations(key: String): List<MediaItem>? {
+        val dir = diskCacheDir ?: return null
+        return runCatching {
+            val file = File(File(dir, "recommendations"), "${sanitizeFileToken(key)}.json")
+            if (!file.exists()) return null
+            val snap = json.decodeFromString(DiskRecommendationsSnapshot.serializer(), file.readText())
+            val ttlMs = if (snap.items.isEmpty()) EMPTY_RECS_DISK_TTL_MS else RECS_DISK_TTL_MS
+            if (snap.schemaVersion == RECS_SCHEMA_VERSION &&
+                System.currentTimeMillis() - snap.savedAtMs < ttlMs
+            ) snap.items else null
+        }.getOrNull()
+    }
+
+    private fun writeDiskRecommendations(key: String, items: List<MediaItem>) {
+        val dir = diskCacheDir ?: return
+        runCatching {
+            val sub = File(dir, "recommendations")
+            val snap = DiskRecommendationsSnapshot(
+                savedAtMs = System.currentTimeMillis(),
+                items = items,
+                schemaVersion = RECS_SCHEMA_VERSION
+            )
+            writeFileAtomically(sub, "${sanitizeFileToken(key)}.json", json.encodeToString(DiskRecommendationsSnapshot.serializer(), snap))
+            pruneDirIfNeeded(sub)
+        }
+    }
+
     private fun readDiskSeasonExtras(key: String): SeasonExtras? {
         val dir = diskCacheDir ?: return null
         return runCatching {
@@ -261,7 +300,7 @@ object TmdbMediaExtrasClient {
         val tmdbId = resolveCachedTmdbIdOnly(mediaId, imdbId, isTv) ?: return@withContext null
         val cacheKey = "$kind:$tmdbId:$normRegion"
         synchronized(brandingCacheLock) {
-            brandingCache[cacheKey]?.let { return@withContext it }
+            brandingCache[cacheKey]?.let { return@withContext it.takeUnless { b -> b.isEmpty } }
         }
         val diskHit = readDiskBranding(cacheKey)
         if (diskHit != null) {
@@ -269,7 +308,7 @@ object TmdbMediaExtrasClient {
                 brandingCache[cacheKey] = diskHit
             }
         }
-        diskHit
+        diskHit?.takeUnless { it.isEmpty }
     }
 
     /**
@@ -288,7 +327,8 @@ object TmdbMediaExtrasClient {
         if (cleanId.isBlank() || !cleanId.all { it.isDigit() }) return
         val kind = if (isTv) "tv" else "movie"
         val normRegion = region.trim().uppercase(Locale.US).takeIf { it.length == 2 } ?: "US"
-        val branding = parseMediaBranding(payload, isTv = isTv, preferredRegion = normRegion) ?: return
+        val branding = parseMediaBranding(payload, isTv = isTv, preferredRegion = normRegion)
+            ?: MediaProviderBranding(region = normRegion)
         val cacheKey = "$kind:$cleanId:$normRegion"
         synchronized(brandingCacheLock) {
             brandingCache[cacheKey] = branding
@@ -332,6 +372,12 @@ object TmdbMediaExtrasClient {
     private val brandingCache = object : LinkedHashMap<String, MediaProviderBranding>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MediaProviderBranding>?): Boolean =
             size > MAX_BRANDING_CACHE
+    }
+
+    private val recsCacheLock = Any()
+    private val recsCache = object : LinkedHashMap<String, List<MediaItem>>(80, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaItem>>?): Boolean =
+            size > MAX_RECS_CACHE
     }
 
     private val imdbToTmdbCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -526,50 +572,321 @@ object TmdbMediaExtrasClient {
         if (cachedTmdb != null) {
             val cacheKey = "$kind:$cachedTmdb:$normRegion"
             synchronized(brandingCacheLock) {
-                brandingCache[cacheKey]?.let { return@withContext it }
+                brandingCache[cacheKey]?.let { return@withContext it.takeUnless { b -> b.isEmpty } }
             }
             readDiskBranding(cacheKey)?.let { diskHit ->
                 synchronized(brandingCacheLock) { brandingCache[cacheKey] = diskHit }
-                return@withContext diskHit
+                return@withContext diskHit.takeUnless { it.isEmpty }
             }
         }
         if (TmdbBridge.isQuotaLimited()) return@withContext null
 
         val apiKey = TmdbBridge.DEFAULT_API_KEY
-        val tmdbId = cachedTmdb ?: resolveTmdbId(mediaId, imdbId, isTv = isTv, apiKey = apiKey, client = client)
-            ?: return@withContext null
-
-        val cacheKey = "$kind:$tmdbId:$normRegion"
-        synchronized(brandingCacheLock) {
-            brandingCache[cacheKey]?.let { return@withContext it }
-        }
-        readDiskBranding(cacheKey)?.let { diskHit ->
-            synchronized(brandingCacheLock) { brandingCache[cacheKey] = diskHit }
-            return@withContext diskHit
-        }
-
-        coalesceInFlight("branding:$cacheKey") {
+        val lookupKey = cachedTmdb ?: (imdbId?.trim()?.takeIf { it.startsWith("tt", ignoreCase = true) } ?: mediaId.trim())
+        coalesceInFlight("branding:$kind:$lookupKey:$normRegion") {
+            val tmdbId = cachedTmdb ?: resolveTmdbId(mediaId, imdbId, isTv = isTv, apiKey = apiKey, client = client)
+                ?: return@coalesceInFlight null
+            val cacheKey = "$kind:$tmdbId:$normRegion"
             synchronized(brandingCacheLock) {
-                brandingCache[cacheKey]?.let { return@coalesceInFlight it }
+                brandingCache[cacheKey]?.let { return@coalesceInFlight it.takeUnless { b -> b.isEmpty } }
+            }
+            readDiskBranding(cacheKey)?.let { diskHit ->
+                synchronized(brandingCacheLock) { brandingCache[cacheKey] = diskHit }
+                return@coalesceInFlight diskHit.takeUnless { it.isEmpty }
             }
             val url = appendApiKey(
-                "${TmdbBridge.BASE_URL}/$kind/$tmdbId?append_to_response=watch/providers&language=en-US",
+                "${TmdbBridge.BASE_URL}/$kind/$tmdbId?append_to_response=watch/providers,recommendations&language=en-US",
                 apiKey
             )
             val body = executeGet(url, client) ?: return@coalesceInFlight null
+            seedRecommendationsFromDetailsJson(tmdbId = tmdbId, isTv = isTv, payload = body)
             val branding = parseMediaBranding(body, isTv = isTv, preferredRegion = normRegion)
-                ?: return@coalesceInFlight null
+            val toCache = branding ?: MediaProviderBranding(region = normRegion)
 
             synchronized(brandingCacheLock) {
-                brandingCache[cacheKey] = branding
+                brandingCache[cacheKey] = toCache
             }
-            writeDiskBranding(cacheKey, branding)
+            writeDiskBranding(cacheKey, toCache)
             branding
         }
     }
 
+    /**
+     * Zero-network lookup reading strictly from the schema-versioned 14-day recommendations
+     * memory/disk cache (never shadowed by unversioned `TmdbBridge` details caches).
+     * Returns `null` on a cache miss, `emptyList()` for verified empty TMDB results, or the picks.
+     */
+    suspend fun loadCachedRecommendations(
+        mediaId: String,
+        imdbId: String?,
+        type: MediaType
+    ): List<MediaItem>? = withContext(Dispatchers.IO) {
+        if (type == MediaType.LIVE_TV) return@withContext emptyList()
+        val isTv = type == MediaType.TV_SERIES || type == MediaType.ANIME
+        val kind = if (isTv) "tv" else "movie"
+
+        val tmdbId = resolveCachedTmdbIdOnly(mediaId, imdbId, isTv) ?: return@withContext null
+        val cacheKey = "$kind:$tmdbId"
+        synchronized(recsCacheLock) {
+            recsCache[cacheKey]?.let { return@withContext it }
+        }
+        val diskHit = readDiskRecommendations(cacheKey)
+        if (diskHit != null) {
+            synchronized(recsCacheLock) {
+                recsCache[cacheKey] = diskHit
+            }
+        }
+        diskHit
+    }
+
+    /**
+     * Parses & caches `recommendations.results` embedded inside a TMDB details payload
+     * (e.g. `append_to_response=watch/providers,recommendations`), preserving TMDB's native
+     * collaborative-filtering order while filtering unsafe/incompatible entries.
+     */
+    internal fun seedRecommendationsFromDetailsJson(
+        tmdbId: String,
+        isTv: Boolean,
+        payload: String,
+        providerName: String = "tmdb",
+        limit: Int = 12
+    ): List<MediaItem>? {
+        val cleanId = tmdbId.trim().removePrefix("tmdb:").removePrefix("tmdb/").substringBefore(':').substringBefore('/')
+        if (cleanId.isBlank() || !cleanId.all { it.isDigit() }) return null
+        val parsed = runCatching {
+            val root = json.parseToJsonElement(payload) as? JsonObject ?: return null
+            val recsObj = root["recommendations"] as? JsonObject ?: return null
+            val recsArr = recsObj["results"] as? JsonArray ?: return null
+            val title = (root.nonBlankString("title") ?: root.nonBlankString("name")).orEmpty()
+            val genres = (root["genres"] as? JsonArray)?.mapNotNull { elem ->
+                (elem as? JsonObject).nonBlankString("name")
+            }.orEmpty()
+            val origLang = root.nonBlankString("original_language")
+            val originCountry = (root["origin_country"] as? JsonArray)?.mapNotNull { elem ->
+                (elem as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+            val isAnime = isTv && RecommendationMatcher.isAnimeSignal(genres, origLang, originCountry)
+            filterTmdbRecommendations(
+                recsArr = recsArr,
+                sourceTmdbId = cleanId,
+                sourceTitle = title,
+                sourceGenres = genres,
+                sourceIsTv = isTv,
+                sourceIsAnime = isAnime,
+                sourceOriginalLanguage = origLang,
+                sourceOriginCountry = originCountry,
+                providerName = providerName,
+                limit = limit
+            )
+        }.getOrNull() ?: return null
+
+        val kind = if (isTv) "tv" else "movie"
+        val cacheKey = "$kind:$cleanId"
+        synchronized(recsCacheLock) {
+            recsCache[cacheKey] = parsed
+        }
+        writeDiskRecommendations(cacheKey, parsed)
+        return parsed
+    }
+
+    /**
+     * Fetches TMDB viewer-curated recommendations (`/3/{tv|movie}/{id}/recommendations`)
+     * when branding was already cached without recommendations. Cached for 14 days
+     * (including verified empty HTTP 200 responses) and deduplicated in-flight.
+     */
+    suspend fun fetchRecommendations(
+        mediaId: String,
+        imdbId: String?,
+        type: MediaType,
+        sourceTitle: String,
+        sourceGenres: List<String>,
+        sourceYear: Int?,
+        providerName: String = "tmdb",
+        limit: Int = 12,
+        sourceOriginalLanguage: String? = null,
+        sourceOriginCountry: List<String> = emptyList(),
+        client: OkHttpClient = defaultHttpClient
+    ): List<MediaItem>? = withContext(Dispatchers.IO) {
+        if (type == MediaType.LIVE_TV) return@withContext emptyList()
+        val isTv = type == MediaType.TV_SERIES || type == MediaType.ANIME
+        val kind = if (isTv) "tv" else "movie"
+
+        loadCachedRecommendations(mediaId, imdbId, type)?.let { return@withContext it }
+        if (TmdbBridge.isQuotaLimited()) return@withContext null
+
+        val apiKey = TmdbBridge.DEFAULT_API_KEY
+        val tmdbId = resolveTmdbId(mediaId, imdbId, isTv = isTv, apiKey = apiKey, client = client)
+            ?: return@withContext null
+        val cacheKey = "$kind:$tmdbId"
+        synchronized(recsCacheLock) {
+            recsCache[cacheKey]?.let { return@withContext it }
+        }
+        readDiskRecommendations(cacheKey)?.let { diskHit ->
+            synchronized(recsCacheLock) { recsCache[cacheKey] = diskHit }
+            return@withContext diskHit
+        }
+
+        coalesceInFlight("recs:$cacheKey") {
+            synchronized(recsCacheLock) {
+                recsCache[cacheKey]?.let { return@coalesceInFlight it }
+            }
+            val url = appendApiKey(
+                "${TmdbBridge.BASE_URL}/$kind/$tmdbId/recommendations?language=en-US&page=1",
+                apiKey
+            )
+            val body = executeGet(url, client) ?: return@coalesceInFlight null
+            val parsed = runCatching {
+                val root = json.parseToJsonElement(body) as? JsonObject ?: return@coalesceInFlight null
+                val recsArr = root["results"] as? JsonArray ?: return@coalesceInFlight null
+                val isAnime = type == MediaType.ANIME ||
+                    (isTv && RecommendationMatcher.isAnimeSignal(sourceGenres, sourceOriginalLanguage, sourceOriginCountry))
+                filterTmdbRecommendations(
+                    recsArr = recsArr,
+                    sourceTmdbId = tmdbId,
+                    sourceTitle = sourceTitle,
+                    sourceGenres = sourceGenres,
+                    sourceIsTv = isTv,
+                    sourceIsAnime = isAnime,
+                    sourceOriginalLanguage = sourceOriginalLanguage,
+                    sourceOriginCountry = sourceOriginCountry,
+                    providerName = providerName,
+                    limit = limit
+                )
+            }.getOrNull() ?: return@coalesceInFlight null
+
+            synchronized(recsCacheLock) {
+                recsCache[cacheKey] = parsed
+            }
+            writeDiskRecommendations(cacheKey, parsed)
+            parsed
+        }
+    }
+
+    /**
+     * Preserves TMDB's native `/recommendations` collaborative-filtering ordering while
+     * removing adult, person, self, duplicate, zero-vote (when voted picks exist),
+     * movie/TV/anime mismatches, and unshared non-scripted/kids/documentary noise.
+     */
+    internal fun filterTmdbRecommendations(
+        recsArr: JsonArray?,
+        sourceTmdbId: String,
+        sourceTitle: String,
+        sourceGenres: List<String>,
+        sourceIsTv: Boolean,
+        sourceIsAnime: Boolean,
+        sourceOriginalLanguage: String? = null,
+        sourceOriginCountry: List<String> = emptyList(),
+        providerName: String = "tmdb",
+        limit: Int = 12
+    ): List<MediaItem> {
+        if (recsArr == null || recsArr.isEmpty() || limit <= 0) return emptyList()
+        val sourceType = when {
+            sourceIsTv && sourceIsAnime -> MediaType.ANIME
+            sourceIsTv -> MediaType.TV_SERIES
+            else -> MediaType.MOVIE
+        }
+        val sourceCanonGenres = RecommendationMatcher.canonicalizeGenres(sourceGenres)
+        val nonScriptedOrDocGenres = setOf("kids", "family", "reality", "talk", "news", "soap", "documentary")
+        val seenKeys = HashSet<String>(limit * 2)
+        val primary = ArrayList<MediaItem>(limit)
+        val zeroVoteFallback = ArrayList<MediaItem>(4)
+
+        for (rElem in recsArr) {
+            val rObj = (rElem as? JsonObject) ?: continue
+            if ((rObj["adult"] as? JsonPrimitive)?.booleanOrNull == true) continue
+            val rId = (rObj["id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() } ?: continue
+            val rTitle = ((rObj["title"] as? JsonPrimitive)?.contentOrNull
+                ?: (rObj["name"] as? JsonPrimitive)?.contentOrNull)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: continue
+            val rMediaTypeStr = (rObj["media_type"] as? JsonPrimitive)?.contentOrNull?.lowercase(Locale.US)
+            val rIsTv = when (rMediaTypeStr) {
+                "tv" -> true
+                "movie" -> false
+                "person" -> continue
+                else -> when {
+                    rObj.containsKey("first_air_date") || (rObj.containsKey("name") && !rObj.containsKey("title")) -> true
+                    rObj.containsKey("release_date") || (rObj.containsKey("title") && !rObj.containsKey("name")) -> false
+                    else -> sourceIsTv
+                }
+            }
+            val rGenreIds = (rObj["genre_ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull }.orEmpty()
+            val rGenres = RecommendationMatcher.resolveTmdbGenreNames(rGenreIds)
+            val rCanonGenres = RecommendationMatcher.canonicalizeGenres(rGenres)
+            val rOrigLang = (rObj["original_language"] as? JsonPrimitive)?.contentOrNull
+            val rOriginCountry = (rObj["origin_country"] as? JsonArray)?.mapNotNull {
+                (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { c -> c.isNotBlank() }
+            }.orEmpty()
+            val rIsAnime = RecommendationMatcher.isAnimeSignal(rGenres, rOrigLang, rOriginCountry)
+            val rType = when {
+                rIsTv && rIsAnime -> MediaType.ANIME
+                rIsTv -> MediaType.TV_SERIES
+                else -> MediaType.MOVIE
+            }
+            if (!RecommendationMatcher.isCompatibleMediaType(sourceType, rType)) continue
+            if (RecommendationMatcher.isMovieAnimeMismatch(sourceType, sourceIsAnime, sourceCanonGenres, rType, rIsAnime, rCanonGenres)) {
+                continue
+            }
+            if (RecommendationMatcher.isSelfMatch(sourceTmdbId, null, sourceTitle, rId, rTitle)) continue
+            if (sourceCanonGenres.isNotEmpty()) {
+                val unsharedNonScripted = rCanonGenres.any { it in nonScriptedOrDocGenres && it !in sourceCanonGenres }
+                if (unsharedNonScripted) continue
+            }
+            val rDate = (rObj["release_date"] as? JsonPrimitive)?.contentOrNull
+                ?: (rObj["first_air_date"] as? JsonPrimitive)?.contentOrNull
+            val rYear = rDate?.take(4)?.toIntOrNull()
+            val dedupKey = "${rType.name}|${com.euthopiar.core.repository.normalizeSearchTitle(rTitle)}|${rYear ?: 0}"
+            if (!seenKeys.add(dedupKey)) continue
+
+            val voteCount = (rObj["vote_count"] as? JsonPrimitive)?.intOrNull
+            val rPoster = (rObj["poster_path"] as? JsonPrimitive)?.contentOrNull?.let { "https://image.tmdb.org/t/p/w780$it" }
+            val rBackdrop = (rObj["backdrop_path"] as? JsonPrimitive)?.contentOrNull?.let { "https://image.tmdb.org/t/p/w1280$it" } ?: rPoster
+            val rRating = (rObj["vote_average"] as? JsonPrimitive)?.doubleOrNull
+                ?.takeIf { it > 0.0 }
+                ?.let { String.format(Locale.US, "%.1f", it) }
+
+            val item = MediaItem(
+                id = rId,
+                title = rTitle,
+                url = "tmdb://$rId",
+                posterUrl = rPoster,
+                backdropUrl = rBackdrop,
+                type = rType,
+                year = rYear,
+                rating = rRating,
+                provider = providerName,
+                genres = rGenres,
+                releaseDate = rDate,
+                voteCount = voteCount,
+                tmdbRating = rRating
+            )
+            if (voteCount == 0) {
+                zeroVoteFallback.add(item)
+            } else {
+                primary.add(item)
+                if (primary.size >= limit) break
+            }
+        }
+        return if (primary.isNotEmpty()) primary else zeroVoteFallback.take(limit)
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun clearRecommendationsCacheForTesting() {
+        synchronized(recsCacheLock) {
+            recsCache.clear()
+        }
+        synchronized(brandingCacheLock) {
+            brandingCache.clear()
+        }
+        imdbToTmdbCache.clear()
+        inFlightRequests.clear()
+        diskCacheDir = null
+    }
+
     private fun defaultWatchRegion(): String =
-        Locale.getDefault().country.uppercase(Locale.US).takeIf { it.length == 2 } ?: "US"
+        Locale.getDefault().country.uppercase(Locale.US).takeIf { it.length == 2 }
+            ?: com.euthopiar.core.addons.CatalogMetadataMediator.activeRegionCode
 
     private fun resolveCachedTmdbIdOnly(
         mediaId: String,

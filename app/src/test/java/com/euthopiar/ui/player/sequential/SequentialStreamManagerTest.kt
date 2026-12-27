@@ -18,8 +18,8 @@ import org.robolectric.annotation.Config
 class SequentialStreamManagerTest {
 
     @Test
-    fun isSequentialStream_recognizesNonRangeCloudStreams() {
-        val nonRangeUrls = listOf(
+    fun isSequentialStream_routesOnlyConfirmedNonSeekableStreams() {
+        val probeRequiredUrls = listOf(
             "https://video-downloads.googleusercontent.com/video.mp4",
             "https://drive.usercontent.google.com/download?id=123",
             "https://docs.googleusercontent.com/docs/securesc/xyz",
@@ -31,15 +31,32 @@ class SequentialStreamManagerTest {
             "https://custom-proxy.workers.dev/direct/video.mp4"
         )
 
-        for (url in nonRangeUrls) {
-            val resultAuto = SequentialStreamManager.isSequentialStream(url, StreamContainer.AUTO)
-            assertTrue("URL $url should be recognized as non-range cloud stream (AUTO)", resultAuto)
-
-            val resultMp4 = SequentialStreamManager.isSequentialStream(url, StreamContainer.MP4)
-            assertTrue("URL $url should be recognized as non-range cloud stream (MP4)", resultMp4)
-
-            val resultMkv = SequentialStreamManager.isSequentialStream(url, StreamContainer.MKV)
-            assertTrue("URL $url should be recognized as non-range cloud stream (MKV)", resultMkv)
+        for (url in probeRequiredUrls) {
+            // Host tier still marks these as PROBE_REQUIRED so isDashStream / grace timers know them
+            assertTrue("Expected PROBE_REQUIRED host for $url", SequentialStreamManager.isKnownSequentialCloudHost(url))
+            // Verified SEEKABLE uses direct OkHttpDataSource + real MKV Cues
+            assertFalse(
+                "Verified SEEKABLE $url must not be forced into sequential engine",
+                SequentialStreamManager.isSequentialStream(
+                    url,
+                    StreamContainer.MKV,
+                    probedSeekability = com.euthopiar.ui.player.SeekabilityStatus.SEEKABLE
+                )
+            )
+            // Unprobed stays direct (with probe-first & runtime downgrade net)
+            assertFalse(
+                "Unprobed $url should not be hard-blacklisted into sequential engine",
+                SequentialStreamManager.isSequentialStream(url, StreamContainer.AUTO)
+            )
+            // Confirmed NON_SEEKABLE_CLOUD routes cleanly into SequentialStreamEngine
+            assertTrue(
+                "Confirmed NON_SEEKABLE_CLOUD $url must route to sequential engine",
+                SequentialStreamManager.isSequentialStream(
+                    url,
+                    StreamContainer.MKV,
+                    probedSeekability = com.euthopiar.ui.player.SeekabilityStatus.NON_SEEKABLE_CLOUD
+                )
+            )
         }
 
         // Standard seekable CDN streams without Accept-Ranges: none are NOT hijacked into sequential pipe
@@ -110,15 +127,29 @@ class SequentialStreamManagerTest {
     }
 
     @Test
-    fun isSequentialStream_recognizesProgressiveStreamsWithDashInFilename() {
+    fun isSequentialStream_recognizesProgressiveStreamsWithDashInFilenameWhenNonSeekable() {
         val dashInFilenameUrls = listOf(
             "https://pixel.hubcloud.club/videos/dash-in-the-snow.mp4",
             "https://video-seed.dev/dashboard/movie.mkv",
             "https://gpdl.hubcloud.club/the-incredibles-dash-scene.webm"
         )
         for (url in dashInFilenameUrls) {
-            assertTrue("URL $url with MP4 should be sequential", SequentialStreamManager.isSequentialStream(url, StreamContainer.MP4))
-            assertTrue("URL $url with AUTO should be sequential", SequentialStreamManager.isSequentialStream(url, StreamContainer.AUTO))
+            assertTrue(
+                "URL $url with MP4 and NON_SEEKABLE_CLOUD should be sequential",
+                SequentialStreamManager.isSequentialStream(
+                    url,
+                    StreamContainer.MP4,
+                    probedSeekability = com.euthopiar.ui.player.SeekabilityStatus.NON_SEEKABLE_CLOUD
+                )
+            )
+            assertTrue(
+                "URL $url with AUTO and NON_SEEKABLE_CLOUD should be sequential",
+                SequentialStreamManager.isSequentialStream(
+                    url,
+                    StreamContainer.AUTO,
+                    probedSeekability = com.euthopiar.ui.player.SeekabilityStatus.NON_SEEKABLE_CLOUD
+                )
+            )
         }
     }
 

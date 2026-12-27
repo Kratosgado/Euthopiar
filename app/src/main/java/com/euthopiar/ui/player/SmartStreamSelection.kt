@@ -18,6 +18,18 @@ enum class SeekabilityStatus {
     UNKNOWN
 }
 
+enum class HostSeekTier {
+    ALLOW_DIRECT,
+    PROBE_REQUIRED,
+    ALWAYS_NON_SEEKABLE
+}
+
+data class ParsedHttpContentRange(
+    val start: Long,
+    val end: Long,
+    val total: Long
+)
+
 /**
  * Pure, JVM-testable policy for:
  * 1. Identifying download-style non-seekable cloud streams (allowing R2 & Pixeldrain when seekable).
@@ -28,37 +40,29 @@ object SmartStreamSelection {
 
     private val SEEKABLE_ALLOWED_CLOUD_HOSTS = listOf(
         "r2.cloudflarestorage.com",
-        ".r2.dev",
+        "r2.dev",
         "pixeldrain.dev",
         "pixeldrain.com",
         "pixeldrain.net"
     )
 
-    private val NON_SEEKABLE_CLOUD_HOSTS = listOf(
+    private val PROBE_REQUIRED_CLOUD_DOMAINS = listOf(
         "googleusercontent.com",
         "drive.usercontent.google.com",
         "docs.googleusercontent.com",
         "video-seed.dev",
         "cdn.video-gen.xyz",
-        "pixel.hubcloud",
-        "gpdl.hubcloud",
-        "hubcloud",
-        "hubdrive",
-        "hubcdn",
-        "gamerxyt",
-        "workers.dev",
-        "driveseed",
-        "driveleech",
-        "messycloud",
-        "vcloud",
-        "v-cloud",
-        "fastdl",
-        "gofile",
-        "filepress"
+        "workers.dev"
     )
 
-    private val CLOUD_LABEL_HINT_REGEX = Regex(
-        """(?i)\b(?:hubcloud|hubdrive|hubcdn|v-?cloud|driveseed|driveleech|messycloud|video-seed|10gbps|pixel\s*cloud)\b"""
+    private val PROBE_REQUIRED_HOST_LABELS = setOf(
+        "hubcloud",
+        "hubcdn"
+    )
+
+    private val STRICT_CONTENT_RANGE_REGEX = Regex(
+        """^bytes\s+(\d+)-(\d+)/(\d+)$""",
+        RegexOption.IGNORE_CASE
     )
 
     private val ISO3_DISPLAY_LABELS = mapOf(
@@ -108,15 +112,100 @@ object SmartStreamSelection {
             .removeSuffix("]")
     }
 
-    fun isSeekableAllowedCloudHost(url: String): Boolean {
-        val u = url.trim().lowercase(Locale.US)
-        return SEEKABLE_ALLOWED_CLOUD_HOSTS.any { u.contains(it) }
+    private fun hostMatchesDomain(host: String, domain: String): Boolean {
+        if (host.isBlank()) return false
+        val d = domain.trim().lowercase(Locale.US).removePrefix(".")
+        return host == d || host.endsWith(".$d")
     }
 
+    fun isSeekableAllowedCloudHost(url: String): Boolean {
+        val host = extractHostLower(url)
+        if (host.isBlank()) return false
+        return SEEKABLE_ALLOWED_CLOUD_HOSTS.any { hostMatchesDomain(host, it) }
+    }
+
+    fun classifyHostSeekTier(url: String): HostSeekTier {
+        val host = extractHostLower(url)
+        if (host.isBlank()) return HostSeekTier.ALLOW_DIRECT
+        if (SEEKABLE_ALLOWED_CLOUD_HOSTS.any { hostMatchesDomain(host, it) }) {
+            return HostSeekTier.ALLOW_DIRECT
+        }
+        if (PROBE_REQUIRED_CLOUD_DOMAINS.any { hostMatchesDomain(host, it) }) {
+            return HostSeekTier.PROBE_REQUIRED
+        }
+        if (host.split('.').any { it in PROBE_REQUIRED_HOST_LABELS }) {
+            return HostSeekTier.PROBE_REQUIRED
+        }
+        return HostSeekTier.ALLOW_DIRECT
+    }
+
+    /**
+     * Returns true when the host strictly requires live head+tail Range verification before
+     * trusting direct progressive seeking (never matches URL path/query substrings).
+     */
     fun isNonSeekableCloudHost(url: String): Boolean {
-        val u = url.trim().lowercase(Locale.US)
-        if (isSeekableAllowedCloudHost(u)) return false
-        return NON_SEEKABLE_CLOUD_HOSTS.any { u.contains(it) }
+        return classifyHostSeekTier(url) != HostSeekTier.ALLOW_DIRECT
+    }
+
+    fun parseStrictContentRange(
+        contentRangeHeader: String?,
+        expectedStart: Long? = null
+    ): ParsedHttpContentRange? {
+        val raw = contentRangeHeader?.trim() ?: return null
+        val match = STRICT_CONTENT_RANGE_REGEX.matchEntire(raw) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        val total = match.groupValues[3].toLongOrNull() ?: return null
+        if (end < start || total <= 1L || end >= total) return null
+        if (expectedStart != null && start != expectedStart) return null
+        return ParsedHttpContentRange(start = start, end = end, total = total)
+    }
+
+    /**
+     * Single source of truth for routing progressive HTTP playback to SequentialStreamEngine
+     * vs direct OkHttpDataSource (real MKV Cues seeking).
+     */
+    fun shouldUseSequentialEngine(
+        url: String,
+        container: StreamContainer? = null,
+        responseHeaders: Map<String, String> = emptyMap(),
+        probedSeekability: SeekabilityStatus? = null,
+        isLive: Boolean = false
+    ): Boolean {
+        if (isLive) return false
+        val trimmed = url.trim()
+        val lower = trimmed.lowercase(Locale.US)
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false
+        }
+        val host = extractHostLower(trimmed)
+        if (host == "127.0.0.1" || host == "localhost" || host == "::1") {
+            return false
+        }
+        val contentType = responseHeaders.entries
+            .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+            ?.value
+            ?.lowercase(Locale.US)
+            .orEmpty()
+        if (container == StreamContainer.HLS ||
+            ((container == null || container == StreamContainer.AUTO) &&
+                (lower.contains(".m3u8") || lower.contains("format=m3u8") || contentType.contains("mpegurl")))
+        ) {
+            return false
+        }
+        if (container == StreamContainer.DASH ||
+            ((container == null || container == StreamContainer.AUTO) &&
+                (lower.contains(".mpd") || lower.contains("format=mpd") || contentType.contains("dash+xml")))
+        ) {
+            return false
+        }
+        if (container == StreamContainer.TS || container == StreamContainer.P2P) {
+            return false
+        }
+        if (hasAcceptRangesNone(responseHeaders)) {
+            return true
+        }
+        return probedSeekability == SeekabilityStatus.NON_SEEKABLE_CLOUD
     }
 
     fun hasAcceptRangesNone(responseHeaders: Map<String, String>): Boolean {
@@ -182,24 +271,11 @@ object SmartStreamSelection {
             return false
         }
 
-        // Explicit non-seekable header always wins (including R2/Pixeldrain if misconfigured)
+        // Option C: transport & UX agree strictly on verified seekability evidence.
+        // Only explicit `Accept-Ranges: none` (or probed NON_SEEKABLE_CLOUD at call sites)
+        // marks a stream as a non-seekable download-style cloud stream; PROBE_REQUIRED hosts
+        // are verified via live head+tail Range probes instead of blindly blacklisted.
         if (hasAcceptRangesNone(responseHeaders)) {
-            return true
-        }
-
-        // Owner decision: allow R2 and Pixeldrain when they support normal seeking
-        if (isSeekableAllowedCloudHost(lower)) {
-            return false
-        }
-
-        if (isNonSeekableCloudHost(lower)) {
-            return true
-        }
-
-        // Note: Do NOT blindly trust plugin `isSequentialFlag` upfront — plugins like freekz.js (StreamHub Direct),
-        // 1tamilmv.js, 4khdhub.js, and hdhub4u.js set isSequential:true on seekable MP4/MKV CDNs as well.
-        // Instead, live HTTP Range probing (evaluateHttpSeekability) verifies actual seekability!
-        if (sourceLabel.isNotBlank() && CLOUD_LABEL_HINT_REGEX.containsMatchIn(sourceLabel)) {
             return true
         }
 
@@ -207,9 +283,10 @@ object SmartStreamSelection {
     }
 
     /**
-     * Evaluates true seekability from a lightweight HEAD or Range: bytes=0-1 GET probe.
-     * Detects addon redirect gateways (e.g. Movies4U -> HubCloud/Google CDN) and servers that
-     * ignore Range requests (`200 OK` without `Content-Range` or `Accept-Ranges: none`).
+     * Evaluates true seekability from a lightweight HEAD or Range GET probe.
+     * - Rejects HEAD `Accept-Ranges: bytes` alone for PROBE_REQUIRED hosts (forces Range GET).
+     * - Validates strict `bytes start-end/total` Content-Range syntax on `206 Partial Content`.
+     * - Leaves `429`/5xx/transient codes as `UNKNOWN` so flaky rate limits never poison a host.
      */
     fun evaluateHttpSeekability(
         statusCode: Int,
@@ -217,7 +294,8 @@ object SmartStreamSelection {
         contentRangeHeader: String?,
         contentTypeHeader: String?,
         finalUrl: String,
-        wasRangeGet: Boolean
+        wasRangeGet: Boolean,
+        expectedRangeStart: Long? = null
     ): SeekabilityStatus {
         val ctLower = contentTypeHeader?.lowercase(Locale.US).orEmpty()
         if (ctLower.contains("mpegurl") || ctLower.contains("dash+xml")) {
@@ -229,21 +307,24 @@ object SmartStreamSelection {
             return SeekabilityStatus.NON_SEEKABLE_CLOUD
         }
 
-        if (isNonSeekableCloudHost(finalUrl)) {
-            return SeekabilityStatus.NON_SEEKABLE_CLOUD
-        }
-
-        val hasContentRange = !contentRangeHeader.isNullOrBlank()
         return if (wasRangeGet) {
-            when {
-                statusCode == 206 || hasContentRange -> SeekabilityStatus.SEEKABLE
-                statusCode == 200 -> SeekabilityStatus.NON_SEEKABLE_CLOUD
+            when (statusCode) {
+                206 -> if (parseStrictContentRange(contentRangeHeader, expectedRangeStart) != null) {
+                    SeekabilityStatus.SEEKABLE
+                } else {
+                    SeekabilityStatus.NON_SEEKABLE_CLOUD
+                }
+                200, 405, 501 -> SeekabilityStatus.NON_SEEKABLE_CLOUD
+                416 -> SeekabilityStatus.UNKNOWN
                 else -> SeekabilityStatus.UNKNOWN
             }
         } else {
-            when {
-                acceptRanges == "bytes" -> SeekabilityStatus.SEEKABLE
-                else -> SeekabilityStatus.UNKNOWN
+            if (classifyHostSeekTier(finalUrl) == HostSeekTier.PROBE_REQUIRED) {
+                SeekabilityStatus.UNKNOWN
+            } else if (acceptRanges == "bytes") {
+                SeekabilityStatus.SEEKABLE
+            } else {
+                SeekabilityStatus.UNKNOWN
             }
         }
     }

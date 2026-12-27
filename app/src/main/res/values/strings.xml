@@ -289,6 +289,14 @@
     <string name="settings_haptic_feedback_subtitle">Tactile vibration on taps, toggles, and gestures</string>
     <string name="settings_glass_blur_title">Glass blur effects</string>
     <string name="settings_glass_blur_subtitle">Frosted blur behind menus and dialogs</string>
+    <string name="settings_glass_perf_title">Glass performance mode</string>
+    <string name="settings_glass_perf_subtitle">Lighter blur without lens refraction for smoother scrolling &amp; battery</string>
+    <string name="settings_progressive_blur_title">Progressive header blur</string>
+    <string name="settings_progressive_blur_subtitle">Feathers the top scroll edge smoothly into content</string>
+    <string name="settings_refresh_rate_title">Display refresh rate</string>
+    <string name="settings_refresh_rate_auto">Auto</string>
+    <string name="settings_refresh_rate_auto_desc">Follows system adaptive refresh rate</string>
+    <string name="settings_refresh_rate_fixed_desc">Prefers %1$d Hz when supported</string>
     <string name="settings_amoled_title">AMOLED true black</string>
     <string name="settings_amoled_subtitle">Pure black background without ambient haze for OLED screens</string>
     <string name="settings_appearance_reset_pill">Reset interface defaults</string>
@@ -390,6 +398,17 @@
     <string name="home_share_chooser">Share %1$s</string>
     <string name="home_moved_to_status">Moved to %1$s</string>
     <string name="home_added_to_status">Added to %1$s</string>
+    <string name="home_provider_showing">Showing %1$s on Home</string>
+    <string name="home_provider_loading">Loading %1$s…</string>
+    <string name="home_provider_clear">Clear</string>
+    <string name="home_browse_by_provider">Browse by Provider</string>
+    <string name="home_movies_on">Movies on</string>
+    <string name="home_series_on">TV Series on</string>
+    <string name="home_view_more">View more</string>
+    <string name="home_show_less">Show less</string>
+    <string name="home_load_more">Load more</string>
+    <string name="home_loading_more">Loading…</string>
+    <string name="home_all_loaded">All %1$d loaded</string>
 
     <!-- Search Screen -->
     <string name="search_headline_single">Find something.</string>

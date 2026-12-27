@@ -116,6 +116,12 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
             } catch (_: Exception) {}
 
             try {
+                // Eagerly hydrate gifts/entitlements on every cold start so cleared app data
+                // immediately resets any OS-persisted premium launcher <activity-alias>.
+                com.euthopiar.data.gifts.GiftManager.getInstance(this@EuthopiarApp)
+            } catch (_: Exception) {}
+
+            try {
                 val crashEnabled = PreferencesRepository.getInstance(this@EuthopiarApp).crashReportingEnabled.first()
                 com.euthopiar.data.telemetry.AppCrashReporter.setEnabledSync(this@EuthopiarApp, crashEnabled)
                 if (crashEnabled) {

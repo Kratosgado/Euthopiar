@@ -81,6 +81,7 @@ fun OfflineBanner(
             contentAlignment = Alignment.Center
         ) {
             val isLiquidGlass = LocalGlassStyle.current == com.euthopiar.data.preferences.GlassStyle.LIQUID
+            val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
             val pillSurfaceModifier = Modifier
                 .clip(ShapeFull)
                 .then(
@@ -101,6 +102,9 @@ fun OfflineBanner(
                                 listOf(HazeTint(bannerFill))
                             }
                             noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.NoiseFactor
+                            inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                                EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                            )
                             fallbackTint = HazeTint(fallbackFill)
                         }
                     } else {

@@ -307,6 +307,7 @@ fun EpisodeSelectorPanel(
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val playerHaze = LocalPlayerHazeState.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
     val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -401,6 +402,9 @@ fun EpisodeSelectorPanel(
                             }
                             tints = listOf(HazeTint(Color.Black.copy(alpha = 0.28f)))
                             noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.AppleFrostNoiseFactor
+                            inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                                EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                            )
                             fallbackTint = HazeTint(Color.Black.copy(alpha = 0.82f))
                         }
                     } else {

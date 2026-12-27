@@ -9,30 +9,59 @@ import org.junit.Test
 class SmartStreamSelectionTest {
 
     @Test
-    fun `classifies download cloud hosts and allows seekable R2 and Pixeldrain`() {
-        val cloudUrls = listOf(
+    fun `option C separates strict host tiers from non-seekable evidence`() {
+        val probeRequiredUrls = listOf(
             "https://video-downloads.googleusercontent.com/video.mp4",
             "https://drive.usercontent.google.com/download?id=abc",
             "https://video-seed.dev/file.mkv",
             "https://pixel.hubcloud.club/file",
             "https://my-proxy.workers.dev/direct/movie.mkv",
-            "https://driveseed.example.com/file"
+            "https://hubcdn.example.com/file.mkv"
         )
-        cloudUrls.forEach { url ->
-            assertTrue(
-                "Expected cloud download classification for $url",
+        probeRequiredUrls.forEach { url ->
+            assertEquals(
+                "Expected PROBE_REQUIRED tier for $url",
+                HostSeekTier.PROBE_REQUIRED,
+                SmartStreamSelection.classifyHostSeekTier(url)
+            )
+            // Unprobed PROBE_REQUIRED hosts are NOT falsely labeled download-only cloud streams
+            assertFalse(
+                "Unprobed PROBE_REQUIRED host should not be pre-labeled non-seekable: $url",
                 SmartStreamSelection.isCloudDownloadStream(url = url, container = StreamContainer.MKV)
             )
         }
 
-        // Owner decision: allow R2 (cloudflarestorage + r2.dev) and Pixeldrain when they support normal seeking
+        // Strict host matching ignores path/query substrings and gateway labels
+        val innocentUrls = listOf(
+            "https://cdn.example.com/vcloud/movie.mkv?ref=hubcloud",
+            "https://cdn.example.com/messycloud-mirror/video.mp4",
+            "https://driveseed.example.com/file.mkv"
+        )
+        innocentUrls.forEach { url ->
+            assertEquals(
+                "Path/query/gateway must not trigger transport blacklist: $url",
+                HostSeekTier.ALLOW_DIRECT,
+                SmartStreamSelection.classifyHostSeekTier(url)
+            )
+            assertFalse(
+                SmartStreamSelection.isCloudDownloadStream(
+                    url = url,
+                    container = StreamContainer.MKV,
+                    sourceLabel = "HubCloud V-Cloud MessyCloud"
+                )
+            )
+        }
+
+        // Owner decision: allow R2 (cloudflarestorage + r2.dev) and Pixeldrain as ALLOW_DIRECT
         val allowedHosts = listOf(
             "https://bucket.r2.cloudflarestorage.com/movie.mkv",
             "https://pub-12345.r2.dev/movie.mkv",
+            "https://r2.dev/movie.mkv",
             "https://pixeldrain.dev/api/file/abc123",
             "https://pixeldrain.com/api/file/xyz789"
         )
         allowedHosts.forEach { url ->
+            assertEquals(HostSeekTier.ALLOW_DIRECT, SmartStreamSelection.classifyHostSeekTier(url))
             assertFalse(
                 "Expected seekable allowed host for $url",
                 SmartStreamSelection.isCloudDownloadStream(
@@ -63,7 +92,7 @@ class SmartStreamSelectionTest {
             )
         )
 
-        // Live Range probe distinguishes seekable StreamHub Direct (206) from cloud Movies4U (200 / redirect)
+        // Strict Range probe distinguishes verified 206 (even on hubcdn) from 200 / malformed Content-Range
         assertEquals(
             SeekabilityStatus.SEEKABLE,
             SmartStreamSelection.evaluateHttpSeekability(
@@ -72,7 +101,20 @@ class SmartStreamSelectionTest {
                 contentRangeHeader = "bytes 0-1/100000",
                 contentTypeHeader = "video/mp4",
                 finalUrl = "https://cdn.example.com/streamhub.mp4",
-                wasRangeGet = true
+                wasRangeGet = true,
+                expectedRangeStart = 0L
+            )
+        )
+        assertEquals(
+            SeekabilityStatus.SEEKABLE,
+            SmartStreamSelection.evaluateHttpSeekability(
+                statusCode = 206,
+                acceptRangesHeader = "bytes",
+                contentRangeHeader = "bytes 0-0/100000",
+                contentTypeHeader = "video/x-matroska",
+                finalUrl = "https://hubcdn.example.com/file.mkv",
+                wasRangeGet = true,
+                expectedRangeStart = 0L
             )
         )
         assertEquals(
@@ -83,18 +125,20 @@ class SmartStreamSelectionTest {
                 contentRangeHeader = null,
                 contentTypeHeader = "video/x-matroska",
                 finalUrl = "https://movies4u-proxy.example.com/stream",
-                wasRangeGet = true
+                wasRangeGet = true,
+                expectedRangeStart = 0L
             )
         )
+        // HEAD Accept-Ranges: bytes is NOT trusted on PROBE_REQUIRED hosts
         assertEquals(
-            SeekabilityStatus.NON_SEEKABLE_CLOUD,
+            SeekabilityStatus.UNKNOWN,
             SmartStreamSelection.evaluateHttpSeekability(
-                statusCode = 206,
+                statusCode = 200,
                 acceptRangesHeader = "bytes",
-                contentRangeHeader = "bytes 0-1/100000",
+                contentRangeHeader = null,
                 contentTypeHeader = "video/x-matroska",
-                finalUrl = "https://hubcdn.example.com/file.mkv",
-                wasRangeGet = true
+                finalUrl = "https://my-proxy.workers.dev/movie.mkv",
+                wasRangeGet = false
             )
         )
 

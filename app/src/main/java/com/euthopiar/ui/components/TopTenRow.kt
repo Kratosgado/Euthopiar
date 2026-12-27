@@ -449,16 +449,14 @@ private fun TopTenRankCardCinemaOutline(
     }
     val strokeBrush = remember(isAmoled) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = if (isAmoled) 0.88f else 0.92f),
-            0.52f to Color(0xFFC8D2E3).copy(alpha = if (isAmoled) 0.42f else 0.48f),
-            1.0f to Color(0xFF7B859A).copy(alpha = 0.14f)
+            0.0f to Color.White.copy(alpha = if (isAmoled) 0.90f else 0.94f),
+            0.58f to Color(0xFFCBD5E1).copy(alpha = if (isAmoled) 0.50f else 0.56f),
+            1.0f to Color(0xFF8D99AE).copy(alpha = 0.26f)
         )
     }
-    val interiorFillColor = if (isAmoled) {
-        Color.Black.copy(alpha = 0.78f)
-    } else {
-        Background.copy(alpha = 0.84f)
-    }
+    // Solid opaque core cleanly masks the inner half of the centered Stroke so no ghost
+    // double-edge shadow line bleeds beneath the white numeral rim.
+    val interiorFillColor = if (isAmoled) Color.Black else Background
 
     val rankContentDesc = androidx.compose.ui.res.stringResource(
         com.euthopiar.R.string.home_top_10_rank_a11y,
@@ -520,21 +518,26 @@ private fun TopTenRankCardCinemaOutline(
             )
         }
 
-        // LAYER 2: POSTER CARD with subtle left-edge cast shadow separating it physically above the numeral
+        // LAYER 2: POSTER CARD with soft rounded left-edge cast shadow that scales with the poster
         Box(
             modifier = Modifier
                 .width(posterWidth)
                 .fillMaxHeight()
                 .align(Alignment.CenterEnd)
                 .zIndex(2f)
+                .graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                }
                 .drawBehind {
-                    val shadowW = 18.dp.toPx()
+                    val shadowW = 16.dp.toPx()
+                    val radius = 10.dp.toPx()
                     val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
-                    val startX = if (isRtl) size.width else -shadowW
-                    val endX = if (isRtl) size.width + shadowW else 0f
+                    val startX = if (isRtl) size.width - radius else -shadowW
+                    val endX = if (isRtl) size.width + shadowW else radius
                     val brush = if (isRtl) {
                         Brush.horizontalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.62f),
+                            0.0f to Color.Black.copy(alpha = 0.55f),
                             1.0f to Color.Transparent,
                             startX = startX,
                             endX = endX
@@ -542,20 +545,17 @@ private fun TopTenRankCardCinemaOutline(
                     } else {
                         Brush.horizontalGradient(
                             0.0f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.62f),
+                            1.0f to Color.Black.copy(alpha = 0.55f),
                             startX = startX,
                             endX = endX
                         )
                     }
-                    drawRect(
+                    drawRoundRect(
                         brush = brush,
-                        topLeft = Offset(startX, 6.dp.toPx()),
-                        size = Size(shadowW, (size.height - 12.dp.toPx()).coerceAtLeast(1f))
+                        topLeft = Offset(startX, 0f),
+                        size = Size(shadowW + radius, size.height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius)
                     )
-                }
-                .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
                 }
                 .clip(ShapeS)
                 .background(SurfaceLow)

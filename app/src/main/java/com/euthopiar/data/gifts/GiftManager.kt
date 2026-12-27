@@ -154,8 +154,16 @@ class GiftManager private constructor(private val context: Context) {
     }
 
     suspend fun hydrateFromDisk(currentUserId: String?): Boolean {
+        var hadIoError = false
         val prefs = context.giftsDataStore.data
-            .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+            .catch { ex ->
+                if (ex is IOException) {
+                    hadIoError = true
+                    emit(emptyPreferences())
+                } else {
+                    throw ex
+                }
+            }
             .first()
 
         val diskPending = prefs[Keys.PENDING_GIFT_CODE]?.takeIf { it.isNotBlank() }
@@ -163,18 +171,28 @@ class GiftManager private constructor(private val context: Context) {
             _pendingGiftCode.value = diskPending
         }
 
-        val storedUser = prefs[Keys.RECEIPT_USER_ID]?.takeIf { it.isNotBlank() } ?: run {
-            _grants.value = emptyList()
-            _unopenedGiftsCount.value = 0
-            _entitlements.value = EntitlementSnapshot.EMPTY
-            return false
+        val storedUser = prefs[Keys.RECEIPT_USER_ID]?.takeIf { it.isNotBlank() }
+        if (storedUser == null) {
+            if (shouldRevertIconOnEmptyDiskState(hadIoError = hadIoError, storedUser = storedUser)) {
+                _grants.value = emptyList()
+                _unopenedGiftsCount.value = 0
+                _entitlements.value = EntitlementSnapshot.EMPTY
+                // Android Clear Data resets DataStore/Room but NOT PackageManager <activity-alias>
+                // flags; revert any OS-persisted premium launcher icon back to the free default.
+                com.euthopiar.data.icons.AppIconManager.enforceEntitlementIfNeeded(context, EntitlementSnapshot.EMPTY)
+                return false
+            }
+            // Transient DataStore IOException: preserve in-memory state and OS launcher icon,
+            // and signal syncWithServer to refresh from the backend.
+            return true
         }
 
         if (!currentUserId.isNullOrBlank() && storedUser != currentUserId) {
             _grants.value = emptyList()
             _unopenedGiftsCount.value = 0
             _entitlements.value = EntitlementSnapshot.EMPTY
-            return false
+            // Leave OS launcher alias enforcement to clearForSignOut() or server-confirmed syncWithServer().
+            return true
         }
 
         val cachedGrants = prefs[Keys.GRANTS_JSON]?.let { raw ->
@@ -184,8 +202,8 @@ class GiftManager private constructor(private val context: Context) {
         val unopenedCount = cachedGrants.count { it.statusEnum == GiftStatus.UNOPENED }
         _unopenedGiftsCount.value = unopenedCount
 
-        val payloadB64 = prefs[Keys.RECEIPT_PAYLOAD_B64] ?: return false
-        val sigB64 = prefs[Keys.RECEIPT_SIG_B64] ?: return false
+        val payloadB64 = prefs[Keys.RECEIPT_PAYLOAD_B64] ?: return true
+        val sigB64 = prefs[Keys.RECEIPT_SIG_B64] ?: return true
         val envelope = MintGiftReceiptEnvelope(
             payloadB64 = payloadB64,
             signatureB64 = sigB64,
@@ -228,9 +246,10 @@ class GiftManager private constructor(private val context: Context) {
                         unopenedCount = unopenedCount,
                         isOfflineDegraded = true,
                     )
+                    // Never revert OS launcher icon pre-sync on offline expiry or clock skew.
                     true
                 } else {
-                    _entitlements.value = GiftEntitlementResolver.resolveFromReceipt(
+                    val resolved = GiftEntitlementResolver.resolveFromReceipt(
                         receipt = receipt,
                         currentAppBuild = currentAppBuildCode,
                         nowMs = fullEval.effectiveNowMs,
@@ -238,6 +257,8 @@ class GiftManager private constructor(private val context: Context) {
                         unopenedCount = unopenedCount,
                         isOfflineDegraded = false,
                     ).withBundledCatalogIfAllAccess(PixelArtCatalog.allBundledCosmeticDescriptors())
+                    _entitlements.value = resolved
+                    com.euthopiar.data.icons.AppIconManager.enforceEntitlementIfNeeded(context, resolved)
                     fullEval.needsServerRefresh
                 }
             }
@@ -247,6 +268,7 @@ class GiftManager private constructor(private val context: Context) {
                     unopenedCount = unopenedCount,
                     isOfflineDegraded = true,
                 )
+                // Never revert OS launcher icon pre-sync on rejected receipt (e.g. key rotation).
                 true
             }
         }
@@ -575,6 +597,9 @@ class GiftManager private constructor(private val context: Context) {
 
     companion object {
         private const val VERSION_CHECK_MIN_INTERVAL_MS = 30_000L
+
+        internal fun shouldRevertIconOnEmptyDiskState(hadIoError: Boolean, storedUser: String?): Boolean =
+            !hadIoError && storedUser.isNullOrBlank()
 
         internal fun grantHasEquippableCosmetics(grant: GiftGrantRecord): Boolean =
             grant.entitlements.any { ent ->

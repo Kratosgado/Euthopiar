@@ -187,7 +187,6 @@ internal object SyncEfficiencyPolicy {
         remoteIsDeleted: Boolean,
         remoteClientUpdatedAtMs: Long
     ): Boolean {
-        if (!localIsDirty) return true
         if (remoteClientUpdatedAtMs > localClientUpdatedAtMs) return true
         if (remoteClientUpdatedAtMs == localClientUpdatedAtMs && !localIsDeleted && remoteIsDeleted) return true
         return false

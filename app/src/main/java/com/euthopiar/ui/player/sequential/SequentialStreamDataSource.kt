@@ -6,7 +6,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
-import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.io.InputStream
@@ -55,59 +54,18 @@ class SequentialStreamDataSource(
                 else -> C.LENGTH_UNSET.toLong()
             }
         } else {
-            // Offset is outside local sequential buffer (e.g. EOF Cues fetch or forward scrubbing).
-            // Hit the pinned CDN URL directly with an HTTP Range request.
-            val targetUrl = SequentialStreamManager.getPinnedUrl(session.url) ?: session.resolvedUrl
-            val reqBuilder = Request.Builder().url(targetUrl)
-            session.headers.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-            if (session.headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                reqBuilder.header("User-Agent", com.euthopiar.core.network.AppUserAgent.get(session.context))
-            }
-
-            val rangeHeader = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                "bytes=$targetOffset-${targetOffset + dataSpec.length - 1}"
-            } else {
-                "bytes=$targetOffset-"
-            }
-            reqBuilder.header("Range", rangeHeader)
-
-            var rangeOpened = false
-            try {
-                val response = session.okHttpClient.newCall(reqBuilder.build()).execute()
-                if (response.code == 206 || (response.code == 200 && targetOffset == 0L)) {
-                    session.acceptsRanges = true
-                    val finalUrl = response.request.url.toString()
-                    session.resolvedUrl = finalUrl
-                    SequentialStreamManager.pinResolvedUrl(session.url, finalUrl)
-
-                    val body = response.body
-                    if (body != null) {
-                        this.rangeResponse = response
-                        this.rangeInputStream = body.byteStream()
-                        this.readPosition = targetOffset
-                        this.bytesRemaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-                            dataSpec.length
-                        } else {
-                            val cl = body.contentLength()
-                            if (cl >= 0L) cl else C.LENGTH_UNSET.toLong()
-                        }
-                        this.useRangeRequest = true
-                        rangeOpened = true
-                    } else {
-                        session.acceptsRanges = false
-                        response.close()
-                    }
-                } else {
-                    if (response.code == 200 || response.code == 416 || response.code == 405 || response.code == 501) {
-                        session.acceptsRanges = false
-                    }
-                    response.close()
-                }
-            } catch (_: Exception) {
-                session.acceptsRanges = false
-            }
+            // Offset is outside local sequential buffer (e.g. EOF Cues fetch, forward scrubbing,
+            // or evicted backward seek). Clear any queued cluster-wait target before taking the
+            // Range branch so download backpressure and eviction anchors stay healthy.
+            session.clearPendingSeekTarget()
+            // Hit the pinned CDN URL directly with HTTP Range and
+            // auto-evict + re-resolve the original gateway URL if the pin is stale.
+            val rangeOpened = tryOpenRangeStream(targetOffset, dataSpec.length)
 
             if (!rangeOpened) {
+                if (session.isOffsetEvicted(targetOffset)) {
+                    throw EvictedOffsetException(targetOffset, session.evictionFloorOffset)
+                }
                 // Server doesn't support Range requests; fallback to sequential session await
                 useRangeRequest = false
                 cleanupRangeStream()
@@ -156,6 +114,20 @@ class SequentialStreamDataSource(
         } else {
             try {
                 session.readAt(readPosition, buffer, offset, toRead)
+            } catch (evicted: EvictedOffsetException) {
+                val totalLen = session.totalContentLength
+                if (totalLen in 1L..readPosition) return C.RESULT_END_OF_INPUT
+                if (!tryOpenRangeStream(readPosition, bytesRemaining)) {
+                    throw evicted
+                }
+                val stream = rangeInputStream ?: return C.RESULT_END_OF_INPUT
+                val upgradedToRead = if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
+                    length
+                } else {
+                    minOf(length.toLong(), bytesRemaining).toInt()
+                }
+                val read = stream.read(buffer, offset, upgradedToRead)
+                if (read == -1) C.RESULT_END_OF_INPUT else read
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw InterruptedIOException("Read interrupted")
@@ -180,6 +152,32 @@ class SequentialStreamDataSource(
             opened = false
             transferEnded()
         }
+    }
+
+    private fun tryOpenRangeStream(targetOffset: Long, requestedLength: Long): Boolean {
+        cleanupRangeStream()
+        val result = session.openRangeResponse(targetOffset, requestedLength)
+        if (result is RangeOpenResult.Opened) {
+            val body = result.response.body
+            if (body == null) {
+                result.response.close()
+                return false
+            }
+            session.clearPendingSeekTarget()
+            this.rangeResponse = result.response
+            this.rangeInputStream = body.byteStream()
+            this.readPosition = targetOffset
+            val cl = body.contentLength()
+            this.bytesRemaining = when {
+                requestedLength != C.LENGTH_UNSET.toLong() && cl >= 0L -> minOf(requestedLength, cl)
+                requestedLength != C.LENGTH_UNSET.toLong() -> requestedLength
+                cl >= 0L -> cl
+                else -> C.LENGTH_UNSET.toLong()
+            }
+            this.useRangeRequest = true
+            return true
+        }
+        return false
     }
 
     private fun cleanupRangeStream() {

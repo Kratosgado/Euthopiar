@@ -32,7 +32,9 @@ data class MediaItem(
     val genres: List<String> = emptyList(),
     val releaseDate: String? = null,
     val releaseStatus: ReleaseStatus? = null,
-    val episodeCount: Int? = null
+    val episodeCount: Int? = null,
+    val voteCount: Int? = null,
+    val tmdbRating: String? = null
 ) {
     fun withEnrichment(
         logoUrl: String? = this.logoUrl,
@@ -45,7 +47,9 @@ data class MediaItem(
         genres: List<String> = this.genres,
         releaseDate: String? = this.releaseDate,
         releaseStatus: ReleaseStatus? = this.releaseStatus,
-        episodeCount: Int? = this.episodeCount
+        episodeCount: Int? = this.episodeCount,
+        voteCount: Int? = this.voteCount,
+        tmdbRating: String? = this.tmdbRating
     ): MediaItem {
         return this.copy(
             logoUrl = logoUrl ?: this.logoUrl,
@@ -58,7 +62,9 @@ data class MediaItem(
             genres = if (genres.isNotEmpty()) genres else this.genres,
             releaseDate = releaseDate ?: this.releaseDate,
             releaseStatus = releaseStatus ?: this.releaseStatus,
-            episodeCount = episodeCount ?: this.episodeCount
+            episodeCount = episodeCount ?: this.episodeCount,
+            voteCount = voteCount ?: this.voteCount,
+            tmdbRating = tmdbRating ?: this.tmdbRating
         )
     }
 }
@@ -135,7 +141,11 @@ data class MediaDetail(
     val trailerUrl: String? = null,
     val trailers: List<MediaTrailer> = emptyList(),
     val directors: List<String> = emptyList(),
-    val seasonPosters: Map<Int, String> = emptyMap()
+    val seasonPosters: Map<Int, String> = emptyMap(),
+    val originalLanguage: String? = null,
+    val originCountry: List<String> = emptyList(),
+    val voteCount: Int? = null,
+    val tmdbRating: String? = null
 )
 
 @Immutable

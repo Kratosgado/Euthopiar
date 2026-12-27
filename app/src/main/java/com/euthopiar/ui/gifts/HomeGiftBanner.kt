@@ -74,6 +74,7 @@ fun HomeGiftBanner(
     val unopenedCount by giftManager.unopenedGiftsCount.collectAsState()
     val isAmoled = LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val reduceMotion = LocalReduceMotion.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
@@ -123,6 +124,9 @@ fun HomeGiftBanner(
                                     )
                                 }
                                 noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.NoiseFactor
+                                inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                                    EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                                )
                                 fallbackTint = HazeTint(fallbackFill)
                             }
                         } else {

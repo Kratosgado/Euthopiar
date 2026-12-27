@@ -54,6 +54,15 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
     private val _glassStyle = kotlinx.coroutines.flow.MutableStateFlow(GlassStyle.LIQUID)
     val glassStyle: StateFlow<GlassStyle> = _glassStyle
 
+    private val _glassPerformanceMode = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val glassPerformanceMode: StateFlow<Boolean> = _glassPerformanceMode
+
+    private val _progressiveTopBlur = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val progressiveTopBlur: StateFlow<Boolean> = _progressiveTopBlur
+
+    private val _preferredRefreshRateHz = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val preferredRefreshRateHz: StateFlow<Int> = _preferredRefreshRateHz
+
     private val _mediaDetailsLayoutStyle = kotlinx.coroutines.flow.MutableStateFlow(prefs.cachedMediaDetailsLayoutStyle)
     val mediaDetailsLayoutStyle: StateFlow<MediaDetailsLayoutStyle> = _mediaDetailsLayoutStyle
 
@@ -111,6 +120,15 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         }
         viewModelScope.launch {
             prefs.glassStyle.collect { _glassStyle.value = it }
+        }
+        viewModelScope.launch {
+            prefs.glassPerformanceMode.collect { _glassPerformanceMode.value = it }
+        }
+        viewModelScope.launch {
+            prefs.progressiveTopBlur.collect { _progressiveTopBlur.value = it }
+        }
+        viewModelScope.launch {
+            prefs.preferredRefreshRateHz.collect { _preferredRefreshRateHz.value = it }
         }
         viewModelScope.launch {
             prefs.mediaDetailsLayoutStyle.collect { _mediaDetailsLayoutStyle.value = it }
@@ -203,6 +221,22 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         }
     }
 
+    fun setGlassPerformanceMode(enabled: Boolean) {
+        _glassPerformanceMode.value = enabled
+        viewModelScope.launch { prefs.setGlassPerformanceMode(enabled) }
+    }
+
+    fun setProgressiveTopBlur(enabled: Boolean) {
+        _progressiveTopBlur.value = enabled
+        viewModelScope.launch { prefs.setProgressiveTopBlur(enabled) }
+    }
+
+    fun setPreferredRefreshRateHz(hz: Int) {
+        val clean = hz.coerceAtLeast(0)
+        _preferredRefreshRateHz.value = clean
+        viewModelScope.launch { prefs.setPreferredRefreshRateHz(clean) }
+    }
+
     fun setMediaDetailsLayoutStyle(style: MediaDetailsLayoutStyle) {
         _mediaDetailsLayoutStyle.value = style
         viewModelScope.launch { prefs.setMediaDetailsLayoutStyle(style) }
@@ -233,6 +267,9 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         setLongPressStyle(LongPressSheetStyle.GLASS_MENU)
         setUiBlurEnabled(true)
         setGlassStyle(GlassStyle.LIQUID)
+        setGlassPerformanceMode(false)
+        setProgressiveTopBlur(false)
+        setPreferredRefreshRateHz(0)
         setMediaDetailsLayoutStyle(MediaDetailsLayoutStyle.MONOGRAPH)
         setEpisodeLayoutStyle(EpisodeLayoutStyle.HORIZONTAL)
         setReduceMotion(false)

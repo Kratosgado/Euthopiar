@@ -57,6 +57,8 @@ class SupporterConfigTest {
         assertEquals("GH SPONSORS", SupporterConfig.formatProviderShortTag("github_sponsors"))
         assertEquals("UPI", SupporterConfig.formatProviderShortTag("razorpay"))
         assertEquals("PATREON", SupporterConfig.formatProviderShortTag("patreon"))
+        assertEquals("GRAM", SupporterConfig.formatProviderShortTag("gram"))
+        assertEquals("GRAM", SupporterConfig.formatProviderShortTag("ton"))
         assertNull(SupporterConfig.formatProviderShortTag("unknown"))
     }
 
@@ -71,7 +73,21 @@ class SupporterConfigTest {
         assertEquals(listOf("paypal"), byId.getValue("kofi").paymentMethods)
         assertEquals(listOf("visa", "mastercard", "amex", "discover", "paypal"), byId.getValue("patreon").paymentMethods)
         assertEquals(listOf("visa", "mastercard", "amex", "discover"), byId.getValue("github").paymentMethods)
-        assertEquals(listOf("kofi", "patreon", "github"), SupporterConfig.activeDefaultProviders().map { it.id })
+        val gram = byId.getValue("gram")
+        assertEquals("GRAM / TON", gram.name)
+        assertEquals("GRAM", gram.shortName)
+        assertEquals(SupporterConfig.GRAM_TON_URL, gram.url)
+        assertEquals("0% fee", gram.feeNote)
+        assertTrue(gram.zeroFee)
+        assertTrue(gram.enabled)
+        assertFalse(gram.supportsMembership)
+        assertTrue(gram.supportsOneTime)
+        assertFalse(gram.supportsAutoVerify)
+        assertEquals(listOf("gram", "usdt"), gram.paymentMethods)
+        assertEquals("gram", gram.brandStyle)
+        assertEquals(40, gram.displayOrder)
+        assertEquals("screenshots/gram-qr.png", gram.qrPath)
+        assertEquals(listOf("kofi", "patreon", "github", "gram"), SupporterConfig.activeDefaultProviders().map { it.id })
     }
 
     @Test
@@ -106,6 +122,33 @@ class SupporterConfigTest {
         // Fallback safely when remote returns nothing usable
         val fallback = SupporterConfig.mergeRemoteProviders(emptyList())
         assertEquals(SupporterConfig.activeDefaultProviders(), fallback)
+    }
+
+    @Test
+    fun mergeRemoteProvidersPreservesGramWhenMissingAndRespectsDisable() {
+        val remoteFiatOnly = listOf(
+            SupportProviderSpec(id = "kofi", name = "Ko-fi", url = SupporterConfig.KOFI_URL),
+            SupportProviderSpec(id = "patreon", name = "Patreon", url = SupporterConfig.PATREON_URL),
+            SupportProviderSpec(id = "github", name = "GitHub Sponsors", url = SupporterConfig.GITHUB_SPONSORS_URL),
+        )
+        val mergedWithGram = SupporterConfig.mergeRemoteProviders(
+            remote = remoteFiatOnly,
+            preserveDefaultIds = setOf(SupportProviderId.GRAM.wireKey),
+        )
+        assertEquals(listOf("kofi", "patreon", "github", "gram"), mergedWithGram.map { it.id })
+        assertFalse(mergedWithGram.first { it.id == "gram" }.supportsAutoVerify)
+
+        val remoteDisabledGram = remoteFiatOnly + SupportProviderSpec(
+            id = "gram",
+            name = "GRAM / TON",
+            url = SupporterConfig.GRAM_TON_URL,
+            enabled = false,
+        )
+        val mergedDisabled = SupporterConfig.mergeRemoteProviders(
+            remote = remoteDisabledGram,
+            preserveDefaultIds = setOf(SupportProviderId.GRAM.wireKey),
+        )
+        assertEquals(listOf("kofi", "patreon", "github"), mergedDisabled.map { it.id })
     }
 
     @Test

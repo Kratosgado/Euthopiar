@@ -1038,12 +1038,6 @@ open class ProviderRepository(
                                 detail = mergeAddonWithEnriched(detail, enriched)
                             }
                         }
-
-                        if (detail.recommendations.isEmpty()) {
-                            detail = detail.copy(
-                                recommendations = CatalogMetadataMediator.buildLocalRelatedItems(detail, limit = 12)
-                            )
-                        }
                     }
                     return@withContext detail
                 }
@@ -1132,12 +1126,7 @@ open class ProviderRepository(
                 val cachedSupp = if (localCacheKey != null) {
                     runCatching { TmdbBridge.loadCachedEnrichedDetails(localCacheKey, isTv) }.getOrNull()
                 } else null
-                var readyDetail = if (cachedSupp != null) mergeAddonWithEnriched(primaryDetail, cachedSupp) else primaryDetail
-                if (readyDetail.recommendations.isEmpty()) {
-                    readyDetail = readyDetail.copy(
-                        recommendations = CatalogMetadataMediator.buildLocalRelatedItems(readyDetail, limit = 12)
-                    )
-                }
+                val readyDetail = if (cachedSupp != null) mergeAddonWithEnriched(primaryDetail, cachedSupp) else primaryDetail
                 return@withContext readyDetail
             }
 
@@ -1174,11 +1163,7 @@ open class ProviderRepository(
                         )
                     }.getOrNull()
                     if (cinemetaDetail != null) {
-                        return@withContext if (cinemetaDetail.recommendations.isEmpty()) {
-                            cinemetaDetail.copy(
-                                recommendations = CatalogMetadataMediator.buildLocalRelatedItems(cinemetaDetail, limit = 12)
-                            )
-                        } else cinemetaDetail
+                        return@withContext cinemetaDetail
                     }
                 }
             }
@@ -1943,7 +1928,7 @@ open class ProviderRepository(
         enriched: TmdbBridge.EnrichedMetadata
     ): MediaDetail = base.copy(
         cast = if (base.cast.isNotEmpty()) base.cast else enriched.cast,
-        recommendations = if (base.recommendations.isNotEmpty()) base.recommendations else enriched.recommendations,
+        recommendations = base.recommendations,
         trailerUrl = base.trailerUrl ?: enriched.trailerUrl,
         trailers = if (base.trailers.isNotEmpty()) base.trailers else TmdbMediaExtrasClient.resolveTrailers(
             base.copy(trailerUrl = base.trailerUrl ?: enriched.trailerUrl)
@@ -1952,7 +1937,8 @@ open class ProviderRepository(
         genres = if (base.genres.isNotEmpty()) base.genres else enriched.genres,
         directors = if (base.directors.isNotEmpty()) base.directors else enriched.directors,
         contentRating = base.contentRating ?: enriched.contentRating,
-        rottenTomatoesRating = base.rottenTomatoesRating ?: enriched.rottenTomatoesRating
+        rottenTomatoesRating = base.rottenTomatoesRating ?: enriched.rottenTomatoesRating,
+        originalLanguage = base.originalLanguage ?: enriched.originalLanguage
     )
 
     private fun buildEnrichedMediaDetail(
@@ -2003,7 +1989,7 @@ open class ProviderRepository(
             epList
         } else emptyList()
 
-        val initialDetail = MediaDetail(
+        return MediaDetail(
             id = safeTmdbId,
             title = enriched.title,
             url = mediaItem.url,
@@ -2022,17 +2008,11 @@ open class ProviderRepository(
             logoUrl = enriched.logoUrl,
             imdbId = enriched.imdbId,
             rottenTomatoesRating = enriched.rottenTomatoesRating,
-            recommendations = enriched.recommendations,
+            recommendations = emptyList(),
             trailerUrl = enriched.trailerUrl,
-            directors = enriched.directors
+            directors = enriched.directors,
+            originalLanguage = enriched.originalLanguage
         )
-        return if (initialDetail.recommendations.isEmpty()) {
-            initialDetail.copy(
-                recommendations = CatalogMetadataMediator.buildLocalRelatedItems(initialDetail, limit = 12)
-            )
-        } else {
-            initialDetail
-        }
     }
 
     private fun cleanReleaseTitle(title: String): String {

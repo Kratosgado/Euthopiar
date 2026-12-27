@@ -123,6 +123,22 @@ fun EuthopiarTheme(
         }
     }.collectAsState(initial = GlassStyle.LIQUID)
 
+    val preferenceGlassPerformanceMode by remember(context) {
+        try {
+            PreferencesRepository.getInstance(context.applicationContext).glassPerformanceMode
+        } catch (_: Exception) {
+            flowOf(false)
+        }
+    }.collectAsState(initial = false)
+
+    val preferenceProgressiveTopBlur by remember(context) {
+        try {
+            PreferencesRepository.getInstance(context.applicationContext).progressiveTopBlur
+        } catch (_: Exception) {
+            flowOf(false)
+        }
+    }.collectAsState(initial = false)
+
     val preferenceHapticsEnabled by remember(context) {
         try {
             PreferencesRepository.getInstance(context.applicationContext).hapticFeedbackEnabled
@@ -221,6 +237,8 @@ fun EuthopiarTheme(
         LocalAmoledMode provides isAmoled,
         LocalUiBlurEnabled provides preferenceUiBlur,
         LocalGlassStyle provides preferenceGlassStyle,
+        LocalGlassPerformanceMode provides preferenceGlassPerformanceMode,
+        LocalProgressiveTopBlur provides preferenceProgressiveTopBlur,
         LocalHapticFeedbackEnabled provides preferenceHapticsEnabled,
         LocalHapticFeedback provides effectiveHaptics,
         LocalAppSurfaces provides surfaces,

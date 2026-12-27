@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -901,18 +902,22 @@ fun SourcesListContent(
     }
 
     val heroServer = sortedServers.firstOrNull()
-    val remainingServers = remember(sortedServers) {
-        if (sortedServers.size > 1) sortedServers.drop(1).distinctBy { it.id } else emptyList()
+    val remainingServers = remember(sortedServers, heroServer?.id) {
+        if (sortedServers.size > 1) {
+            sortedServers.drop(1).filterNot { it.id == heroServer?.id }.distinctBy { it.id }
+        } else emptyList()
     }
 
     val reduceMotion = LocalReduceMotion.current
+    val sourcesListState = rememberLazyListState()
 
     LazyColumn(
+        state = sourcesListState,
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing4)
     ) {
         // Category Pills (All, Debrid, P2P, 4K, 1080p, 720p) with live counts
-        item(key = "category_filter_row") {
+        item(key = "category_filter_row", contentType = "category_filter_row") {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -955,7 +960,7 @@ fun SourcesListContent(
         }
 
         // Header with count & Sort Dropdown
-        item(key = "sort_header_row") {
+        item(key = "sort_header_row", contentType = "sort_header_row") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -982,7 +987,7 @@ fun SourcesListContent(
 
         // Empty state
         if (sortedServers.isEmpty()) {
-            item(key = "empty_sources_state") {
+            item(key = "empty_sources_state", contentType = "empty_sources_state") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -999,7 +1004,7 @@ fun SourcesListContent(
         } else {
             // Hero / Recommended Stream Card at top
             if (heroServer != null) {
-                item(key = "hero_stream_${heroServer.id}") {
+                item(key = "hero_stream_${heroServer.id}", contentType = "hero_stream") {
                     val isSelected = heroServer.id == selectedServer?.id
                     Box(modifier = Modifier.padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4)) {
                         StreamHeroCard(
@@ -1013,7 +1018,7 @@ fun SourcesListContent(
             }
 
             // Remaining Streams
-            items(remainingServers, key = { it.id }) { server ->
+            items(remainingServers, key = { it.id }, contentType = { "regular_stream" }) { server ->
                 val isSelected = server.id == selectedServer?.id
                 SourceItemRow(
                     server = server,
@@ -1024,7 +1029,7 @@ fun SourcesListContent(
         }
 
         // STILL SEARCHING Footer
-        item(key = "searching_footer") {
+        item(key = "searching_footer", contentType = "searching_footer") {
             AnimatedVisibility(
                 visible = isSearching,
                 enter = fadeIn(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else 150)),

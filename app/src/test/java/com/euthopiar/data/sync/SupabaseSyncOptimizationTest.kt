@@ -242,6 +242,53 @@ class SupabaseSyncOptimizationTest {
     }
 
     @Test
+    fun testCleanLocalWatchlistItemProtectedFromStaleRemoteTombstone() {
+        // Stale remote tombstone must NOT clobber a newer clean local active item
+        assertFalse(
+            SyncEfficiencyPolicy.shouldApplyRemoteWatchlist(
+                localIsDirty = false,
+                localIsDeleted = false,
+                localClientUpdatedAtMs = 2_000_000L,
+                remoteIsDeleted = true,
+                remoteClientUpdatedAtMs = 1_900_000L
+            )
+        )
+
+        // Newer remote tombstone DOES apply over an older clean local active item
+        assertTrue(
+            SyncEfficiencyPolicy.shouldApplyRemoteWatchlist(
+                localIsDirty = false,
+                localIsDeleted = false,
+                localClientUpdatedAtMs = 2_000_000L,
+                remoteIsDeleted = true,
+                remoteClientUpdatedAtMs = 2_000_001L
+            )
+        )
+
+        // Equal-timestamp remote tombstone wins over a clean local active item
+        assertTrue(
+            SyncEfficiencyPolicy.shouldApplyRemoteWatchlist(
+                localIsDirty = false,
+                localIsDeleted = false,
+                localClientUpdatedAtMs = 2_000_000L,
+                remoteIsDeleted = true,
+                remoteClientUpdatedAtMs = 2_000_000L
+            )
+        )
+
+        // Positive remote timestamp updates a legacy local row with timestamp 0L
+        assertTrue(
+            SyncEfficiencyPolicy.shouldApplyRemoteWatchlist(
+                localIsDirty = false,
+                localIsDeleted = false,
+                localClientUpdatedAtMs = 0L,
+                remoteIsDeleted = true,
+                remoteClientUpdatedAtMs = 1_000_000L
+            )
+        )
+    }
+
+    @Test
     fun testTypedPendingDeletedAddonParsingPreservesJsRepoManifestUrls() {
         val jsRepoWithManifestJson = SyncEfficiencyPolicy.parsePendingDeletedAddon(
             "js_repo|https://example.com/plugins/manifest.json"

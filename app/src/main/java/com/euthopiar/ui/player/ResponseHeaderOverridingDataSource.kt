@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -39,57 +40,96 @@ class ResponseHeaderOverridingDataSource(
     override fun open(dataSpec: DataSpec): Long {
         val originalUriStr = dataSpec.uri.toString()
         val pinnedUrl = com.euthopiar.ui.player.sequential.SequentialStreamManager.getPinnedUrl(originalUriStr)
-        val effectiveDataSpec = if (pinnedUrl != null && pinnedUrl != originalUriStr) {
+        val usingPinnedUrl = pinnedUrl != null && pinnedUrl != originalUriStr
+        val initialSpec = if (usingPinnedUrl) {
             dataSpec.buildUpon().setUri(Uri.parse(pinnedUrl)).build()
         } else {
             dataSpec
         }
 
-        currentDataSpec = effectiveDataSpec
-        interceptedStream = null
-        cachedUpstreamUri = null
-        cachedUpstreamHeaders = emptyMap()
+        val isRangeRequest = dataSpec.position > 0L
+        var effectiveDataSpec = initialSpec
+        var retriedOriginal = false
 
-        val uriStr = effectiveDataSpec.uri.toString().lowercase()
-        val path = effectiveDataSpec.uri.path?.lowercase() ?: ""
-        val isDashManifestRequest = (uriStr.contains(".mpd") ||
-                uriStr.contains("format=mpd") ||
-                path.endsWith(".mpd")) && !path.endsWith(".m4s")
+        val openResult = whileLoop@ run {
+            while (true) {
+                currentDataSpec = effectiveDataSpec
+                interceptedStream = null
+                cachedUpstreamUri = null
+                cachedUpstreamHeaders = emptyMap()
 
-        val openResult = if (isDashManifestRequest) {
-            upstream.open(effectiveDataSpec)
-            cachedUpstreamUri = upstream.uri ?: effectiveDataSpec.uri
-            cachedUpstreamHeaders = upstream.responseHeaders
-            val bytes = try {
-                val buffer = ByteArrayOutputStream()
-                val temp = ByteArray(8192)
-                var bytesRead: Int
-                while (upstream.read(temp, 0, temp.size).also { bytesRead = it } != -1) {
-                    buffer.write(temp, 0, bytesRead)
+                val uriStr = effectiveDataSpec.uri.toString().lowercase()
+                val path = effectiveDataSpec.uri.path?.lowercase() ?: ""
+                val isDashManifestRequest = (uriStr.contains(".mpd") ||
+                        uriStr.contains("format=mpd") ||
+                        path.endsWith(".mpd")) && !path.endsWith(".m4s")
+
+                try {
+                    val result = if (isDashManifestRequest) {
+                        upstream.open(effectiveDataSpec)
+                        cachedUpstreamUri = upstream.uri ?: effectiveDataSpec.uri
+                        cachedUpstreamHeaders = upstream.responseHeaders
+                        val bytes = try {
+                            val buffer = ByteArrayOutputStream()
+                            val temp = ByteArray(8192)
+                            var bytesRead: Int
+                            while (upstream.read(temp, 0, temp.size).also { bytesRead = it } != -1) {
+                                buffer.write(temp, 0, bytesRead)
+                            }
+                            buffer.toByteArray()
+                        } finally {
+                            upstream.close()
+                        }
+
+                        val text = String(bytes, Charsets.UTF_8)
+                        if (text.contains("<MPD", ignoreCase = true)) {
+                            // 1. Sanitize raw unescaped ampersands in attributes (e.g. &Signature= and &Key-Pair-Id=)
+                            // Standard XML parsers (XmlPullParser) reject bare '&' as malformed entities
+                            var sanitized = text.replace(Regex("""&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)"""), "&amp;")
+
+                            // 2. Normalize hev1 to hvc1 so Android hardware decoders recognize out-of-band parameter sets (hvcC box)
+                            sanitized = sanitized.replace(Regex("""codecs="hev1\."""), """codecs="hvc1.""")
+
+                            val sanitizedBytes = sanitized.toByteArray(Charsets.UTF_8)
+                            interceptedStream = ByteArrayInputStream(sanitizedBytes)
+                            sanitizedBytes.size.toLong()
+                        } else {
+                            interceptedStream = ByteArrayInputStream(bytes)
+                            bytes.size.toLong()
+                        }
+                    } else {
+                        val opened = upstream.open(effectiveDataSpec)
+                        if (usingPinnedUrl && !retriedOriginal && isRangeRequest) {
+                            val hasContentRange = upstream.responseHeaders.keys.any { it.equals("Content-Range", ignoreCase = true) }
+                            if (!hasContentRange) {
+                                try { upstream.close() } catch (_: Throwable) {}
+                                com.euthopiar.ui.player.sequential.SequentialStreamManager.evictPinnedUrl(originalUriStr)
+                                effectiveDataSpec = dataSpec
+                                retriedOriginal = true
+                                continue
+                            }
+                        }
+                        opened
+                    }
+                    return@run result
+                } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                    if (usingPinnedUrl && !retriedOriginal &&
+                        com.euthopiar.ui.player.sequential.SequentialStreamManager.shouldEvictPinnedUrlForHttpStatus(
+                            e.responseCode,
+                            isRangeRequest = isRangeRequest
+                        )
+                    ) {
+                        try { upstream.close() } catch (_: Throwable) {}
+                        com.euthopiar.ui.player.sequential.SequentialStreamManager.evictPinnedUrl(originalUriStr)
+                        effectiveDataSpec = dataSpec
+                        retriedOriginal = true
+                        continue
+                    }
+                    throw e
                 }
-                buffer.toByteArray()
-            } finally {
-                upstream.close()
             }
-
-            val text = String(bytes, Charsets.UTF_8)
-            if (text.contains("<MPD", ignoreCase = true)) {
-                // 1. Sanitize raw unescaped ampersands in attributes (e.g. &Signature= and &Key-Pair-Id=)
-                // Standard XML parsers (XmlPullParser) reject bare '&' as malformed entities
-                var sanitized = text.replace(Regex("""&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)"""), "&amp;")
-
-                // 2. Normalize hev1 to hvc1 so Android hardware decoders recognize out-of-band parameter sets (hvcC box)
-                sanitized = sanitized.replace(Regex("""codecs="hev1\."""), """codecs="hvc1.""")
-
-                val sanitizedBytes = sanitized.toByteArray(Charsets.UTF_8)
-                interceptedStream = ByteArrayInputStream(sanitizedBytes)
-                sanitizedBytes.size.toLong()
-            } else {
-                interceptedStream = ByteArrayInputStream(bytes)
-                bytes.size.toLong()
-            }
-        } else {
-            upstream.open(effectiveDataSpec)
+            @Suppress("UNREACHABLE_CODE")
+            -1L
         }
 
         val resolvedUri = (upstream.uri ?: cachedUpstreamUri)?.toString()

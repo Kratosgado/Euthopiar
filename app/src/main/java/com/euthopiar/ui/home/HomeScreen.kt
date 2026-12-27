@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
@@ -102,6 +103,17 @@ import com.euthopiar.ui.theme.QuietRecedeMotionTokens
 import com.euthopiar.ui.theme.liquidBackdropSource
 import androidx.compose.ui.draw.drawWithContent
 
+private enum class HomeStage {
+    LOADING,
+    ERROR,
+    SUCCESS
+}
+
+private class HomeStageCache {
+    var error: HomeUiState.Error? = null
+    var success: HomeUiState.Success? = null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -111,6 +123,12 @@ fun HomeScreen(
     onNavigateToPluginManager: (() -> Unit)? = null,
     onOpenGiftBox: (() -> Unit)? = null,
     onOpenRecommender: (() -> Unit)? = null,
+    onOpenCatalogRail: ((
+        title: String,
+        items: List<MediaItem>,
+        provider: com.euthopiar.core.model.StreamingProvider,
+        presets: List<com.euthopiar.core.model.ContentRegionPreset>
+    ) -> Unit)? = null,
     viewModel: HomeViewModel = viewModel(),
     registry: PluginRegistry = PluginRegistry.Default,
     liquidBackdropController: LiquidBackdropController? = null,
@@ -136,6 +154,9 @@ fun HomeScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val isProgressiveLoading by viewModel.isProgressiveLoading.collectAsState()
     val isAnimeLoading by viewModel.isAnimeLoading.collectAsState()
+    val availableStreamingProviders by viewModel.availableStreamingProviders.collectAsState()
+    val selectedStreamingProvider by viewModel.selectedStreamingProvider.collectAsState()
+    val isProviderLoading by viewModel.isProviderLoading.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     var quickActionItem by remember { mutableStateOf<MediaItem?>(null) }
     var addToPlaylistMedia by remember { mutableStateOf<MediaItem?>(null) }
@@ -352,6 +373,8 @@ fun HomeScreen(
             val giftManager = remember(context) { com.euthopiar.data.gifts.GiftManager.getInstance(context) }
             val unopenedGiftsCount by giftManager.unopenedGiftsCount.collectAsState()
             val needsHomeHaze = liquidBackdropController == null ||
+                com.euthopiar.ui.theme.LocalGlassPerformanceMode.current ||
+                com.euthopiar.ui.theme.LocalProgressiveTopBlur.current ||
                 quickActionItem != null ||
                 addToPlaylistMedia != null ||
                 watchlistSheetMedia != null ||
@@ -398,17 +421,28 @@ fun HomeScreen(
                     )
                     .background(screenBg)
             ) {
+        val homeStage = when (uiState) {
+            is HomeUiState.Loading -> HomeStage.LOADING
+            is HomeUiState.Error -> HomeStage.ERROR
+            is HomeUiState.Success -> HomeStage.SUCCESS
+        }
+        val homeStageCache = remember { HomeStageCache() }
+        when (val current = uiState) {
+            is HomeUiState.Error -> homeStageCache.error = current
+            is HomeUiState.Success -> homeStageCache.success = current
+            is HomeUiState.Loading -> Unit
+        }
         Crossfade(
-            targetState = uiState,
+            targetState = homeStage,
             animationSpec = if (isReducedMotion || isIgnitionActive) {
                 snap()
             } else {
                 tween(durationMillis = Motion.DurationEnter, easing = Motion.EaseOutQuint)
             },
             label = "HomeScreenTransition"
-        ) { state ->
-            when (state) {
-                is HomeUiState.Loading -> {
+        ) { stage ->
+            when (stage) {
+                HomeStage.LOADING -> {
                     // Keep canvas quiet obsidian; show subtle spinner once splash ignition completes
                     Box(
                         modifier = Modifier
@@ -426,7 +460,8 @@ fun HomeScreen(
                     }
                 }
 
-                is HomeUiState.Error -> {
+                HomeStage.ERROR -> {
+                    val state = (uiState as? HomeUiState.Error) ?: homeStageCache.error ?: HomeUiState.Error()
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -455,7 +490,8 @@ fun HomeScreen(
                     }
                 }
 
-                is HomeUiState.Success -> {
+                HomeStage.SUCCESS -> {
+                    val state = (uiState as? HomeUiState.Success) ?: homeStageCache.success ?: return@Crossfade
                     val activeHeroItems = remember(state.heroItemsByTab, state.heroItems, selectedTab) {
                         state.heroItemsByTab[selectedTab]?.takeIf { it.isNotEmpty() } ?: state.heroItems
                     }
@@ -490,7 +526,7 @@ fun HomeScreen(
                                 pageCount = { if (heroItemCount > 1) heroItemCount * 1000 else heroItemCount.coerceAtLeast(1) }
                             )
                         }
-                        LaunchedEffect(selectedTab, heroItemCount) {
+                        LaunchedEffect(selectedTab, selectedStreamingProvider, heroItemCount) {
                             if (heroItemCount > 0 && pagerState.pageCount > 0) {
                                 val targetInitial = if (heroItemCount > 1) (1000 / 2) * heroItemCount else 0
                                 if (pagerState.currentPage >= pagerState.pageCount ||
@@ -525,15 +561,17 @@ fun HomeScreen(
                             row.items.size >= 5
                         }
                     }
-                    val topTenForTab = remember(selectedTab, universalTopTen, rankedTop10) {
-                        if (universalTopTen.isNotEmpty()) {
+                    val topTenForTab = remember(selectedTab, universalTopTen, rankedTop10, selectedStreamingProvider) {
+                        if (selectedStreamingProvider != com.euthopiar.core.model.StreamingProvider.ALL) {
+                            emptyList()
+                        } else if (universalTopTen.isNotEmpty()) {
                             universalTopTen.take(10)
                         } else {
                             rankedTop10?.items?.take(10) ?: emptyList()
                         }
                     }
-                    val contentRowsForTab = remember(rowsForTab, rankedTop10, topTenForTab) {
-                        val base = if (rankedTop10 != null) {
+                    val contentRowsForTab = remember(rowsForTab, rankedTop10, topTenForTab, selectedStreamingProvider) {
+                        val base = if (rankedTop10 != null && selectedStreamingProvider == com.euthopiar.core.model.StreamingProvider.ALL) {
                             rowsForTab.filter { it.title != rankedTop10.title }
                         } else {
                             rowsForTab
@@ -782,14 +820,18 @@ fun HomeScreen(
                                 }
                             }
 
-                            // 5. Multi-Category Content Rows (Progressively Loaded & Virtualized)
+                            // 5. Multi-Category Content Rows (Clean horizontal rails; tap header or View more for full CatalogRailScreen)
                             itemsIndexed(
                                 items = contentRowsForTab,
-                                key = { _, row -> "stremio_${row.title}_${row.subtitle.orEmpty()}_${row.eyebrow.orEmpty()}" },
+                                key = { _, row -> "stremio_${selectedStreamingProvider.id}_${row.title}_${row.subtitle.orEmpty()}_${row.eyebrow.orEmpty()}" },
                                 contentType = { _, _ -> "catalog_row" }
                             ) { index, row ->
-                                val rowKey = "${selectedTab}_${row.title}_${row.subtitle.orEmpty()}"
+                                val rowKey = "row_${selectedStreamingProvider.id}_${row.title}_${row.subtitle.orEmpty()}"
                                 val stagger = index + 3
+                                val activePresets = viewModel.activeRegionPresets
+                                val canOpenSubPage = remember(row.title, selectedStreamingProvider, activePresets, onOpenCatalogRail) {
+                                    onOpenCatalogRail != null && viewModel.canOpenRailSubPage(row.title)
+                                }
                                 if (row.items.isEmpty()) {
                                     val localizedRowTitle = rememberLocalizedCatalogHeader(row).title
                                     CompactErrorState(
@@ -807,6 +849,19 @@ fun HomeScreen(
                                         sectionLabelStyle = sectionLabelStyle,
                                         onItemClick = { onMediaClick(it) },
                                         onItemLongClick = { quickActionItem = it },
+                                        onSeeAllClick = if (canOpenSubPage) {
+                                            {
+                                                onOpenCatalogRail?.invoke(
+                                                    row.title,
+                                                    row.items,
+                                                    selectedStreamingProvider,
+                                                    activePresets
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        scrollStateKey = "${selectedStreamingProvider.id}_${row.title}",
                                         modifier = Modifier
                                             .animateItem(
                                                 fadeInSpec = null,
@@ -902,6 +957,50 @@ fun HomeScreen(
                         hazeState = if (isPreviewActive) null else homeHazeState
                     )
                 }
+            }
+        }
+
+        // Single selected provider logo button in top-right (logo-only, default All).
+        // Scales gently inside TopHeaderBar on scroll with zero recomposition per pixel.
+        if (uiState is HomeUiState.Success && availableStreamingProviders.size > 1) {
+            val hasUpdateBadge = updateState is UpdateCheckState.UpdateAvailable
+            val headerBarH = com.euthopiar.ui.theme.EuthopiarHeaderTokens.barHeight(windowDimensions.isCompactHeight)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .headerMotionGraphics(
+                        progress = headerVisibilityProgress,
+                        isAppearing = !isPreviewActive,
+                        glassStyle = activeGlassStyle,
+                        reduceMotion = isReducedMotion
+                    )
+                    .padding(
+                        top = androidx.compose.foundation.layout.WindowInsets.statusBars
+                            .let { sb ->
+                                val dc = androidx.compose.foundation.layout.WindowInsets.displayCutout
+                                sb.asPaddingValues().calculateTopPadding()
+                                    .coerceAtLeast(dc.asPaddingValues().calculateTopPadding())
+                            }
+                    )
+                    .adaptiveHorizontalSafePadding(
+                        baseStart = windowDimensions.horizontalMargin,
+                        baseEnd = windowDimensions.horizontalMargin
+                    )
+                    .height(headerBarH),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                HomeProviderButton(
+                    providers = availableStreamingProviders,
+                    selectedProvider = selectedStreamingProvider,
+                    isLoading = isProviderLoading,
+                    scrollFraction = { headerScrollFraction },
+                    dockedEndShift = if (hasUpdateBadge) 56.dp else 0.dp,
+                    onSelectProvider = { provider ->
+                        viewModel.selectStreamingProvider(provider) { err ->
+                            snackbarController.show(err)
+                        }
+                    }
+                )
             }
         }
 

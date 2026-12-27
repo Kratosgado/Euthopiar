@@ -53,6 +53,7 @@ object AppCrashReporter {
     private const val KEY_ENABLED = "crash_reporting_enabled"
     private const val KEY_INSTALL_HASH = "anonymous_install_hash"
     private const val CRASH_DIR_NAME = "euthopiar_pending_crashes"
+    private val OFFICIAL_PACKAGE_NAMES = setOf("com.euthopiar")
 
     private val installed = AtomicBoolean(false)
     private val flushing = AtomicBoolean(false)
@@ -61,6 +62,7 @@ object AppCrashReporter {
     fun install(application: Application) {
         if (!installed.compareAndSet(false, true)) return
         val appContext = application.applicationContext
+        if (!isOfficialPackage(appContext)) return
         val store = PendingCrashStore(File(appContext.filesDir, CRASH_DIR_NAME))
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
 
@@ -107,6 +109,7 @@ object AppCrashReporter {
 
     fun flushPendingAsync(context: Context, initialDelayMs: Long = 4_500L) {
         val appContext = context.applicationContext
+        if (!isOfficialPackage(appContext)) return
         scope.launch {
             if (initialDelayMs > 0L) delay(initialDelayMs)
             if (!isEnabledSync(appContext)) return@launch
@@ -178,6 +181,9 @@ object AppCrashReporter {
             capturedAtMs = System.currentTimeMillis(),
         )
     }
+
+    private fun isOfficialPackage(context: Context): Boolean =
+        context.packageName in OFFICIAL_PACKAGE_NAMES
 
     private fun readVersionInfo(context: Context): Pair<String, Int> {
         return runCatching {

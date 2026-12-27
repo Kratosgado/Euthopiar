@@ -383,6 +383,7 @@ internal fun resolveMetadataCacheMaxAgeSeconds(host: String, path: String): Int?
             when {
                 p.endsWith("/external_ids") || p.contains("/find/") -> 2_592_000
                 p.endsWith("/images") || p.contains("/person/") -> 1_209_600
+                p.endsWith("/recommendations") -> 86_400
                 p.contains("/season/") -> 259_200
                 p.contains("/search/") -> 43_200
                 p.contains("/trending/") -> 21_600

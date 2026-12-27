@@ -1,3 +1,34 @@
+## What's New in v1.9.10
+
+### Home & Navigation
+- Added a compact top-right streaming provider switcher (defaults to **All**) with a glass logo picker to filter Home rails by provider without cluttering rows.
+- Added a dedicated catalog rail sub-page so tapping a section header's chevron opens the full list cleanly without reloading or flashing Home.
+- Improved all three section header styles (**Accent bar**, **Eyebrow**, and **Rule line**) with clean chevron buttons, proper right-to-left support, tighter title-to-subtitle spacing, and no clipped titles.
+- Restored ClearLogo artwork on the Home hero carousel and Media Details loading screen.
+- Aligned the Media Details loading back button to the top-right to match the loaded screen.
+
+### Visual Polish & Performance
+- Added **Glass performance mode** in Appearance settings to use lighter blur without lens refraction for smoother scrolling and lower battery usage.
+- Added **Progressive header blur** in Appearance settings to softly feather the top scroll edge into page content, with improved contrast over bright posters.
+- Added a **Display refresh rate** selector in Appearance settings (shown on multi-refresh-rate displays).
+- Updated rounded card, dialog, sheet, and popup geometry with smoother corners and unclipped shadows.
+- Compacted the long-press glass context menu with a quick-action strip (**Play/Resume**, **Save/Saved**, **Share**).
+- Refined bottom floating navbar floor fade and touch handling.
+- Improved **Settings** segmented controls so they don't accidentally toggle while scrolling vertically.
+
+### Supporter Dialog & Recommendations
+- Updated the Support dialog into a balanced 2×2 grid with restored brand colors, **GRAM / TON** crypto support, payment method badges, and a smoother animated QR overlay.
+- Improved **More Like This** recommendations on Media Details to better match the title's type, genre, and mood.
+
+### Fixes & Stability
+- Fixed downloaded videos playing without audio, premature EOF/seeking issues, and HLS bandwidth parsing.
+- Fixed hybrid HTTP `206`/`416` seeking on remote streams.
+- Fixed the live `v1.9.9` crashes reported across downloads, library/details navigation, and duplicate list keys.
+- Fixed app icon entitlement syncing so premium icons reset cleanly after clearing app data.
+- Hardened backend metadata caching and request handling to reduce redundant API calls.
+- Improved Trakt watchlist sync reliability.
+---
+
 ## Euthopiar Mobile v1.9.9
 
 Quick hotfix addressing a touch-freeze regression introduced in `v1.9.8`.

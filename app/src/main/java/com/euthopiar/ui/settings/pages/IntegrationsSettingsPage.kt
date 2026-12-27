@@ -522,9 +522,11 @@ fun IntegrationsSettingsPage(
         val isTraktConnected = traktToken.isNotBlank() || traktUsername.isNotBlank()
         val displayTraktUsername = traktUsername.ifBlank { "Trakt User" }
         val traktSyncTelemetry = remember(isTraktConnected, isTraktSyncing, traktStatusMessage, traktLastSyncTimestamp) {
+            val statusMessage = traktStatusMessage?.takeIf { it.isNotBlank() }
             when {
                 !isTraktConnected -> "Automatic episode scrobbling, two-way watchlist sync, resume points, watch history, and custom lists."
-                isTraktSyncing -> traktStatusMessage ?: "Syncing watchlist, resume points, and history with Trakt…"
+                isTraktSyncing -> statusMessage ?: "Syncing watchlist, resume points, and history with Trakt…"
+                statusMessage != null -> statusMessage
                 traktLastSyncTimestamp > 0L ->
                     "Last synced ${formatRelativeSyncTime(traktLastSyncTimestamp)} — Resume points and scrobbling active."
                 else -> "Ready to sync watchlist, resume points, and watch history."

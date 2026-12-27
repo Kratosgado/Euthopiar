@@ -16,7 +16,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -83,8 +82,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
@@ -97,7 +99,9 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -126,6 +130,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -653,6 +658,167 @@ fun EuthopiarSwitch(
     }
 }
 
+internal enum class SegmentGestureAction {
+    PENDING,
+    CANCEL_TO_SCROLL,
+    START_HORIZONTAL_DRAG,
+}
+
+internal data class SegmentGestureThresholds(
+    val touchSlopPx: Float,
+    val verticalCancelSlopPx: Float,
+    val directionCheckThresholdPx: Float,
+    val horizontalDragSlopPx: Float,
+) {
+    companion object {
+        fun from(touchSlopPx: Float, density: Float): SegmentGestureThresholds {
+            val safeTouchSlop = touchSlopPx.coerceAtLeast(1f)
+            val safeDensity = density.coerceAtLeast(0.5f)
+            return SegmentGestureThresholds(
+                touchSlopPx = safeTouchSlop,
+                verticalCancelSlopPx = min(safeTouchSlop * 0.65f, 8f * safeDensity),
+                directionCheckThresholdPx = 4f * safeDensity,
+                horizontalDragSlopPx = safeTouchSlop * 1.35f,
+            )
+        }
+    }
+}
+
+internal fun classifySegmentGestureMove(
+    netDx: Float,
+    netDy: Float,
+    totalHorizontalTravel: Float,
+    totalVerticalTravel: Float,
+    isConsumed: Boolean,
+    thresholds: SegmentGestureThresholds,
+    allowHorizontalDrag: Boolean = true,
+): SegmentGestureAction {
+    if (isConsumed) return SegmentGestureAction.CANCEL_TO_SCROLL
+    val absDx = abs(netDx)
+    val absDy = abs(netDy)
+    val netDistance = sqrt(netDx * netDx + netDy * netDy)
+    val totalDistance = sqrt(totalHorizontalTravel * totalHorizontalTravel + totalVerticalTravel * totalVerticalTravel)
+    val maxVertical = max(absDy, totalVerticalTravel)
+    val maxHorizontal = max(absDx, totalHorizontalTravel)
+
+    // Cancel immediately on vertical intent so parent vertical scrollers never lose or lag.
+    if (maxVertical > thresholds.verticalCancelSlopPx) {
+        return SegmentGestureAction.CANCEL_TO_SCROLL
+    }
+    if (max(netDistance, totalDistance) > thresholds.directionCheckThresholdPx &&
+        maxVertical > maxHorizontal * 1.1f
+    ) {
+        return SegmentGestureAction.CANCEL_TO_SCROLL
+    }
+    if (allowHorizontalDrag &&
+        absDx > thresholds.horizontalDragSlopPx &&
+        absDx > maxVertical * 1.6f
+    ) {
+        return SegmentGestureAction.START_HORIZONTAL_DRAG
+    }
+    return SegmentGestureAction.PENDING
+}
+
+internal fun canCommitSegmentTap(
+    netDx: Float,
+    netDy: Float,
+    totalHorizontalTravel: Float,
+    totalVerticalTravel: Float,
+    upIsConsumed: Boolean,
+    withinBounds: Boolean,
+    thresholds: SegmentGestureThresholds,
+): Boolean {
+    if (upIsConsumed || !withinBounds) return false
+    val netDistance = sqrt(netDx * netDx + netDy * netDy)
+    val totalDistance = sqrt(totalHorizontalTravel * totalHorizontalTravel + totalVerticalTravel * totalVerticalTravel)
+    val maxVertical = max(abs(netDy), totalVerticalTravel)
+    val maxHorizontal = max(abs(netDx), totalHorizontalTravel)
+    if (maxVertical > thresholds.verticalCancelSlopPx) return false
+    if (maxHorizontal > thresholds.touchSlopPx) return false
+    if (netDistance > thresholds.touchSlopPx || totalDistance > thresholds.touchSlopPx) return false
+    return true
+}
+
+internal fun resolveSegmentTapIndex(
+    logicalX: Float,
+    slotLogicalLefts: FloatArray,
+    slotWidths: FloatArray,
+    optionCount: Int,
+    edgePaddingPx: Float,
+): Int {
+    if (optionCount <= 0 || slotLogicalLefts.size < optionCount || slotWidths.size < optionCount) {
+        return -1
+    }
+    var firstLeft = Float.POSITIVE_INFINITY
+    var lastRight = Float.NEGATIVE_INFINITY
+    for (i in 0 until optionCount) {
+        val width = slotWidths[i]
+        if (width <= 0f) continue
+        val left = slotLogicalLefts[i]
+        val right = left + width
+        if (left < firstLeft) firstLeft = left
+        if (right > lastRight) lastRight = right
+        if (logicalX >= left && logicalX <= right) {
+            return i
+        }
+    }
+    if (lastRight <= firstLeft) return -1
+    return when {
+        logicalX in (firstLeft - edgePaddingPx)..firstLeft -> 0
+        logicalX in lastRight..(lastRight + edgePaddingPx) -> optionCount - 1
+        else -> -1
+    }
+}
+
+internal fun allocateBoundedSegmentWidths(
+    naturalWidths: IntArray,
+    maxWidth: Int,
+): IntArray {
+    val n = naturalWidths.size
+    if (n == 0) return IntArray(0)
+    val safeMax = maxWidth.coerceAtLeast(0)
+    val sanitized = IntArray(n) { naturalWidths[it].coerceAtLeast(0) }
+    val totalNat = sanitized.sumOf { it.toLong() }
+    if (totalNat < safeMax.toLong()) {
+        val extra = safeMax - totalNat.toInt()
+        val extraPer = extra / n
+        val rem = extra - extraPer * n
+        return IntArray(n) { i -> sanitized[i] + extraPer + if (i < rem) 1 else 0 }
+    }
+    if (totalNat == safeMax.toLong()) {
+        return sanitized
+    }
+    if (safeMax == 0 || totalNat == 0L) {
+        return IntArray(n)
+    }
+    // Proportionally shrink slots so the non-scrollable row never overflows constraints.maxWidth.
+    val allocated = IntArray(n)
+    var assigned = 0
+    val remainders = DoubleArray(n)
+    for (i in 0 until n) {
+        val exact = (sanitized[i].toDouble() * safeMax.toDouble()) / totalNat.toDouble()
+        val floorW = exact.toInt().coerceAtLeast(0)
+        allocated[i] = floorW
+        assigned += floorW
+        remainders[i] = exact - floorW
+    }
+    var leftover = (safeMax - assigned).coerceAtLeast(0)
+    while (leftover > 0) {
+        var bestIdx = 0
+        var bestRem = Double.NEGATIVE_INFINITY
+        for (i in 0 until n) {
+            if (remainders[i] > bestRem) {
+                bestRem = remainders[i]
+                bestIdx = i
+            }
+        }
+        allocated[bestIdx] += 1
+        remainders[bestIdx] = -1.0
+        leftover -= 1
+    }
+    return allocated
+}
+
 /**
  * Unified **EuthopiarSegmentedControl** (critic-approved 9.74/10):
  * - Plain custom `Layout` (zero `SubcomposeLayout`, lookahead-safe, zero relayout `.offset(dp)`).
@@ -722,7 +888,11 @@ fun <T> EuthopiarSegmentedControl(
 
     val latestOptions by rememberUpdatedState(options)
     val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnDisabledOptionClick by rememberUpdatedState(onDisabledOptionClick)
     val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+    val latestScrollableOverflow by rememberUpdatedState(scrollableWhenOverflow && !equalWidth)
+    val latestSpringSpec by rememberUpdatedState(springSpec)
+    val latestInsetPx by rememberUpdatedState(insetPx)
 
     LaunchedEffect(selectedIndex, reduceMotion, springSpec) {
         if (isDragging) return@LaunchedEffect
@@ -797,23 +967,6 @@ fun <T> EuthopiarSegmentedControl(
         return selectedIndex
     }
 
-    fun pickSlotIndexFromPhysicalX(px: Float): Int {
-        if (slotWidths.isEmpty() || innerWidthPx <= 0f) return selectedIndex
-        val logicalX = if (isRtl) (innerWidthPx - px) else px
-        var best = selectedIndex
-        var bestDist = Float.MAX_VALUE
-        for (i in options.indices) {
-            if (!options[i].enabled) continue
-            val center = slotLogicalLefts[i] + slotWidths[i] * 0.5f
-            val dist = abs(logicalX - center)
-            if (dist < bestDist) {
-                bestDist = dist
-                best = i
-            }
-        }
-        return best
-    }
-
     fun computePlateRect(idxFloat: Float): Rect {
         val n = options.size
         if (n == 0 || slotWidths.size < n || innerWidthPx <= 0f) return Rect.Zero
@@ -841,38 +994,69 @@ fun <T> EuthopiarSegmentedControl(
     }
 
     val dragGestureMod = if (enabled) {
-        Modifier.pointerInput(options.size, isRtl, reduceMotion) {
+        Modifier.pointerInput(isRtl, reduceMotion, density.density) {
+            val thresholds = SegmentGestureThresholds.from(
+                touchSlopPx = viewConfig.touchSlop,
+                density = density.density,
+            )
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                var totalDx = 0f
-                var dragStarted = false
-                val slop = viewConfig.touchSlop
+                // Ignore consumed downs (e.g. touching down to stop an active vertical scroll fling).
+                val down = awaitFirstDown(requireUnconsumed = true)
+                val pointerId = down.id
+                val sign = if (isRtl) -1f else 1f
                 val vt = VelocityTracker()
                 vt.addPosition(down.uptimeMillis, down.position)
+                var totalHorizontalTravel = 0f
+                var totalVerticalTravel = 0f
+                var dragStarted = false
                 var lastHover = latestSelectedIndex
-                val sign = if (isRtl) -1f else 1f
 
-                val released = horizontalDrag(down.id) { change ->
-                    val dx = change.positionChange().x
-                    totalDx += dx
-                    vt.addPosition(change.uptimeMillis, change.position)
-                    if (!dragStarted && abs(totalDx) > slop) {
-                        dragStarted = true
-                        isDragging = true
+                fun resolveNearestEnabledLatest(targetIdx: Int): Int {
+                    val opts = latestOptions
+                    val fallback = latestSelectedIndex.coerceIn(0, opts.lastIndex)
+                    val clamped = targetIdx.coerceIn(0, opts.lastIndex)
+                    if (opts[clamped].enabled) return clamped
+                    for (d in 1..opts.size) {
+                        if (clamped - d >= 0 && opts[clamped - d].enabled) return clamped - d
+                        if (clamped + d < opts.size && opts[clamped + d].enabled) return clamped + d
                     }
-                    if (dragStarted) {
-                        change.consume()
-                        val hoverIdx = pickSlotIndexFromPhysicalX(change.position.x - insetPx)
-                        if (hoverIdx != lastHover) {
-                            lastHover = hoverIdx
-                            performDetentHaptic(view, DetentHapticKind.SEGMENT_TICK, hapticsEnabled)
+                    return fallback
+                }
+
+                fun pickSlotIndexFromPhysicalXLatest(px: Float): Int {
+                    val opts = latestOptions
+                    val fallback = latestSelectedIndex.coerceIn(0, opts.lastIndex)
+                    if (slotWidths.size < opts.size || slotLogicalLefts.size < opts.size || innerWidthPx <= 0f) {
+                        return fallback
+                    }
+                    val logicalX = if (isRtl) (innerWidthPx - px) else px
+                    var best = fallback
+                    var bestDist = Float.MAX_VALUE
+                    for (i in opts.indices) {
+                        if (!opts[i].enabled) continue
+                        val center = slotLogicalLefts[i] + slotWidths[i] * 0.5f
+                        val dist = abs(logicalX - center)
+                        if (dist < bestDist) {
+                            bestDist = dist
+                            best = i
                         }
-                        if (reduceMotion) {
-                            scope.launch { slideIndexAnim.snapTo(hoverIdx.toFloat()) }
-                        } else {
-                            val localX = (change.position.x - insetPx).coerceIn(0f, innerWidthPx)
-                            val logicalX = if (isRtl) (innerWidthPx - localX) else localX
-                            var floatIdx = hoverIdx.toFloat()
+                    }
+                    return best
+                }
+
+                fun updateScrub(x: Float) {
+                    val hoverIdx = pickSlotIndexFromPhysicalXLatest(x - latestInsetPx)
+                    if (hoverIdx != lastHover) {
+                        lastHover = hoverIdx
+                        performDetentHaptic(view, DetentHapticKind.SEGMENT_TICK, hapticsEnabled)
+                    }
+                    if (reduceMotion) {
+                        scope.launch { slideIndexAnim.snapTo(hoverIdx.toFloat()) }
+                    } else {
+                        val localX = (x - latestInsetPx).coerceIn(0f, innerWidthPx)
+                        val logicalX = if (isRtl) (innerWidthPx - localX) else localX
+                        var floatIdx = hoverIdx.toFloat()
+                        if (slotLogicalLefts.size >= latestOptions.size && slotWidths.size >= latestOptions.size) {
                             for (i in 0 until latestOptions.lastIndex) {
                                 val c0 = slotLogicalLefts[i] + slotWidths[i] * 0.5f
                                 val c1 = slotLogicalLefts[i + 1] + slotWidths[i + 1] * 0.5f
@@ -881,28 +1065,165 @@ fun <T> EuthopiarSegmentedControl(
                                     break
                                 }
                             }
-                            scope.launch {
-                                slideIndexAnim.snapTo(floatIdx.coerceIn(0f, latestOptions.lastIndex.toFloat()))
-                                energyAnim.snapTo(0.48f)
-                            }
+                        }
+                        scope.launch {
+                            slideIndexAnim.snapTo(floatIdx.coerceIn(0f, latestOptions.lastIndex.toFloat()))
+                            energyAnim.snapTo(0.48f)
                         }
                     }
                 }
-                if (dragStarted) {
-                    val activeW = slotWidths.getOrNull(latestSelectedIndex)?.takeIf { it > 1f }
-                        ?: (innerWidthPx / max(1, latestOptions.size))
-                    val velSlots = if (released) (vt.calculateVelocity().x * sign) / activeW else 0f
-                    val projected = (slideIndexAnim.value + velSlots * 0.14f).roundToInt()
-                    val finalIdx = resolveNearestEnabled(projected)
-                    isDragging = false
-                    val nextVal = latestOptions[finalIdx].value
-                    if (finalIdx != latestSelectedIndex) {
-                        latestOnSelect(nextVal)
-                    } else if (!reduceMotion) {
+
+                fun resetPlateToSelected() {
+                    val target = latestSelectedIndex.toFloat()
+                    if (reduceMotion) {
                         scope.launch {
-                            slideIndexAnim.animateTo(finalIdx.toFloat(), springSpec)
+                            slideIndexAnim.snapTo(target)
+                            energyAnim.snapTo(0f)
+                        }
+                    } else {
+                        scope.launch {
+                            slideIndexAnim.animateTo(target, latestSpringSpec)
                             energyAnim.animateTo(0f, EuthopiarControlTokens.SpringEnergy)
                         }
+                    }
+                }
+
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+
+                        if (!dragStarted && event.changes.count { it.pressed } > 1) {
+                            break
+                        }
+
+                        val step = change.positionChangeIgnoreConsumed()
+                        totalHorizontalTravel += abs(step.x)
+                        totalVerticalTravel += abs(step.y)
+                        val netDx = change.position.x - down.position.x
+                        val netDy = change.position.y - down.position.y
+                        vt.addPosition(change.uptimeMillis, change.position)
+
+                        if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                            if (dragStarted) {
+                                val wasConsumed = change.isConsumed
+                                val activeW = slotWidths.getOrNull(latestSelectedIndex)?.takeIf { it > 1f }
+                                    ?: (innerWidthPx / max(1, latestOptions.size))
+                                val velSlots = if (!wasConsumed) (vt.calculateVelocity().x * sign) / activeW else 0f
+                                val projected = (slideIndexAnim.value + velSlots * 0.14f).roundToInt()
+                                val finalIdx = if (!wasConsumed) resolveNearestEnabledLatest(projected) else latestSelectedIndex
+                                isDragging = false
+                                if (!wasConsumed) {
+                                    change.consume()
+                                }
+                                val nextVal = latestOptions[finalIdx].value
+                                if (!wasConsumed && finalIdx != latestSelectedIndex) {
+                                    latestOnSelect(nextVal)
+                                } else if (reduceMotion) {
+                                    scope.launch {
+                                        slideIndexAnim.snapTo(finalIdx.toFloat())
+                                        energyAnim.snapTo(0f)
+                                    }
+                                } else {
+                                    scope.launch {
+                                        slideIndexAnim.animateTo(finalIdx.toFloat(), latestSpringSpec)
+                                        energyAnim.animateTo(0f, EuthopiarControlTokens.SpringEnergy)
+                                    }
+                                }
+                            } else {
+                                val overflowScrolling = latestScrollableOverflow && scrollState.isScrollInProgress
+                                val moveAction = classifySegmentGestureMove(
+                                    netDx = netDx,
+                                    netDy = netDy,
+                                    totalHorizontalTravel = totalHorizontalTravel,
+                                    totalVerticalTravel = totalVerticalTravel,
+                                    isConsumed = change.isConsumed || overflowScrolling,
+                                    thresholds = thresholds,
+                                    allowHorizontalDrag = false,
+                                )
+                                val withinBounds = change.position.x in 0f..this@pointerInput.size.width.toFloat() &&
+                                    change.position.y in 0f..this@pointerInput.size.height.toFloat()
+                                if (moveAction != SegmentGestureAction.CANCEL_TO_SCROLL &&
+                                    canCommitSegmentTap(
+                                        netDx = netDx,
+                                        netDy = netDy,
+                                        totalHorizontalTravel = totalHorizontalTravel,
+                                        totalVerticalTravel = totalVerticalTravel,
+                                        upIsConsumed = change.isConsumed || overflowScrolling,
+                                        withinBounds = withinBounds,
+                                        thresholds = thresholds,
+                                    )
+                                ) {
+                                    val curInset = latestInsetPx
+                                    val localViewportX = change.position.x - curInset
+                                    val innerViewportW = (this@pointerInput.size.width.toFloat() - curInset * 2f).coerceAtLeast(0f)
+                                    val scrollOffset = if (latestScrollableOverflow) scrollState.value.toFloat() else 0f
+                                    val logicalX = if (isRtl) {
+                                        (innerViewportW - localViewportX) + scrollOffset
+                                    } else {
+                                        localViewportX + scrollOffset
+                                    }
+                                    val tappedIdx = resolveSegmentTapIndex(
+                                        logicalX = logicalX,
+                                        slotLogicalLefts = slotLogicalLefts,
+                                        slotWidths = slotWidths,
+                                        optionCount = latestOptions.size,
+                                        edgePaddingPx = curInset,
+                                    )
+                                    val tappedOpt = latestOptions.getOrNull(tappedIdx)
+                                    if (tappedOpt != null) {
+                                        change.consume()
+                                        if (tappedOpt.enabled) {
+                                            if (tappedIdx != latestSelectedIndex) {
+                                                performDetentHaptic(view, DetentHapticKind.SEGMENT_TICK, hapticsEnabled)
+                                                latestOnSelect(tappedOpt.value)
+                                            }
+                                        } else {
+                                            latestOnDisabledOptionClick?.invoke(tappedOpt.value)
+                                        }
+                                    }
+                                }
+                            }
+                            break
+                        }
+
+                        if (!dragStarted) {
+                            val canScrub = latestOptions.size > 1 &&
+                                !(latestScrollableOverflow && scrollState.maxValue > 0)
+                            when (
+                                classifySegmentGestureMove(
+                                    netDx = netDx,
+                                    netDy = netDy,
+                                    totalHorizontalTravel = totalHorizontalTravel,
+                                    totalVerticalTravel = totalVerticalTravel,
+                                    isConsumed = change.isConsumed,
+                                    thresholds = thresholds,
+                                    allowHorizontalDrag = canScrub,
+                                )
+                            ) {
+                                SegmentGestureAction.CANCEL_TO_SCROLL -> break
+                                SegmentGestureAction.START_HORIZONTAL_DRAG -> {
+                                    dragStarted = true
+                                    isDragging = true
+                                    change.consume()
+                                    updateScrub(change.position.x)
+                                }
+                                SegmentGestureAction.PENDING -> Unit
+                            }
+                        } else {
+                            if (change.isConsumed) {
+                                isDragging = false
+                                resetPlateToSelected()
+                                break
+                            }
+                            change.consume()
+                            updateScrub(change.position.x)
+                        }
+                    }
+                } finally {
+                    if (isDragging) {
+                        isDragging = false
+                        resetPlateToSelected()
                     }
                 }
             }
@@ -995,6 +1316,7 @@ fun <T> EuthopiarSegmentedControl(
                 options = options,
                 size = size,
                 equalWidth = equalWidth,
+                expandWhenBounded = !scrollableWhenOverflow,
                 inkColor = inactiveInkColor,
                 selectedIndex = selectedIndex,
                 focusedIndex = focusedIndex,
@@ -1044,6 +1366,7 @@ fun <T> EuthopiarSegmentedControl(
                     options = options,
                     size = size,
                     equalWidth = equalWidth,
+                    expandWhenBounded = !scrollableWhenOverflow,
                     inkColor = activeInkColor,
                     selectedIndex = selectedIndex,
                     focusedIndex = -1,
@@ -1098,6 +1421,7 @@ private fun <T> SegmentedLabelRow(
     options: List<EuthopiarSegmentOption<T>>,
     size: EuthopiarSegmentSize,
     equalWidth: Boolean,
+    expandWhenBounded: Boolean,
     inkColor: Color,
     selectedIndex: Int,
     focusedIndex: Int,
@@ -1131,14 +1455,17 @@ private fun <T> SegmentedLabelRow(
                         if (!isActiveLayer) {
                             Modifier
                                 .onFocusChanged { onFocusSlot(idx, it.isFocused) }
+                                .onKeyEvent { event ->
+                                    if (!itemClickable || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                                    when (event.key) {
+                                        Key.Enter, Key.NumPadEnter, Key.Spacebar, Key.DirectionCenter -> {
+                                            onClickOption(idx, opt)
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
                                 .focusable(enabled = itemEnabled)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = itemClickable,
-                                    role = selectionRole,
-                                    onClick = { onClickOption(idx, opt) }
-                                )
                                 .semantics {
                                     selected = isSelected
                                     role = selectionRole
@@ -1149,6 +1476,14 @@ private fun <T> SegmentedLabelRow(
                                             if (opt.badgeCount != null) append(", ${opt.badgeCount}")
                                         }
                                     contentDescription = desc
+                                    if (itemClickable) {
+                                        onClick(label = if (opt.label.isNotEmpty()) opt.label else opt.contentDescription) {
+                                            onClickOption(idx, opt)
+                                            true
+                                        }
+                                    } else {
+                                        disabled()
+                                    }
                                 }
                         } else {
                             Modifier
@@ -1274,6 +1609,12 @@ private fun <T> SegmentedLabelRow(
     ) { measurables, constraints ->
         val n = measurables.size
         if (n == 0) return@Layout layout(0, 0) {}
+        val natConstraints = Constraints(
+            minWidth = 0,
+            maxWidth = Constraints.Infinity,
+            minHeight = constraints.minHeight,
+            maxHeight = constraints.maxHeight
+        )
         val placeables = if (equalWidth && constraints.hasBoundedWidth) {
             val slotW = (constraints.maxWidth / n).coerceAtLeast(1)
             val childC = Constraints(
@@ -1283,30 +1624,35 @@ private fun <T> SegmentedLabelRow(
                 maxHeight = constraints.maxHeight
             )
             measurables.map { it.measure(childC) }
-        } else {
-            val natural = measurables.map {
-                it.measure(
-                    Constraints(
-                        minWidth = 0,
-                        maxWidth = Constraints.Infinity,
+        } else if (expandWhenBounded && constraints.hasBoundedWidth) {
+            // Query natural widths via intrinsics so each Measurable is measured strictly once.
+            val naturalWidths = IntArray(n) { i ->
+                measurables[i].maxIntrinsicWidth(constraints.maxHeight).coerceAtLeast(0)
+            }
+            val allocatedWidths = allocateBoundedSegmentWidths(naturalWidths, constraints.maxWidth)
+            measurables.mapIndexed { i, m ->
+                m.measure(
+                    Constraints.fixedWidth(allocatedWidths[i]).copy(
                         minHeight = constraints.minHeight,
                         maxHeight = constraints.maxHeight
                     )
                 )
             }
-            val totalNat = natural.sumOf { it.width }
-            if (constraints.hasBoundedWidth && totalNat < constraints.maxWidth) {
-                val extraPer = (constraints.maxWidth - totalNat) / n
-                measurables.mapIndexed { i, m ->
-                    val w = natural[i].width + extraPer
-                    m.measure(Constraints.fixedWidth(w).copy(minHeight = constraints.minHeight, maxHeight = constraints.maxHeight))
-                }
-            } else {
-                natural
-            }
+        } else {
+            measurables.map { it.measure(natConstraints) }
         }
         val rowH = placeables.maxOf { it.height }
-        val rowW = placeables.sumOf { it.width }.let { if (constraints.hasBoundedWidth && equalWidth) max(it, constraints.maxWidth) else it }
+        val rowW = placeables.sumOf { it.width }.let {
+            if (constraints.hasBoundedWidth && equalWidth) {
+                max(it, constraints.maxWidth)
+            } else if (constraints.hasBoundedWidth && expandWhenBounded) {
+                it.coerceIn(constraints.minWidth, constraints.maxWidth)
+            } else if (constraints.hasBoundedWidth) {
+                max(it, constraints.minWidth)
+            } else {
+                it
+            }
+        }
         val lefts = FloatArray(n)
         val widths = FloatArray(n)
         var x = 0

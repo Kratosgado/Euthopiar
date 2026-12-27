@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -2252,11 +2253,14 @@ private fun SmartSourcesPanelContent(
     }
 
     val regularServers = remember(sortedServers) { sortedServers.filterNot { it.isCloudStream } }
-    val cloudServers = remember(sortedServers) { sortedServers.filter { it.isCloudStream } }
+    val cloudServers = remember(sortedServers) { sortedServers.filter { it.isCloudStream }.distinctBy { it.id } }
     val heroServer = regularServers.firstOrNull()
-    val remainingRegularServers = remember(regularServers) {
-        if (regularServers.size > 1) regularServers.drop(1).distinctBy { it.id } else emptyList()
+    val remainingRegularServers = remember(regularServers, heroServer?.id) {
+        if (regularServers.size > 1) {
+            regularServers.drop(1).filterNot { it.id == heroServer?.id }.distinctBy { it.id }
+        } else emptyList()
     }
+    val sourcesListState = rememberLazyListState()
 
     val reduceMotion = LocalReduceMotion.current
     val fontScale = LocalDensity.current.fontScale
@@ -2345,13 +2349,14 @@ private fun SmartSourcesPanelContent(
         }
 
         LazyColumn(
+            state = sourcesListState,
             modifier = Modifier.fillMaxWidth().weight(1f),
             verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
             contentPadding = PaddingValues(top = Dimens.spacing8, bottom = Dimens.spacing24)
         ) {
             // Only-cloud notice banner
             if (onlyCloudStreamsFound || (regularServers.isEmpty() && cloudServers.isNotEmpty())) {
-                item(key = "only_cloud_banner") {
+                item(key = "only_cloud_banner", contentType = "only_cloud_banner") {
                     val bannerShape = RoundedCornerShape(12.dp)
                     Row(
                         modifier = Modifier
@@ -2382,7 +2387,7 @@ private fun SmartSourcesPanelContent(
 
             // Empty state
             if (regularServers.isEmpty() && cloudServers.isEmpty()) {
-                item(key = "empty_sources_state") {
+                item(key = "empty_sources_state", contentType = "empty_sources_state") {
                     val activeSummary = buildList {
                         if (selectedQualityChip != "ALL") add(selectedQualityChip)
                         if (selectedAudioChip != "ALL") add(SmartStreamSelection.audioChipLabel(selectedAudioChip))
@@ -2447,7 +2452,7 @@ private fun SmartSourcesPanelContent(
             } else {
                 // Hero / Recommended seekable stream
                 if (heroServer != null) {
-                    item(key = "hero_stream_${heroServer.id}") {
+                    item(key = "hero_stream_${heroServer.id}", contentType = "hero_stream") {
                         val isSelected = heroServer.id == selectedServer?.id
                         Box(modifier = Modifier.padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4)) {
                             StreamHeroCard(
@@ -2461,7 +2466,7 @@ private fun SmartSourcesPanelContent(
                 }
 
                 // Remaining seekable streams
-                items(remainingRegularServers, key = { it.id }) { server ->
+                items(remainingRegularServers, key = { it.id }, contentType = { "regular_stream" }) { server ->
                     val isSelected = server.id == selectedServer?.id
                     SourceItemRow(
                         server = server,
@@ -2472,7 +2477,7 @@ private fun SmartSourcesPanelContent(
 
                 // Separated Cloud Download Streams section (never auto-played; tap shows warning dialog)
                 if (cloudServers.isNotEmpty()) {
-                    item(key = "cloud_streams_header") {
+                    item(key = "cloud_streams_header", contentType = "cloud_streams_header") {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2494,7 +2499,7 @@ private fun SmartSourcesPanelContent(
                         }
                     }
 
-                    items(cloudServers, key = { "cloud_${it.id}" }) { server ->
+                    items(cloudServers, key = { "cloud_${it.id}" }, contentType = { "cloud_stream" }) { server ->
                         val isSelected = server.id == selectedServer?.id
                         val cardShape = RoundedCornerShape(14.dp)
                         Column(
@@ -2537,7 +2542,7 @@ private fun SmartSourcesPanelContent(
             }
 
             // STILL SEARCHING Footer
-            item(key = "searching_footer") {
+            item(key = "searching_footer", contentType = "searching_footer") {
                 AnimatedVisibility(
                     visible = isSearching,
                     enter = fadeIn(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else 150)),

@@ -602,7 +602,7 @@ private fun StaggeredDownloadingRow(
 
     val statusText = when (item.state) {
         DownloadState.DOWNLOADING -> {
-            val pct = item.progressPercentage.toInt()
+            val pct = item.progressPercentage.toInt().coerceIn(0, 100)
             val quality = item.qualityLabel.substringBefore(" ").ifBlank { "1080p" }
             val speedPart = if (!item.speed.isNullOrBlank()) " · ${item.speed}" else ""
             val sizePart = if (item.bytesDownloaded > 0L) {
@@ -613,11 +613,11 @@ private fun StaggeredDownloadingRow(
             "$pct%$sizePart · $quality$speedPart"
         }
         DownloadState.QUEUED -> {
-            val pct = item.progressPercentage.toInt()
+            val pct = item.progressPercentage.toInt().coerceIn(0, 100)
             if (pct > 0) stringResource(R.string.library_status_queued_pct, pct) else stringResource(R.string.library_status_queued)
         }
         DownloadState.PAUSED -> {
-            val pct = item.progressPercentage.toInt()
+            val pct = item.progressPercentage.toInt().coerceIn(0, 100)
             val sizePart = if (item.bytesDownloaded > 0L) {
                 val dlStr = DownloadRepository.formatBytes(item.bytesDownloaded)
                 val totalStr = if (item.totalBytes > 0L) " / ${DownloadRepository.formatBytes(item.totalBytes)}" else ""

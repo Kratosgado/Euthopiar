@@ -5,7 +5,8 @@ import com.euthopiar.core.model.ContentRegionPreset
 import com.euthopiar.core.model.MediaDetail
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.model.MediaType
-import com.euthopiar.core.repository.normalizeSearchTitle
+import com.euthopiar.core.util.RecommendationMatcher
+import com.euthopiar.core.util.TmdbBridge
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.Locale
@@ -45,13 +46,6 @@ object CatalogMetadataMediator {
     private data class CachedMetaEntry(
         val timestampMs: Long,
         val detail: MediaDetail
-    )
-
-    private data class ScoredRelatedCandidate(
-        val item: MediaItem,
-        val genreOverlap: Int,
-        val ratingValue: Double,
-        val yearValue: Int
     )
 
     @Volatile
@@ -273,16 +267,10 @@ object CatalogMetadataMediator {
             parsed.id.ifBlank { cleanBaseId }
         }
 
-        var detail = parsed.copy(
+        val detail = parsed.copy(
             id = preservedId,
             imdbId = resolvedImdbId
         )
-
-        if (detail.recommendations.isEmpty()) {
-            detail = detail.copy(
-                recommendations = buildLocalRelatedItems(detail, limit = 12)
-            )
-        }
 
         synchronized(metaCacheLock) {
             metaCache[cacheKey] = CachedMetaEntry(
@@ -344,57 +332,51 @@ object CatalogMetadataMediator {
         }
         if (snapshot.isEmpty()) return emptyList()
 
-        val cleanDetailId = detail.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").lowercase(Locale.US)
-        val cleanImdb = detail.imdbId?.trim()?.lowercase(Locale.US)
-        val normDetailTitle = normalizeSearchTitle(detail.title)
-        val detailGenres = detail.genres
-            .map { it.trim().lowercase(Locale.US) }
-            .filter { it.isNotBlank() }
-            .toSet()
-
-        val seenTitleYears = HashSet<String>(limit * 2)
-        val candidates = ArrayList<ScoredRelatedCandidate>(64)
-
-        for (item in snapshot) {
-            if (!isCompatibleMediaType(detail.type, item.type)) continue
-
-            val normItemId = item.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").lowercase(Locale.US)
-            if (normItemId == cleanDetailId) continue
-            if (cleanImdb != null && normItemId == cleanImdb) continue
-
-            val normTitle = normalizeSearchTitle(item.title)
-            if (normTitle.isBlank() || normTitle == normDetailTitle) continue
-
-            val dedupKey = "${item.type.name}|$normTitle|${item.year ?: 0}"
-            if (!seenTitleYears.add(dedupKey)) continue
-
-            val itemGenres = item.genres.map { it.trim().lowercase(Locale.US) }.filter { it.isNotBlank() }
-            val overlap = if (detailGenres.isEmpty() || itemGenres.isEmpty()) {
-                0
-            } else {
-                itemGenres.count { it in detailGenres }
+        val normDetailId = RecommendationMatcher.normalizeComparableId(detail.id)
+        val normImdbId = detail.imdbId?.let { RecommendationMatcher.normalizeComparableId(it) }?.takeIf { it.isNotBlank() }
+        val extraSourceIds = buildSet {
+            if (normDetailId.startsWith("tt")) {
+                runCatching { TmdbBridge.getCachedTmdbIdByImdb(normDetailId) }.getOrNull()
+                    ?.let { RecommendationMatcher.normalizeComparableId(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { add(it) }
             }
-            val ratingNum = item.rating?.toDoubleOrNull() ?: 0.0
-            val yearNum = item.year ?: 0
-
-            candidates.add(
-                ScoredRelatedCandidate(
-                    item = item,
-                    genreOverlap = overlap,
-                    ratingValue = ratingNum,
-                    yearValue = yearNum
-                )
-            )
+            if (normImdbId != null && normImdbId.startsWith("tt")) {
+                runCatching { TmdbBridge.getCachedTmdbIdByImdb(normImdbId) }.getOrNull()
+                    ?.let { RecommendationMatcher.normalizeComparableId(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { add(it) }
+            }
         }
 
-        return candidates
-            .sortedWith(
-                compareByDescending<ScoredRelatedCandidate> { it.genreOverlap }
-                    .thenByDescending { it.ratingValue }
-                    .thenByDescending { it.yearValue }
-            )
-            .take(limit)
-            .map { it.item }
+        return RecommendationMatcher.rankCandidates(
+            sourceId = detail.id,
+            sourceImdbId = detail.imdbId,
+            sourceTitle = detail.title,
+            sourceType = detail.type,
+            sourceGenres = detail.genres,
+            sourceYear = detail.year,
+            sourceOriginalLanguage = detail.originalLanguage,
+            sourceOriginCountry = detail.originCountry,
+            candidates = snapshot.mapIndexed { index, item ->
+                RecommendationMatcher.RankedCandidate(item = item, originalIndex = index)
+            },
+            limit = limit,
+            allowZeroOverlapWhenSourceEmpty = false,
+            extraSourceIds = extraSourceIds,
+            extraCandidateIdsProvider = { item ->
+                val normItemId = RecommendationMatcher.normalizeComparableId(item.id)
+                if (normItemId.startsWith("tt")) {
+                    runCatching { TmdbBridge.getCachedTmdbIdByImdb(normItemId) }.getOrNull()
+                        ?.let { RecommendationMatcher.normalizeComparableId(it) }
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { setOf(it) }
+                        ?: emptySet()
+                } else {
+                    emptySet()
+                }
+            }
+        )
     }
 
     fun resetStateForTesting() {
@@ -557,14 +539,6 @@ object CatalogMetadataMediator {
         }
         return merged
     }
-
-    private fun isCompatibleMediaType(targetType: MediaType, candidateType: MediaType): Boolean =
-        when (targetType) {
-            MediaType.MOVIE -> candidateType == MediaType.MOVIE
-            MediaType.TV_SERIES, MediaType.ANIME ->
-                candidateType == MediaType.TV_SERIES || candidateType == MediaType.ANIME
-            MediaType.LIVE_TV -> candidateType == MediaType.LIVE_TV
-        }
 
     private fun mapAppLanguageToNuvioTag(rawTag: String): String {
         val clean = rawTag.trim().replace('_', '-').lowercase(Locale.US)

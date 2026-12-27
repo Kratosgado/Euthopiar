@@ -475,7 +475,7 @@ object EuthopiarNavTransitions {
 
     fun isLateralChildRoute(route: String?): Boolean {
         val base = route?.substringBefore('?') ?: return false
-        return base.startsWith("settings/") || base.startsWith("details")
+        return base.startsWith("settings/") || base.startsWith("details") || base.startsWith("catalog_rail")
     }
 
     fun tabEnter(

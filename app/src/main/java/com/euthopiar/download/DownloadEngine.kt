@@ -10,6 +10,7 @@ import com.euthopiar.data.preferences.PreferencesRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -227,20 +228,138 @@ class DownloadEngine(private val context: Context) {
             }
         }
 
+        internal data class ContentRangeInfo(
+            val start: Long?,
+            val end: Long?,
+            val total: Long
+        )
+
+        private data class ByteRangeSpec(
+            val start: Long,
+            val end: Long
+        ) {
+            val length: Long get() = (end - start + 1L).coerceAtLeast(0L)
+        }
+
+        private data class HlsAssetEntry(
+            val url: String,
+            val localName: String,
+            val byteRange: ByteRangeSpec? = null
+        )
+
+        private data class HlsAudioRendition(
+            val url: String,
+            val groupId: String,
+            val name: String,
+            val language: String?,
+            val channels: String?,
+            val isDefault: Boolean,
+            val autoSelect: Boolean,
+            val subDirName: String
+        )
+
+        private data class HlsParsedPlaylist(
+            val rewrittenText: String,
+            val initMaps: List<HlsAssetEntry>,
+            val keys: List<HlsAssetEntry>,
+            val segments: List<HlsAssetEntry>
+        )
+
+        private data class HlsSegmentTask(
+            val targetDir: File,
+            val entry: HlsAssetEntry,
+            val globalIndex: Int,
+            val parentPlaylistUrl: String
+        )
+
+        private const val FORWARD_PROGRESS_RETRY_RESET_BYTES = 64 * 1024L
+
+        private val CONTENT_RANGE_REGEX =
+            Regex("""bytes\s+(\d+)\s*-\s*(\d+)\s*/\s*(\d+|\*)""", RegexOption.IGNORE_CASE)
+        private val CONTENT_RANGE_UNSATISFIED_REGEX =
+            Regex("""bytes\s+\*/\s*(\d+)""", RegexOption.IGNORE_CASE)
+        private val HLS_ATTR_REGEX =
+            Regex("""([A-Z0-9-]+)=("([^"]*)"|[^,]*)""", RegexOption.IGNORE_CASE)
+        private val HLS_URI_ATTR_REGEX =
+            Regex("""URI=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        private val HLS_BYTERANGE_ATTR_REGEX =
+            Regex("""(?:,\s*BYTERANGE=["'][^"']+["']|BYTERANGE=["'][^"']+["']\s*,?)""", RegexOption.IGNORE_CASE)
+        private val HLS_BANDWIDTH_REGEX =
+            Regex("""(?:^|[:,])BANDWIDTH=(\d+)""", RegexOption.IGNORE_CASE)
+        private val HLS_RESOLUTION_HEIGHT_REGEX =
+            Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
+
         private val NEGATIVE_HLS_START_REGEX =
             Regex("^#EXT-X-START:.*TIME-OFFSET\\s*=\\s*-", RegexOption.IGNORE_CASE)
 
+        internal fun parseContentRange(headerValue: String?): ContentRangeInfo? {
+            if (headerValue.isNullOrBlank()) return null
+            CONTENT_RANGE_REGEX.find(headerValue)?.let { match ->
+                val start = match.groupValues[1].toLongOrNull() ?: return null
+                val end = match.groupValues[2].toLongOrNull() ?: return null
+                val totalRaw = match.groupValues[3]
+                val total = if (totalRaw == "*") 0L else (totalRaw.toLongOrNull() ?: 0L)
+                return ContentRangeInfo(start = start, end = end, total = total)
+            }
+            CONTENT_RANGE_UNSATISFIED_REGEX.find(headerValue)?.let { match ->
+                val total = match.groupValues[1].toLongOrNull() ?: return null
+                return ContentRangeInfo(start = null, end = null, total = total)
+            }
+            return null
+        }
+
+        private fun parseHlsAttributes(attrList: String): Map<String, String> {
+            val result = LinkedHashMap<String, String>()
+            HLS_ATTR_REGEX.findAll(attrList).forEach { match ->
+                val key = match.groupValues[1].uppercase(java.util.Locale.US)
+                val value = if (match.groups[3] != null) match.groupValues[3] else match.groupValues[2].trim()
+                result[key] = value
+            }
+            return result
+        }
+
+        private fun parseHlsByteRange(rawValue: String, defaultOffset: Long): ByteRangeSpec? {
+            val cleaned = rawValue.trim().trim('"', '\'')
+            val parts = cleaned.split('@', limit = 2)
+            val length = parts[0].toLongOrNull()?.takeIf { it > 0L } ?: return null
+            val start = if (parts.size == 2) {
+                parts[1].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+            } else {
+                defaultOffset
+            }
+            return ByteRangeSpec(start = start, end = start + length - 1L)
+        }
+
         /**
-         * Ensures a local HLS playlist uses VOD semantics with `#EXT-X-ENDLIST` and without
+         * Ensures a local HLS media playlist uses VOD semantics with `#EXT-X-ENDLIST` and without
          * negative live-edge `#EXT-X-START` offsets so downloaded HLS videos seek freely.
+         * Leaves multivariant master playlists (`#EXT-X-STREAM-INF`) untouched (minus negative
+         * `#EXT-X-START` tags) to preserve RFC 8216 compliance.
          */
         internal fun normalizeDownloadedHlsPlaylistToVod(rawContent: String): String {
+            val normalizedRaw = rawContent.replace("\r\n", "\n").replace("\r", "\n")
+            val isMasterPlaylist = normalizedRaw.lineSequence().any { line ->
+                line.trim().startsWith("#EXT-X-STREAM-INF", ignoreCase = true)
+            }
+            if (isMasterPlaylist) {
+                val hasNegativeStart = normalizedRaw.lineSequence().any { line ->
+                    NEGATIVE_HLS_START_REGEX.containsMatchIn(line.trim())
+                }
+                return if (!hasNegativeStart) {
+                    rawContent
+                } else {
+                    normalizedRaw.split("\n")
+                        .filterNot { NEGATIVE_HLS_START_REGEX.containsMatchIn(it.trim()) }
+                        .joinToString("\n")
+                }
+            }
+
             val normalizedLines = mutableListOf<String>()
             var seenHeader = false
             var hasPlaylistType = false
             var hasEndList = false
 
-            rawContent.replace("\r\n", "\n").replace("\r", "\n").split("\n").forEach { rawLine ->
+            normalizedRaw.split("\n").forEach { rawLine ->
                 val trimmed = rawLine.trim()
                 when {
                     trimmed.equals("#EXTM3U", ignoreCase = true) -> {
@@ -286,6 +405,114 @@ class DownloadEngine(private val context: Context) {
             }
 
             return normalizedLines.joinToString("\n") + "\n"
+        }
+
+        private fun encodeUnsafeUriChars(value: String): String {
+            return value
+                .replace(" ", "%20")
+                .replace("[", "%5B")
+                .replace("]", "%5D")
+                .replace("{", "%7B")
+                .replace("}", "%7D")
+                .replace("|", "%7C")
+                .replace("^", "%5E")
+                .replace("`", "%60")
+        }
+
+        internal fun sanitizeUrl(url: String): String {
+            if (!url.any { it in " []{}|^`" }) {
+                return url
+            }
+            val schemeEnd = url.indexOf("://")
+            return if (schemeEnd != -1) {
+                val scheme = url.substring(0, schemeEnd + 3)
+                val rest = url.substring(schemeEnd + 3)
+                val splitIdx = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
+                if (splitIdx != -1) {
+                    val authority = rest.substring(0, splitIdx)
+                    val pathAndQuery = rest.substring(splitIdx)
+                    scheme + authority + encodeUnsafeUriChars(pathAndQuery)
+                } else {
+                    url.replace(" ", "%20")
+                }
+            } else {
+                encodeUnsafeUriChars(url)
+            }
+        }
+
+        internal fun resolveHlsUri(baseUrl: String, rawRef: String): String {
+            val trimmedBase = baseUrl.trim()
+            val trimmedRef = rawRef.trim()
+            if (trimmedRef.isEmpty()) return sanitizeUrl(trimmedBase)
+            val cleanBase = sanitizeUrl(trimmedBase)
+            val cleanRef = sanitizeUrl(trimmedRef)
+            if (cleanRef.startsWith("http://", ignoreCase = true) ||
+                cleanRef.startsWith("https://", ignoreCase = true)
+            ) {
+                return cleanRef
+            }
+            try {
+                val httpResolved = cleanBase.toHttpUrlOrNull()?.resolve(cleanRef)?.toString()
+                if (!httpResolved.isNullOrBlank()) {
+                    return sanitizeUrl(httpResolved)
+                }
+            } catch (_: Exception) {
+                // Fall through to java.net.URI resolution
+            }
+            try {
+                return sanitizeUrl(URI(cleanBase).resolve(URI(cleanRef)).toString())
+            } catch (_: Exception) {
+                // Fall through to sanitized ref
+            }
+            return cleanRef
+        }
+
+        internal fun inheritQueryParams(targetUrl: String, parentUrl: String): String {
+            val cleanTarget = sanitizeUrl(targetUrl.trim())
+            val cleanParent = sanitizeUrl(parentUrl.trim())
+            val parentQuery = cleanParent.substringAfter('?', "").substringBefore('#')
+            if (parentQuery.isBlank()) return targetUrl
+
+            val targetUri = try { URI(cleanTarget) } catch (_: Exception) { return targetUrl }
+            val parentUri = try { URI(cleanParent) } catch (_: Exception) { return targetUrl }
+            if (!targetUri.scheme.equals(parentUri.scheme, ignoreCase = true)) return targetUrl
+            val targetHost = targetUri.host?.lowercase(java.util.Locale.US) ?: return targetUrl
+            val parentHost = parentUri.host?.lowercase(java.util.Locale.US) ?: return targetUrl
+            if (targetHost != parentHost || targetUri.port != parentUri.port) return targetUrl
+
+            val targetWithoutFragment = cleanTarget.substringBefore('#')
+            val fragment = if (cleanTarget.contains('#')) "#${cleanTarget.substringAfter('#')}" else ""
+            val targetQuery = targetWithoutFragment.substringAfter('?', "")
+            val lowerQuery = targetQuery.lowercase(java.util.Locale.US)
+            if (lowerQuery.contains("x-amz-signature=") ||
+                lowerQuery.contains("x-goog-signature=") ||
+                lowerQuery.contains("googleaccessid=")
+            ) {
+                return targetUrl
+            }
+
+            val existingKeys = HashSet<String>()
+            if (targetQuery.isNotBlank()) {
+                for (pair in targetQuery.split('&')) {
+                    if (pair.isBlank()) continue
+                    existingKeys.add(pair.substringBefore('=').lowercase(java.util.Locale.US))
+                }
+            }
+
+            val missingPairs = ArrayList<String>()
+            for (pair in parentQuery.split('&')) {
+                if (pair.isBlank()) continue
+                val key = pair.substringBefore('=').lowercase(java.util.Locale.US)
+                if (key.isNotBlank() && key !in existingKeys) {
+                    existingKeys.add(key)
+                    missingPairs.add(pair)
+                }
+            }
+            if (missingPairs.isEmpty()) return targetUrl
+
+            val basePart = if (targetQuery.isBlank()) targetWithoutFragment.removeSuffix("?") else targetWithoutFragment
+            val separator = if (targetQuery.isBlank()) "?" else "&"
+            return basePart + separator + missingPairs.joinToString("&") + fragment
         }
     }
 
@@ -428,6 +655,7 @@ class DownloadEngine(private val context: Context) {
             var authoritativeTotalBytes = 0L
             var skipRangeOnNextRequest = false
             var isDownloadComplete = false
+            var highWaterBytes = if (partFile.exists()) partFile.length() else 0L
 
             var lastProgressUpdateMs = System.currentTimeMillis()
             var bytesReadSinceLastUpdate = 0L
@@ -435,7 +663,7 @@ class DownloadEngine(private val context: Context) {
             while (!isDownloadComplete && coroutineContext.isActive) {
                 var existingBytes = if (partFile.exists()) partFile.length() else 0L
 
-                if (authoritativeTotalBytes > 0L && existingBytes >= authoritativeTotalBytes) {
+                if (authoritativeTotalBytes > 0L && existingBytes == authoritativeTotalBytes) {
                     isDownloadComplete = true
                     break
                 }
@@ -483,7 +711,7 @@ class DownloadEngine(private val context: Context) {
                     val rangeTotal = parseContentRangeTotal(resp.header("Content-Range"))
                     resp.close()
                     val knownTotal = rangeTotal.takeIf { it > 0L } ?: authoritativeTotalBytes
-                    if (knownTotal > 0L && existingBytes >= (knownTotal * 0.95)) {
+                    if (knownTotal > 0L && existingBytes == knownTotal) {
                         isDownloadComplete = true
                         break
                     }
@@ -496,10 +724,10 @@ class DownloadEngine(private val context: Context) {
                             skipRangeOnNextRequest = true
                         }
                         continue
-                    } else if (knownTotal <= 0L && existingBytes >= 100 * 1024L) {
-                        isDownloadComplete = true
-                        break
                     }
+                    val totalDesc = if (knownTotal > 0L) "$knownTotal" else "unknown"
+                    onError("Download incomplete: HTTP 416 (received $existingBytes of $totalDesc bytes)")
+                    return@withPermit
                 }
 
                 if (!isOk && !isPartial) {
@@ -513,10 +741,6 @@ class DownloadEngine(private val context: Context) {
                             delay(1000L * retryCount)
                             continue
                         }
-                    }
-                    if (code == 416 && partFile.exists() && partFile.length() > 0L) {
-                        isDownloadComplete = true
-                        break
                     }
                     val errorMsg = when (code) {
                         402 -> "Payment required or traffic limit reached (HTTP 402)"
@@ -574,16 +798,60 @@ class DownloadEngine(private val context: Context) {
                 }
 
                 val contentLength = body.contentLength()
-                val contentRangeTotal = if (isPartial) parseContentRangeTotal(resp.header("Content-Range")) else 0L
+                val contentRangeHeader = resp.header("Content-Range")
+                val rangeInfo = if (isPartial) parseContentRange(contentRangeHeader) else null
+                val contentRangeTotal = rangeInfo?.total ?: 0L
 
                 // Validate Range response:
-                // If 206 Partial Content was returned, append to existing partial file
-                // If 200 OK was returned, server ignored Range: reset partFile and stream from byte 0!
-                val appendMode = isPartial && existingBytes > 0L
-                if (!appendMode && existingBytes > 0L) {
-                    // Server sent 200 OK instead of 206! Reset partFile to avoid silent data duplication
-                    partFile.delete()
-                    existingBytes = 0L
+                // If 206 Partial Content was returned with matching Content-Range start, append to partFile.
+                // If 200 OK (or 206 starting at 0) was returned, reset partFile and stream from byte 0.
+                // Reject malformed/misaligned Content-Range headers so partFile is never corrupted.
+                val appendMode: Boolean
+                if (isPartial && existingBytes > 0L) {
+                    when {
+                        rangeInfo?.start == existingBytes -> {
+                            appendMode = true
+                        }
+                        rangeInfo?.start == 0L -> {
+                            partFile.delete()
+                            existingBytes = 0L
+                            appendMode = false
+                        }
+                        else -> {
+                            resp.close()
+                            runCatching {
+                                android.util.Log.w(
+                                    "DownloadDiag",
+                                    "malformed Content-Range id=${item.id} expectedStart=$existingBytes header=${contentRangeHeader ?: "missing"} retry=${retryCount + 1}/$maxRetries"
+                                )
+                            }
+                            if (retryCount < maxRetries) {
+                                retryCount++
+                                delay(1000L * retryCount)
+                                continue
+                            }
+                            onError("Download failed: invalid Content-Range header (${contentRangeHeader ?: "missing"})")
+                            return@withPermit
+                        }
+                    }
+                } else {
+                    if (isPartial && existingBytes == 0L && rangeInfo?.start != null && rangeInfo.start > 0L) {
+                        resp.close()
+                        if (retryCount < maxRetries) {
+                            retryCount++
+                            skipRangeOnNextRequest = true
+                            delay(1000L * retryCount)
+                            continue
+                        }
+                        onError("Download failed: unexpected Content-Range start (${contentRangeHeader ?: "missing"})")
+                        return@withPermit
+                    }
+                    appendMode = false
+                    if (existingBytes > 0L) {
+                        // Server sent 200 OK instead of 206! Reset partFile to avoid silent data duplication
+                        partFile.delete()
+                        existingBytes = 0L
+                    }
                 }
 
                 val serverReportedTotal = when {
@@ -593,10 +861,17 @@ class DownloadEngine(private val context: Context) {
                     else -> 0L
                 }
                 if (serverReportedTotal > 0L) {
-                    authoritativeTotalBytes = serverReportedTotal
-                    totalBytes = serverReportedTotal
-                    val initialPct = (existingBytes.toFloat() / serverReportedTotal * 100f).coerceIn(0f, 100f)
-                    onProgress(existingBytes, serverReportedTotal, initialPct, "Downloading...")
+                    val conflictsWithExisting = existingBytes > 0L && serverReportedTotal < existingBytes
+                    val shrinksAuthoritative = authoritativeTotalBytes > 0L && serverReportedTotal < authoritativeTotalBytes
+                    if (!conflictsWithExisting && !shrinksAuthoritative) {
+                        authoritativeTotalBytes = serverReportedTotal
+                        totalBytes = serverReportedTotal
+                    }
+                    val effectiveTotal = authoritativeTotalBytes.takeIf { it > 0L } ?: totalBytes
+                    val initialPct = if (effectiveTotal > 0L) {
+                        (existingBytes.toFloat() / effectiveTotal * 100f).coerceIn(0f, 100f)
+                    } else 0f
+                    onProgress(existingBytes, effectiveTotal, initialPct, "Downloading...")
                 }
                 runCatching {
                     android.util.Log.i(
@@ -625,6 +900,13 @@ class DownloadEngine(private val context: Context) {
                                     output.write(buffer, 0, read)
                                     bytesReadTotal += read
                                     bytesReadSinceLastUpdate += read
+                                    if (authoritativeTotalBytes > 0L && bytesReadTotal > authoritativeTotalBytes) {
+                                        // Server delivered more bytes than declared (e.g. 32-bit wrapped Content-Length).
+                                        authoritativeTotalBytes = 0L
+                                    }
+                                    if (bytesReadTotal > totalBytes) {
+                                        totalBytes = bytesReadTotal
+                                    }
 
                                     val now = System.currentTimeMillis()
                                     val elapsed = now - lastProgressUpdateMs
@@ -665,6 +947,10 @@ class DownloadEngine(private val context: Context) {
 
                 // Check stream result after draining socket:
                 val currentFileLength = if (partFile.exists()) partFile.length() else 0L
+                if (currentFileLength - highWaterBytes >= FORWARD_PROGRESS_RETRY_RESET_BYTES) {
+                    highWaterBytes = currentFileLength
+                    retryCount = 0
+                }
 
                 if (readError != null) {
                     // Socket read error (e.g. timeout, connection reset, cellular drop)
@@ -684,13 +970,18 @@ class DownloadEngine(private val context: Context) {
                 }
 
                 // Premature EOF detection (only against server-authoritative length, never fallback estimates):
-                if (authoritativeTotalBytes > 0L && currentFileLength < (authoritativeTotalBytes * 0.98)) {
+                if (authoritativeTotalBytes > 0L && currentFileLength < authoritativeTotalBytes) {
                     if (retryCount < maxRetries) {
                         retryCount++
                         delay(1000L * retryCount)
                         continue
                     } else {
-                        onError("Waiting for network")
+                        val msg = if (!isNetworkAvailable()) {
+                            "Waiting for network"
+                        } else {
+                            "Download incomplete: connection interrupted ($currentFileLength/$authoritativeTotalBytes bytes)"
+                        }
+                        onError(msg)
                         return@withPermit
                     }
                 }
@@ -793,45 +1084,109 @@ class DownloadEngine(private val context: Context) {
             return@withContext
         }
 
-        val baseUri = try { URI(resolvedPlaylistUrl) } catch (_: Exception) { null }
+        // 2. If master playlist, resolve video variant and matching demuxed audio renditions
+        var selectedStreamInfLine: String? = null
+        val audioRenditions = mutableListOf<HlsAudioRendition>()
+        var masterVersionLine: String? = null
+        var masterHasIndependentSegments = false
 
-        // 2. If master playlist, resolve sub-playlist based on requested quality
-        val (mediaPlaylistUrl, subPlaylistText) = if (playlistText.contains("#EXT-X-STREAM-INF")) {
+        val isMasterPlaylist = playlistText.lineSequence().any {
+            it.trim().startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)
+        }
+        val (mediaPlaylistUrl, subPlaylistText) = if (isMasterPlaylist) {
             val lines = playlistText.lines()
             var selectedSubUrl: String? = null
             var bestBandwidth = -1L
+            var matchedExactTarget = false
             val target1080 = item.qualityLabel.contains("1080", ignoreCase = true)
             val target720 = item.qualityLabel.contains("720", ignoreCase = true)
             val target480 = item.qualityLabel.contains("480", ignoreCase = true)
 
             for (i in lines.indices) {
                 val line = lines[i].trim()
-                if (line.startsWith("#EXT-X-STREAM-INF:")) {
-                    val bw = Regex("""BANDWIDTH=(\d+)""").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                    val res = Regex("""RESOLUTION=(\d+x\d+)""").find(line)?.groupValues?.get(1) ?: ""
-                    val is1080 = res.contains("1080") || res.contains("800")
-                    val is720 = res.contains("720") || res.contains("534")
+                if (line.startsWith("#EXT-X-VERSION:", ignoreCase = true) && masterVersionLine == null) {
+                    masterVersionLine = line
+                } else if (line.equals("#EXT-X-INDEPENDENT-SEGMENTS", ignoreCase = true)) {
+                    masterHasIndependentSegments = true
+                }
+                if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                    val bw = HLS_BANDWIDTH_REGEX.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    val resHeight = HLS_RESOLUTION_HEIGHT_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                    val is1080 = resHeight == 1080
+                    val is720 = resHeight == 720
+                    val is480 = resHeight == 480
 
                     var subLineUrl: String? = null
                     for (j in (i + 1) until lines.size) {
                         val subLine = lines[j].trim()
                         if (subLine.isNotBlank() && !subLine.startsWith("#")) {
-                            subLineUrl = try { baseUri?.resolve(subLine)?.toString() ?: subLine } catch (_: Exception) { subLine }
+                            subLineUrl = resolveHlsUri(resolvedPlaylistUrl, subLine)
                             break
                         }
                     }
 
                     if (subLineUrl != null) {
-                        if ((target1080 && is1080) || (target720 && is720) || selectedSubUrl == null || (bw > bestBandwidth && !target480)) {
+                        val exactTargetMatch = (target1080 && is1080) || (target720 && is720) || (target480 && is480)
+                        val shouldSelect = when {
+                            exactTargetMatch && !matchedExactTarget -> true
+                            exactTargetMatch && matchedExactTarget -> bw > bestBandwidth
+                            matchedExactTarget -> false
+                            selectedSubUrl == null -> true
+                            else -> bw > bestBandwidth && !target480
+                        }
+                        if (shouldSelect) {
                             selectedSubUrl = subLineUrl
+                            selectedStreamInfLine = line
                             bestBandwidth = bw
-                            if ((target1080 && is1080) || (target720 && is720)) break
+                            if (exactTargetMatch) {
+                                matchedExactTarget = true
+                            }
                         }
                     }
                 }
             }
+
+            // Collect #EXT-X-MEDIA:TYPE=AUDIO renditions matching the selected variant's AUDIO group
+            val selectedAudioGroupId = selectedStreamInfLine
+                ?.substringAfter(':', "")
+                ?.let { parseHlsAttributes(it)["AUDIO"] }
+                ?.takeIf { it.isNotBlank() }
+
+            if (selectedAudioGroupId != null) {
+                val seenAudioUrls = HashSet<String>()
+                var audioIdx = 0
+                for (rawLine in lines) {
+                    val trimmed = rawLine.trim()
+                    if (!trimmed.startsWith("#EXT-X-MEDIA:", ignoreCase = true)) continue
+                    val attrs = parseHlsAttributes(trimmed.substringAfter(':', ""))
+                    if (!attrs["TYPE"].equals("AUDIO", ignoreCase = true)) continue
+                    if (attrs["GROUP-ID"] != selectedAudioGroupId) continue
+                    val rawAudioUri = attrs["URI"]?.takeIf { it.isNotBlank() } ?: continue
+                    val resolvedAudioUrl = resolveHlsUri(resolvedPlaylistUrl, rawAudioUri)
+                    if (!seenAudioUrls.add(resolvedAudioUrl)) continue
+                    val name = attrs["NAME"].orEmpty().ifBlank { "Audio ${audioIdx + 1}" }
+                    audioRenditions.add(
+                        HlsAudioRendition(
+                            url = resolvedAudioUrl,
+                            groupId = selectedAudioGroupId,
+                            name = name,
+                            language = attrs["LANGUAGE"]?.takeIf { it.isNotBlank() },
+                            channels = attrs["CHANNELS"]?.takeIf { it.isNotBlank() },
+                            isDefault = attrs["DEFAULT"].equals("YES", ignoreCase = true),
+                            autoSelect = attrs["AUTOSELECT"].equals("YES", ignoreCase = true),
+                            subDirName = "audio_$audioIdx"
+                        )
+                    )
+                    audioIdx++
+                }
+            }
+
             val targetSubUrl = selectedSubUrl ?: resolvedPlaylistUrl
-            val subPlaylistFetch = fetchTextWithRetry(item, targetSubUrl)
+            val subPlaylistFetch = fetchTextWithRetry(
+                item = item,
+                initialUrl = targetSubUrl,
+                parentQuerySourceUrl = resolvedPlaylistUrl
+            )
             if (subPlaylistFetch == null) {
                 onError(if (!isNetworkAvailable()) "Waiting for network" else "Download interrupted: connection lost")
                 return@withContext
@@ -847,6 +1202,31 @@ class DownloadEngine(private val context: Context) {
             resolvedPlaylistUrl to playlistText
         }
 
+        // Fetch matching demuxed audio playlists before creating/committing media
+        val fetchedAudioPlaylists = mutableListOf<Pair<HlsAudioRendition, Pair<String, String>>>()
+        for (rendition in audioRenditions) {
+            val audioFetch = fetchTextWithRetry(
+                item = item,
+                initialUrl = rendition.url,
+                parentQuerySourceUrl = resolvedPlaylistUrl
+            )
+            if (audioFetch == null) {
+                onError(if (!isNetworkAvailable()) "Waiting for network" else "Download interrupted fetching audio track: ${rendition.name}")
+                return@withContext
+            }
+            val (audioResolvedUrl, audioText) = audioFetch
+            if (audioText.startsWith("HTTP_ERR:")) {
+                val code = audioText.removePrefix("HTTP_ERR:").substringBefore(':').toIntOrNull() ?: 0
+                onError("HTTP Error $code fetching HLS audio track (${rendition.name})")
+                return@withContext
+            }
+            if (audioText.isBlank() || !audioText.contains("#EXTM3U")) {
+                onError("Invalid HLS audio playlist response (${rendition.name})")
+                return@withContext
+            }
+            fetchedAudioPlaylists.add(rendition to (audioResolvedUrl to audioText))
+        }
+
         val itemDir = File(dir, safeId)
         if (!itemDir.exists() && safeId != item.id) {
             val legacyDir = File(dir, item.id)
@@ -859,110 +1239,109 @@ class DownloadEngine(private val context: Context) {
             return@withContext
         }
 
-        val isFmp4 = subPlaylistText.contains("#EXT-X-MAP:") || subPlaylistText.contains(".m4s") || subPlaylistText.contains(".mp4")
-        val segExt = if (isFmp4) "m4s" else "ts"
-
-        // 3. Build offline playlist and extract media assets
-        val subUri = try { URI(mediaPlaylistUrl) } catch (_: Exception) { null }
-        val outPlaylist = StringBuilder()
-        val segmentEntries = mutableListOf<Pair<String, String>>()
-        var initMapUrl: String? = null
-        val keyEntries = mutableListOf<Pair<String, String>>()
-        val uriAttr = Regex("""URI=[\"']([^\"']+)[\"']""")
-
-        var segCounter = 0
-        var keyCounter = 0
-        var mapCounter = 0
-
-        for (line in subPlaylistText.lines()) {
-            val trimmed = line.trim()
-            when {
-                trimmed.startsWith("#EXT-X-KEY") && !trimmed.contains("METHOD=NONE") -> {
-                    val match = uriAttr.find(trimmed)
-                    if (match != null) {
-                        val rawKeyUri = match.groupValues[1]
-                        val resolvedKeyUrl = try { subUri?.resolve(rawKeyUri)?.toString() ?: rawKeyUri } catch (_: Exception) { rawKeyUri }
-                        val localKeyName = "key_$keyCounter.bin"
-                        keyCounter++
-                        keyEntries.add(resolvedKeyUrl to localKeyName)
-                        outPlaylist.appendLine(trimmed.replace(rawKeyUri, localKeyName))
-                    } else {
-                        outPlaylist.appendLine(trimmed)
-                    }
-                }
-                trimmed.startsWith("#EXT-X-MAP:") -> {
-                    val match = uriAttr.find(trimmed)
-                    if (match != null) {
-                        val rawMapUri = match.groupValues[1]
-                        val resolvedMapUrl = try { subUri?.resolve(rawMapUri)?.toString() ?: rawMapUri } catch (_: Exception) { rawMapUri }
-                        initMapUrl = resolvedMapUrl
-                        val localMapName = "init_${mapCounter++}.mp4"
-                        outPlaylist.appendLine(trimmed.replace(rawMapUri, localMapName))
-                    } else {
-                        outPlaylist.appendLine(trimmed)
-                    }
-                }
-                trimmed.startsWith("#EXT-X-PLAYLIST-TYPE") || trimmed.startsWith("#EXT-X-ENDLIST") -> {
-                    // Handled at finalize
-                }
-                trimmed.isBlank() -> {
-                    // skip blank lines
-                }
-                trimmed.startsWith("#") -> {
-                    outPlaylist.appendLine(trimmed)
-                }
-                else -> {
-                    val resolvedSegUrl = try { subUri?.resolve(trimmed)?.toString() ?: trimmed } catch (_: Exception) { trimmed }
-                    val localSegName = "seg_%05d.$segExt".format(segCounter++)
-                    segmentEntries.add(resolvedSegUrl to localSegName)
-                    outPlaylist.appendLine(localSegName)
-                }
-            }
-        }
-
-        if (segmentEntries.isEmpty()) {
+        // 3. Parse and rewrite video + audio media playlists
+        val videoParsed = parseHlsMediaPlaylist(subPlaylistText, mediaPlaylistUrl)
+        if (videoParsed.segments.isEmpty()) {
             onError("No video segments found in HLS stream")
             return@withContext
         }
 
-        // Download init map if present
-        initMapUrl?.let { mapUrl ->
-            val initFile = File(itemDir, "init_0.mp4")
-            if (!initFile.exists() || initFile.length() == 0L) {
-                try {
-                    val initReq = Request.Builder().url(mapUrl)
-                    applyHeaders(initReq, mapUrl, item.headers)
-                    client.newCall(initReq.build()).execute().use { initResp ->
-                        if (initResp.isSuccessful) {
-                            initResp.body?.bytes()?.let { initFile.writeBytes(it) }
-                        }
-                    }
-                } catch (_: Exception) {}
+        val parsedAudioTracks = mutableListOf<Pair<HlsAudioRendition, HlsParsedPlaylist>>()
+        val audioPlaylistUrlBySubDir = HashMap<String, String>()
+        for ((rendition, fetched) in fetchedAudioPlaylists) {
+            val (audioResolvedUrl, audioText) = fetched
+            val parsedAudio = parseHlsMediaPlaylist(audioText, audioResolvedUrl)
+            if (parsedAudio.segments.isEmpty()) {
+                onError("No audio segments found in HLS audio track (${rendition.name})")
+                return@withContext
+            }
+            val audioDir = File(itemDir, rendition.subDirName)
+            if (!audioDir.exists() && !audioDir.mkdirs()) {
+                onError("Unable to create audio download folder")
+                return@withContext
+            }
+            audioPlaylistUrlBySubDir[rendition.subDirName] = audioResolvedUrl
+            parsedAudioTracks.add(rendition to parsedAudio)
+        }
+
+        // Download all init maps and encryption keys (fail loudly if any is missing)
+        for (initEntry in videoParsed.initMaps) {
+            val err = downloadHlsAssetWithRetry(
+                item, initEntry, File(itemDir, initEntry.localName), "init map ${initEntry.localName}",
+                parentPlaylistUrl = mediaPlaylistUrl,
+                masterPlaylistUrl = resolvedPlaylistUrl
+            )
+            if (err != null) {
+                onError(err)
+                return@withContext
+            }
+        }
+        for (keyEntry in videoParsed.keys) {
+            val err = downloadHlsAssetWithRetry(
+                item, keyEntry, File(itemDir, keyEntry.localName), "encryption key ${keyEntry.localName}",
+                parentPlaylistUrl = mediaPlaylistUrl,
+                masterPlaylistUrl = resolvedPlaylistUrl
+            )
+            if (err != null) {
+                onError(err)
+                return@withContext
+            }
+        }
+        for ((rendition, parsedAudio) in parsedAudioTracks) {
+            val audioDir = File(itemDir, rendition.subDirName)
+            val audioParentUrl = audioPlaylistUrlBySubDir[rendition.subDirName]
+            for (initEntry in parsedAudio.initMaps) {
+                val err = downloadHlsAssetWithRetry(
+                    item, initEntry, File(audioDir, initEntry.localName),
+                    "audio init map ${rendition.subDirName}/${initEntry.localName}",
+                    parentPlaylistUrl = audioParentUrl,
+                    masterPlaylistUrl = resolvedPlaylistUrl
+                )
+                if (err != null) {
+                    onError(err)
+                    return@withContext
+                }
+            }
+            for (keyEntry in parsedAudio.keys) {
+                val err = downloadHlsAssetWithRetry(
+                    item, keyEntry, File(audioDir, keyEntry.localName),
+                    "audio encryption key ${rendition.subDirName}/${keyEntry.localName}",
+                    parentPlaylistUrl = audioParentUrl,
+                    masterPlaylistUrl = resolvedPlaylistUrl
+                )
+                if (err != null) {
+                    onError(err)
+                    return@withContext
+                }
             }
         }
 
-        // Download keys if present
-        for ((keyUrl, keyName) in keyEntries) {
-            val keyFile = File(itemDir, keyName)
-            if (!keyFile.exists() || keyFile.length() == 0L) {
-                try {
-                    val keyReq = Request.Builder().url(keyUrl)
-                    applyHeaders(keyReq, keyUrl, item.headers)
-                    client.newCall(keyReq.build()).execute().use { keyResp ->
-                        if (keyResp.isSuccessful) {
-                            keyResp.body?.bytes()?.let { keyFile.writeBytes(it) }
-                        }
-                    }
-                } catch (_: Exception) {}
+        val segmentTasks = mutableListOf<HlsSegmentTask>()
+        var taskIdx = 0
+        for (seg in videoParsed.segments) {
+            segmentTasks.add(HlsSegmentTask(itemDir, seg, taskIdx++, mediaPlaylistUrl))
+        }
+        for ((rendition, parsedAudio) in parsedAudioTracks) {
+            val audioDir = File(itemDir, rendition.subDirName)
+            val audioParentUrl = audioPlaylistUrlBySubDir[rendition.subDirName] ?: resolvedPlaylistUrl
+            for (seg in parsedAudio.segments) {
+                segmentTasks.add(HlsSegmentTask(audioDir, seg, taskIdx++, audioParentUrl))
             }
         }
 
-        val totalSegments = segmentEntries.size
+        val totalSegments = segmentTasks.size
         var totalBytesDownloaded = 0L
 
-        // Pre-count already downloaded segments for resume
-        for ((_, segName) in segmentEntries) {
-            val segFile = File(itemDir, segName)
+        // Pre-count already downloaded assets & segments for resume
+        videoParsed.initMaps.forEach { totalBytesDownloaded += File(itemDir, it.localName).takeIf { f -> f.exists() }?.length() ?: 0L }
+        videoParsed.keys.forEach { totalBytesDownloaded += File(itemDir, it.localName).takeIf { f -> f.exists() }?.length() ?: 0L }
+        for ((rendition, parsedAudio) in parsedAudioTracks) {
+            val audioDir = File(itemDir, rendition.subDirName)
+            parsedAudio.initMaps.forEach { totalBytesDownloaded += File(audioDir, it.localName).takeIf { f -> f.exists() }?.length() ?: 0L }
+            parsedAudio.keys.forEach { totalBytesDownloaded += File(audioDir, it.localName).takeIf { f -> f.exists() }?.length() ?: 0L }
+        }
+        for (task in segmentTasks) {
+            val segFile = File(task.targetDir, task.entry.localName)
             if (segFile.exists()) {
                 totalBytesDownloaded += segFile.length()
             }
@@ -978,12 +1357,16 @@ class DownloadEngine(private val context: Context) {
         val semaphore = kotlinx.coroutines.sync.Semaphore(5)
 
         coroutineScope {
-            val jobs = segmentEntries.mapIndexed { idx, (rawSegUrl, localSegName) ->
+            val jobs = segmentTasks.map { task ->
                 launch(Dispatchers.IO) {
                     if (!isActive || errorSignal.get() != null) return@launch
 
-                    val segFile = File(itemDir, localSegName)
-                    if (segFile.exists() && segFile.length() > 0L) {
+                    val localSegName = task.entry.localName
+                    val byteRange = task.entry.byteRange
+                    val segFile = File(task.targetDir, localSegName)
+                    val existingValid = segFile.exists() && segFile.length() > 0L &&
+                        (byteRange == null || segFile.length() == byteRange.length)
+                    if (existingValid) {
                         completedCount.incrementAndGet()
                         return@launch
                     }
@@ -991,7 +1374,8 @@ class DownloadEngine(private val context: Context) {
                     semaphore.withPermit {
                         if (!isActive || errorSignal.get() != null) return@withPermit
 
-                        val segUrl = sanitizeUrl(rawSegUrl)
+                        var segUrl = sanitizeUrl(task.entry.url)
+                        var triedInheritedQuery = false
                         var attempts = 0
                         var success = false
 
@@ -1000,26 +1384,69 @@ class DownloadEngine(private val context: Context) {
                             try {
                                 val segReq = Request.Builder().url(segUrl)
                                 applyHeaders(segReq, segUrl, item.headers)
+                                segReq.header("Accept-Encoding", "identity")
+                                if (byteRange != null) {
+                                    segReq.header("Range", "bytes=${byteRange.start}-${byteRange.end}")
+                                }
 
                                 client.newCall(segReq.build()).execute().use { segResp ->
-                                    if (segResp.isSuccessful) {
-                                        val body = segResp.body ?: throw java.io.IOException("Empty segment body")
-                                        val partSeg = File(itemDir, "$localSegName.part")
-                                        partSeg.outputStream().use { fos ->
+                                    if (segResp.code == 403 && !triedInheritedQuery && attempts < 3) {
+                                        val inherited = inheritQueryParams(segUrl, task.parentPlaylistUrl)
+                                            .takeIf { it != segUrl }
+                                            ?: inheritQueryParams(segUrl, resolvedPlaylistUrl)
+                                                .takeIf { it != segUrl }
+                                        if (inherited != null) {
+                                            segUrl = inherited
+                                            triedInheritedQuery = true
+                                            throw java.io.IOException("HTTP 403 fetching segment ${task.globalIndex}; retrying with inherited query params")
+                                        }
+                                    }
+                                    if (!segResp.isSuccessful && segResp.code != 206) {
+                                        throw java.io.IOException("HTTP ${segResp.code} fetching segment ${task.globalIndex} from $segUrl")
+                                    }
+                                    val body = segResp.body ?: throw java.io.IOException("Empty segment body")
+                                    val partSeg = File(task.targetDir, "$localSegName.part")
+                                    partSeg.outputStream().use { fos ->
+                                        if (byteRange != null) {
+                                            if (segResp.code == 206) {
+                                                val segRange = parseContentRange(segResp.header("Content-Range"))
+                                                if (segRange?.start != null && segRange.start != byteRange.start) {
+                                                    throw java.io.IOException(
+                                                        "Segment byte-range mismatch: expected ${byteRange.start}, got ${segRange.start}"
+                                                    )
+                                                }
+                                                body.byteStream().copyTo(fos)
+                                            } else {
+                                                val copied = copyByteRangeFromStream(
+                                                    input = body.byteStream(),
+                                                    output = fos,
+                                                    start = byteRange.start,
+                                                    length = byteRange.length
+                                                )
+                                                if (copied != byteRange.length) {
+                                                    throw java.io.IOException(
+                                                        "Short byte-range segment read: got $copied of ${byteRange.length} bytes"
+                                                    )
+                                                }
+                                            }
+                                        } else {
                                             body.byteStream().copyTo(fos)
                                         }
-                                        if (partSeg.length() > 0L) {
-                                            partSeg.renameTo(segFile)
-                                            val downloadedSize = segFile.length()
-                                            downloadedBytesAtomic.addAndGet(downloadedSize)
-                                            bytesSinceUpdateAtomic.addAndGet(downloadedSize)
-                                            success = true
-                                        } else {
+                                    }
+                                    val validPart = partSeg.length() > 0L &&
+                                        (byteRange == null || partSeg.length() == byteRange.length)
+                                    if (validPart) {
+                                        if (!partSeg.renameTo(segFile)) {
+                                            partSeg.copyTo(segFile, overwrite = true)
                                             partSeg.delete()
-                                            throw java.io.IOException("Empty segment file")
                                         }
+                                        val downloadedSize = segFile.length()
+                                        downloadedBytesAtomic.addAndGet(downloadedSize)
+                                        bytesSinceUpdateAtomic.addAndGet(downloadedSize)
+                                        success = true
                                     } else {
-                                        throw java.io.IOException("HTTP ${segResp.code} fetching segment $idx from $segUrl")
+                                        partSeg.delete()
+                                        throw java.io.IOException("Empty or incomplete segment file")
                                     }
                                 }
                             } catch (e: Exception) {
@@ -1032,7 +1459,7 @@ class DownloadEngine(private val context: Context) {
                                     val msg = if (!isNetworkAvailable()) {
                                         "Waiting for network"
                                     } else {
-                                        "Failed to download segment ${idx + 1}/$totalSegments: ${e.localizedMessage ?: "connection interrupted"}"
+                                        "Failed to download segment ${task.globalIndex + 1}/$totalSegments: ${e.localizedMessage ?: "connection interrupted"}"
                                     }
                                     errorSignal.compareAndSet(null, msg)
                                     return@withPermit
@@ -1052,7 +1479,7 @@ class DownloadEngine(private val context: Context) {
                                 val currentTotal = downloadedBytesAtomic.get()
                                 val percent = ((done.toFloat() / totalSegments) * 100f).coerceIn(0f, 100f)
                                 val estimatedTotal = if (done > 0) {
-                                    (currentTotal / done) * totalSegments
+                                    ((currentTotal.toDouble() / done) * totalSegments).toLong().coerceAtLeast(currentTotal)
                                 } else if (item.totalBytes > 0L) {
                                     item.totalBytes
                                 } else {
@@ -1076,15 +1503,305 @@ class DownloadEngine(private val context: Context) {
         }
         totalBytesDownloaded = downloadedBytesAtomic.get()
 
-        // Finalize index.m3u8 playlist as seekable VOD
-        val finalPlaylistContent = normalizeDownloadedHlsPlaylistToVod(outPlaylist.toString())
-
         val playlistFile = File(itemDir, "index.m3u8")
-        val tmpPlaylist = File(itemDir, "index.m3u8.tmp")
-        tmpPlaylist.writeText(finalPlaylistContent)
-        tmpPlaylist.renameTo(playlistFile)
+        if (parsedAudioTracks.isEmpty()) {
+            // Single-playlist output when variant has no separate #EXT-X-MEDIA:TYPE=AUDIO
+            val finalPlaylistContent = normalizeDownloadedHlsPlaylistToVod(videoParsed.rewrittenText)
+            writeTextAtomically(playlistFile, finalPlaylistContent)
+        } else {
+            // Multivariant offline layout: index.m3u8 -> video.m3u8 + audio_<idx>/index.m3u8
+            val videoPlaylistFile = File(itemDir, "video.m3u8")
+            writeTextAtomically(videoPlaylistFile, normalizeDownloadedHlsPlaylistToVod(videoParsed.rewrittenText))
+
+            for ((rendition, parsedAudio) in parsedAudioTracks) {
+                val audioPlaylistFile = File(File(itemDir, rendition.subDirName), "index.m3u8")
+                writeTextAtomically(audioPlaylistFile, normalizeDownloadedHlsPlaylistToVod(parsedAudio.rewrittenText))
+            }
+
+            val masterContent = buildLocalMasterPlaylist(
+                versionLine = masterVersionLine,
+                hasIndependentSegments = masterHasIndependentSegments,
+                selectedStreamInfLine = selectedStreamInfLine,
+                audioRenditions = parsedAudioTracks.map { it.first }
+            )
+            writeTextAtomically(playlistFile, normalizeDownloadedHlsPlaylistToVod(masterContent))
+        }
 
         onCompleted(playlistFile.absolutePath, totalBytesDownloaded)
+    }
+
+    private fun parseHlsMediaPlaylist(playlistText: String, mediaPlaylistUrl: String): HlsParsedPlaylist {
+        val isFmp4 = playlistText.contains("#EXT-X-MAP:", ignoreCase = true) ||
+            playlistText.contains(".m4s", ignoreCase = true) ||
+            playlistText.contains(".mp4", ignoreCase = true)
+        val segExt = when {
+            isFmp4 -> "m4s"
+            playlistText.contains(".aac", ignoreCase = true) -> "aac"
+            playlistText.contains(".mp3", ignoreCase = true) -> "mp3"
+            else -> "ts"
+        }
+
+        val outPlaylist = StringBuilder()
+        val initMaps = mutableListOf<HlsAssetEntry>()
+        val initMapIndex = HashMap<Pair<String, ByteRangeSpec?>, String>()
+        val keys = mutableListOf<HlsAssetEntry>()
+        val keyIndex = HashMap<String, String>()
+        val segments = mutableListOf<HlsAssetEntry>()
+        val nextOffsetByUrl = HashMap<String, Long>()
+
+        var segCounter = 0
+        var keyCounter = 0
+        var mapCounter = 0
+        var pendingByteRangeRaw: String? = null
+
+        for (line in playlistText.lines()) {
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("#EXT-X-KEY", ignoreCase = true) && !trimmed.contains("METHOD=NONE", ignoreCase = true) -> {
+                    val match = HLS_URI_ATTR_REGEX.find(trimmed)
+                    val uriGroup = match?.groups?.get(1)
+                    if (uriGroup != null) {
+                        val rawKeyUri = uriGroup.value
+                        val resolvedKeyUrl = resolveHlsUri(mediaPlaylistUrl, rawKeyUri)
+                        val localKeyName = keyIndex.getOrPut(resolvedKeyUrl) {
+                            val name = "key_${keyCounter++}.bin"
+                            keys.add(HlsAssetEntry(url = resolvedKeyUrl, localName = name))
+                            name
+                        }
+                        outPlaylist.appendLine(trimmed.replaceRange(uriGroup.range, localKeyName))
+                    } else {
+                        outPlaylist.appendLine(trimmed)
+                    }
+                }
+                trimmed.startsWith("#EXT-X-MAP:", ignoreCase = true) -> {
+                    val match = HLS_URI_ATTR_REGEX.find(trimmed)
+                    val uriGroup = match?.groups?.get(1)
+                    if (uriGroup != null) {
+                        val rawMapUri = uriGroup.value
+                        val resolvedMapUrl = resolveHlsUri(mediaPlaylistUrl, rawMapUri)
+                        val mapAttrs = parseHlsAttributes(trimmed.substringAfter(':', ""))
+                        val mapByteRange = mapAttrs["BYTERANGE"]?.let { parseHlsByteRange(it, 0L) }
+                        val localMapName = initMapIndex.getOrPut(resolvedMapUrl to mapByteRange) {
+                            val name = "init_${mapCounter++}.mp4"
+                            initMaps.add(HlsAssetEntry(url = resolvedMapUrl, localName = name, byteRange = mapByteRange))
+                            name
+                        }
+                        var rewritten = trimmed.replaceRange(uriGroup.range, localMapName)
+                        if (mapByteRange != null) {
+                            rewritten = rewritten.replace(HLS_BYTERANGE_ATTR_REGEX, "")
+                        }
+                        outPlaylist.appendLine(rewritten)
+                    } else {
+                        outPlaylist.appendLine(trimmed)
+                    }
+                }
+                trimmed.startsWith("#EXT-X-BYTERANGE:", ignoreCase = true) -> {
+                    pendingByteRangeRaw = trimmed.substringAfter(':', "")
+                }
+                trimmed.startsWith("#EXT-X-PLAYLIST-TYPE", ignoreCase = true) ||
+                    trimmed.startsWith("#EXT-X-ENDLIST", ignoreCase = true) -> {
+                    // Handled at finalize
+                }
+                trimmed.isBlank() -> {
+                    // skip blank lines
+                }
+                trimmed.startsWith("#") -> {
+                    outPlaylist.appendLine(trimmed)
+                }
+                else -> {
+                    val resolvedSegUrl = resolveHlsUri(mediaPlaylistUrl, trimmed)
+                    val byteRange = pendingByteRangeRaw?.let { raw ->
+                        val nextOffset = nextOffsetByUrl[resolvedSegUrl] ?: 0L
+                        parseHlsByteRange(raw, nextOffset)?.also { parsed ->
+                            nextOffsetByUrl[resolvedSegUrl] = parsed.end + 1L
+                        }
+                    }
+                    pendingByteRangeRaw = null
+                    val localSegName = "seg_%05d.$segExt".format(segCounter++)
+                    segments.add(HlsAssetEntry(url = resolvedSegUrl, localName = localSegName, byteRange = byteRange))
+                    outPlaylist.appendLine(localSegName)
+                }
+            }
+        }
+
+        return HlsParsedPlaylist(
+            rewrittenText = outPlaylist.toString(),
+            initMaps = initMaps,
+            keys = keys,
+            segments = segments
+        )
+    }
+
+    private suspend fun downloadHlsAssetWithRetry(
+        item: DownloadItem,
+        asset: HlsAssetEntry,
+        targetFile: File,
+        label: String,
+        parentPlaylistUrl: String? = null,
+        masterPlaylistUrl: String? = null
+    ): String? {
+        val byteRange = asset.byteRange
+        val existingValid = targetFile.exists() && targetFile.length() > 0L &&
+            (byteRange == null || targetFile.length() == byteRange.length)
+        if (existingValid) return null
+
+        var assetUrl = sanitizeUrl(asset.url)
+        var triedInheritedQuery = false
+        var lastError: Exception? = null
+        for (attempt in 1..3) {
+            try {
+                val req = Request.Builder().url(assetUrl)
+                applyHeaders(req, assetUrl, item.headers)
+                req.header("Accept-Encoding", "identity")
+                if (byteRange != null) {
+                    req.header("Range", "bytes=${byteRange.start}-${byteRange.end}")
+                }
+                client.newCall(req.build()).execute().use { resp ->
+                    if (resp.code == 403 && !triedInheritedQuery && attempt < 3) {
+                        val inherited = parentPlaylistUrl?.let { inheritQueryParams(assetUrl, it) }?.takeIf { it != assetUrl }
+                            ?: masterPlaylistUrl?.let { inheritQueryParams(assetUrl, it) }?.takeIf { it != assetUrl }
+                        if (inherited != null) {
+                            assetUrl = inherited
+                            triedInheritedQuery = true
+                            throw IOException("HTTP 403 fetching HLS $label; retrying with inherited query params")
+                        }
+                    }
+                    if (!resp.isSuccessful && resp.code != 206) {
+                        throw IOException("HTTP ${resp.code} fetching HLS $label")
+                    }
+                    val body = resp.body ?: throw IOException("Empty body fetching HLS $label")
+                    val partFile = File(targetFile.parentFile, "${targetFile.name}.part")
+                    partFile.outputStream().use { fos ->
+                        if (byteRange != null) {
+                            if (resp.code == 206) {
+                                val rangeInfo = parseContentRange(resp.header("Content-Range"))
+                                if (rangeInfo?.start != null && rangeInfo.start != byteRange.start) {
+                                    throw IOException("HLS $label byte-range mismatch: expected ${byteRange.start}, got ${rangeInfo.start}")
+                                }
+                                body.byteStream().copyTo(fos)
+                            } else {
+                                val copied = copyByteRangeFromStream(body.byteStream(), fos, byteRange.start, byteRange.length)
+                                if (copied != byteRange.length) {
+                                    throw IOException("Short HLS $label byte-range read: got $copied of ${byteRange.length} bytes")
+                                }
+                            }
+                        } else {
+                            body.byteStream().copyTo(fos)
+                        }
+                    }
+                    val valid = partFile.length() > 0L && (byteRange == null || partFile.length() == byteRange.length)
+                    if (!valid) {
+                        partFile.delete()
+                        throw IOException("Empty or incomplete HLS $label")
+                    }
+                    if (!partFile.renameTo(targetFile)) {
+                        partFile.copyTo(targetFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    return null
+                }
+            } catch (e: Exception) {
+                val storageErr = classifyStorageException(e)
+                if (storageErr != null) return storageErr
+                lastError = e
+                if (attempt < 3) {
+                    delay(400L * attempt)
+                }
+            }
+        }
+        return if (!isNetworkAvailable()) {
+            "Waiting for network"
+        } else {
+            "Failed to download HLS $label: ${lastError?.localizedMessage ?: "connection interrupted"}"
+        }
+    }
+
+    private fun copyByteRangeFromStream(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        start: Long,
+        length: Long
+    ): Long {
+        var remainingToSkip = start
+        val skipBuf = ByteArray(16 * 1024)
+        while (remainingToSkip > 0L) {
+            val toRead = minOf(skipBuf.size.toLong(), remainingToSkip).toInt()
+            val skipped = input.read(skipBuf, 0, toRead)
+            if (skipped == -1) return 0L
+            remainingToSkip -= skipped
+        }
+        var remainingToCopy = length
+        var totalCopied = 0L
+        val copyBuf = ByteArray(64 * 1024)
+        while (remainingToCopy > 0L) {
+            val toRead = minOf(copyBuf.size.toLong(), remainingToCopy).toInt()
+            val read = input.read(copyBuf, 0, toRead)
+            if (read == -1) break
+            output.write(copyBuf, 0, read)
+            totalCopied += read
+            remainingToCopy -= read
+        }
+        return totalCopied
+    }
+
+    private fun buildLocalMasterPlaylist(
+        versionLine: String?,
+        hasIndependentSegments: Boolean,
+        selectedStreamInfLine: String?,
+        audioRenditions: List<HlsAudioRendition>
+    ): String {
+        val sb = StringBuilder()
+        sb.appendLine("#EXTM3U")
+        if (!versionLine.isNullOrBlank()) {
+            sb.appendLine(versionLine)
+        }
+        if (hasIndependentSegments) {
+            sb.appendLine("#EXT-X-INDEPENDENT-SEGMENTS")
+        }
+
+        val primaryIdx = audioRenditions.indexOfFirst { it.isDefault }.takeIf { it >= 0 }
+            ?: audioRenditions.indexOfFirst { it.autoSelect }.takeIf { it >= 0 }
+            ?: 0
+        val groupId = audioRenditions.first().groupId
+
+        audioRenditions.forEachIndexed { idx, r ->
+            val attrs = mutableListOf(
+                "TYPE=AUDIO",
+                """GROUP-ID="${r.groupId.replace("\"", "")}"""",
+                """NAME="${r.name.replace("\"", "")}"""",
+                "DEFAULT=${if (idx == primaryIdx) "YES" else "NO"}",
+                "AUTOSELECT=${if (idx == primaryIdx || r.autoSelect) "YES" else "NO"}"
+            )
+            r.language?.let { attrs.add("""LANGUAGE="${it.replace("\"", "")}"""") }
+            r.channels?.let { attrs.add("""CHANNELS="${it.replace("\"", "")}"""") }
+            attrs.add("""URI="${r.subDirName}/index.m3u8"""")
+            sb.appendLine("#EXT-X-MEDIA:${attrs.joinToString(",")}")
+        }
+
+        val origAttrs = selectedStreamInfLine
+            ?.substringAfter(':', "")
+            ?.let { parseHlsAttributes(it) }
+            .orEmpty()
+        val streamAttrs = mutableListOf<String>()
+        origAttrs["BANDWIDTH"]?.let { streamAttrs.add("BANDWIDTH=$it") }
+        origAttrs["AVERAGE-BANDWIDTH"]?.let { streamAttrs.add("AVERAGE-BANDWIDTH=$it") }
+        origAttrs["RESOLUTION"]?.let { streamAttrs.add("RESOLUTION=$it") }
+        origAttrs["FRAME-RATE"]?.let { streamAttrs.add("FRAME-RATE=$it") }
+        origAttrs["CODECS"]?.let { streamAttrs.add("""CODECS="$it"""") }
+        streamAttrs.add("""AUDIO="${groupId.replace("\"", "")}"""")
+
+        sb.appendLine("#EXT-X-STREAM-INF:${streamAttrs.joinToString(",")}")
+        sb.appendLine("video.m3u8")
+        return sb.toString()
+    }
+
+    private fun writeTextAtomically(targetFile: File, content: String) {
+        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        tmpFile.writeText(content)
+        if (!tmpFile.renameTo(targetFile)) {
+            targetFile.writeText(content)
+            tmpFile.delete()
+        }
     }
 
     private fun applyHeaders(builder: Request.Builder, url: String, itemHeaders: Map<String, String>) {
@@ -1257,39 +1974,7 @@ class DownloadEngine(private val context: Context) {
         return activeJobs[id]?.isActive == true
     }
 
-    private fun sanitizeUrl(url: String): String {
-        if (!url.contains(" ") && !url.contains("[") && !url.contains("]") && !url.contains("|") && !url.contains("^") && !url.contains("`") && !url.contains("{") && !url.contains("}")) {
-            return url
-        }
-        return try {
-            val schemeEnd = url.indexOf("://")
-            if (schemeEnd != -1) {
-                val scheme = url.substring(0, schemeEnd + 3)
-                val rest = url.substring(schemeEnd + 3)
-                val slashIdx = rest.indexOf('/')
-                if (slashIdx != -1) {
-                    val host = rest.substring(0, slashIdx)
-                    val pathAndQuery = rest.substring(slashIdx)
-                    val cleanPathAndQuery = pathAndQuery
-                        .replace(" ", "%20")
-                        .replace("[", "%5B")
-                        .replace("]", "%5D")
-                        .replace("{", "%7B")
-                        .replace("}", "%7D")
-                        .replace("|", "%7C")
-                        .replace("^", "%5E")
-                        .replace("`", "%60")
-                    scheme + host + cleanPathAndQuery
-                } else {
-                    url.replace(" ", "%20")
-                }
-            } else {
-                url.replace(" ", "%20")
-            }
-        } catch (_: Exception) {
-            url.replace(" ", "%20")
-        }
-    }
+    private fun sanitizeUrl(url: String): String = Companion.sanitizeUrl(url)
 
     private fun inferExtension(url: String): String {
         val lower = url.lowercase()
@@ -1309,11 +1994,13 @@ class DownloadEngine(private val context: Context) {
     private suspend fun fetchTextWithRetry(
         item: DownloadItem,
         initialUrl: String,
-        maxRetries: Int = 3
+        maxRetries: Int = 3,
+        parentQuerySourceUrl: String? = null
     ): Pair<String, String>? {
-        var currentUrl = initialUrl
+        var currentUrl = sanitizeUrl(initialUrl)
         var attempts = 0
         var lastHttpError: Pair<Int, String>? = null
+        var triedInheritedQuery = false
         while (attempts < maxRetries && currentCoroutineContext().isActive) {
             attempts++
             var retryWithRefresh = false
@@ -1327,10 +2014,18 @@ class DownloadEngine(private val context: Context) {
                     }
                     val code = resp.code
                     lastHttpError = code to resp.message
-                    if ((code == 401 || code == 403 || code == 410) && attempts < maxRetries) {
+                    if (code == 403 && !triedInheritedQuery && !parentQuerySourceUrl.isNullOrBlank() && attempts < maxRetries) {
+                        val inherited = inheritQueryParams(currentUrl, parentQuerySourceUrl)
+                        if (inherited != currentUrl) {
+                            currentUrl = inherited
+                            triedInheritedQuery = true
+                            retryWithRefresh = true
+                        }
+                    }
+                    if (!retryWithRefresh && (code == 401 || code == 403 || code == 410) && attempts < maxRetries) {
                         val refreshed = tryRefreshToken(item, currentUrl)
                         if (refreshed != null) {
-                            currentUrl = refreshed
+                            currentUrl = sanitizeUrl(refreshed)
                             retryWithRefresh = true
                         }
                     }
@@ -1351,9 +2046,7 @@ class DownloadEngine(private val context: Context) {
     }
 
     private fun parseContentRangeTotal(headerValue: String?): Long {
-        if (headerValue.isNullOrBlank()) return 0L
-        val totalPart = Regex("""/\s*(\d+)""").find(headerValue)?.groupValues?.get(1)
-        return totalPart?.toLongOrNull() ?: 0L
+        return parseContentRange(headerValue)?.total ?: 0L
     }
 
     private fun classifyStorageException(error: Throwable): String? {
