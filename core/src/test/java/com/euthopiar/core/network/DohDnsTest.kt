@@ -44,9 +44,10 @@ class DohDnsTest {
         assertEquals(2_592_000, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399/external_ids"))
         assertEquals(2_592_000, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/find/tt0137523"))
 
-        // 14 days: images
+        // 14 days: images & person profiles
         assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/550/images"))
         assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(tmdbHost, "/3/tv/1399/images"))
+        assertEquals(1_209_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/person/1892"))
 
         // 3 days: season; 7 days: movie/tv detail paths
         assertEquals(259_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/tv/1399/season/1"))
@@ -60,10 +61,12 @@ class DohDnsTest {
         assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/now_playing"))
         assertEquals(43_200, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/movie/upcoming"))
 
-        // 6 hours: trending, default TMDB fallback, and Nuvio/Cinemeta
+        // 6 hours: trending, default TMDB fallback, Nuvio catalogs, Cinemeta & static CDN; 24 hours: Nuvio meta & IMDb suggestions
         assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/trending/all/day"))
         assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds(vaultHost, "/3/genre/movie/list"))
-        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("catalog.nuvio.tv", "/meta/movie/tt0137523.json"))
+        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds("catalog.nuvio.tv", "/meta/movie/tt0137523.json"))
+        assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("catalog.nuvio.tv", "/catalog/movie/popular-movies/search=dune.json"))
+        assertEquals(86_400, resolveMetadataCacheMaxAgeSeconds("v3.sg.media-imdb.com", "/suggestion/b/breaking%20bad.json"))
         assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("v3-cinemeta.strem.io", "/meta/series/tt0944947.json"))
         assertEquals(21_600, resolveMetadataCacheMaxAgeSeconds("thearcreactorguy.github.io", "/Euthopiar-Catalogs/home_global.json"))
 

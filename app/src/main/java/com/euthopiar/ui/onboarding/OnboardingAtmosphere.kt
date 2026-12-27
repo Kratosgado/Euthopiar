@@ -173,6 +173,7 @@ fun Modifier.onboardingGlassSurface(
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val resolvedAmoled = isAmoled || LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val isLowEnd = LocalContext.current.isLowEndHardware()
     val resolvedFallback = fallbackFill ?: EuthopiarGlassTokens.fallbackFill(resolvedAmoled)
     val explicitTintOverride = customFill?.takeIf {
@@ -208,6 +209,9 @@ fun Modifier.onboardingGlassSurface(
                     } else {
                         EuthopiarGlassTokens.AppleFrostNoiseFactor
                     }
+                    inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                    )
                     fallbackTint = HazeTint(resolvedFallback)
                 }
             } else {

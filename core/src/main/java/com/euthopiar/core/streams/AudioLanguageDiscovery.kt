@@ -55,25 +55,70 @@ object AudioLanguageDiscovery {
     )
 
     private val iso2ToIso3 = mapOf(
-        "en" to "ENG", "eng" to "ENG",
-        "ja" to "JPN", "jpn" to "JPN",
-        "es" to "SPA", "spa" to "SPA",
-        "hi" to "HIN", "hin" to "HIN",
-        "ta" to "TAM", "tam" to "TAM",
-        "te" to "TEL", "tel" to "TEL",
-        "fr" to "FRA", "fra" to "FRA", "fre" to "FRA",
-        "de" to "GER", "ger" to "GER", "deu" to "GER",
-        "it" to "ITA", "ita" to "ITA",
-        "ko" to "KOR", "kor" to "KOR",
-        "ru" to "RUS", "rus" to "RUS",
-        "pt" to "POR", "por" to "POR",
-        "zh" to "CHI", "chi" to "CHI", "zho" to "CHI",
-        "tr" to "TUR", "tur" to "TUR",
-        "pl" to "POL", "pol" to "POL",
-        "nl" to "DUT", "dut" to "DUT", "nld" to "DUT",
-        "ar" to "ARA", "ara" to "ARA",
-        "lat" to "LAT"
+        "en" to "ENG", "eng" to "ENG", "english" to "ENG",
+        "ja" to "JPN", "jpn" to "JPN", "jp" to "JPN", "japanese" to "JPN",
+        "es" to "SPA", "spa" to "SPA", "esp" to "SPA", "spanish" to "SPA", "espanol" to "SPA", "español" to "SPA", "castellano" to "SPA",
+        "lat" to "LAT", "latino" to "LAT", "latin" to "LAT",
+        "hi" to "HIN", "hin" to "HIN", "hindi" to "HIN",
+        "ta" to "TAM", "tam" to "TAM", "tamil" to "TAM",
+        "te" to "TEL", "tel" to "TEL", "telugu" to "TEL",
+        "ml" to "MAL", "mal" to "MAL", "malayalam" to "MAL",
+        "kn" to "KAN", "kan" to "KAN", "kannada" to "KAN",
+        "bn" to "BEN", "ben" to "BEN", "bengali" to "BEN", "bangla" to "BEN",
+        "mr" to "MAR", "mar" to "MAR", "marathi" to "MAR",
+        "pa" to "PAN", "pan" to "PAN", "pun" to "PAN", "punjabi" to "PAN", "panjabi" to "PAN",
+        "gu" to "GUJ", "guj" to "GUJ", "gujarati" to "GUJ",
+        "ur" to "URD", "urd" to "URD", "urdu" to "URD",
+        "fr" to "FRA", "fra" to "FRA", "fre" to "FRA", "french" to "FRA", "francais" to "FRA", "français" to "FRA",
+        "de" to "GER", "ger" to "GER", "deu" to "GER", "german" to "GER", "deutsch" to "GER",
+        "it" to "ITA", "ita" to "ITA", "italian" to "ITA", "italiano" to "ITA",
+        "ko" to "KOR", "kor" to "KOR", "korean" to "KOR",
+        "ru" to "RUS", "rus" to "RUS", "russian" to "RUS",
+        "pt" to "POR", "por" to "POR", "portuguese" to "POR", "portugues" to "POR", "português" to "POR", "pob" to "POR",
+        "zh" to "CHI", "chi" to "CHI", "zho" to "CHI", "man" to "CHI", "cmn" to "CHI", "yue" to "CHI",
+        "chinese" to "CHI", "mandarin" to "CHI", "cantonese" to "CHI",
+        "tr" to "TUR", "tur" to "TUR", "turkish" to "TUR",
+        "pl" to "POL", "pol" to "POL", "polish" to "POL",
+        "nl" to "DUT", "dut" to "DUT", "nld" to "DUT", "dutch" to "DUT",
+        "ar" to "ARA", "ara" to "ARA", "arabic" to "ARA",
+        "id" to "IND", "ind" to "IND", "indonesian" to "IND", "bahasa" to "IND",
+        "th" to "THA", "tha" to "THA", "thai" to "THA",
+        "vi" to "VIE", "vie" to "VIE", "vietnamese" to "VIE",
+        "sv" to "SWE", "swe" to "SWE", "swedish" to "SWE",
+        "da" to "DAN", "dan" to "DAN", "danish" to "DAN",
+        "no" to "NOR", "nor" to "NOR", "norwegian" to "NOR",
+        "fi" to "FIN", "fin" to "FIN", "finnish" to "FIN",
+        "multi" to "MULTI", "multi audio" to "MULTI", "multi-audio" to "MULTI",
+        "dual" to "DUAL", "dual audio" to "DUAL", "dual-audio" to "DUAL"
     )
+
+    private val structuredAudioLineRegex = Regex(
+        """(?i)\baudio\s*:\s*([^\n|•·]+)"""
+    )
+
+    /**
+     * Normalizes an explicit ISO code or language name token (e.g., "hi", "Hindi", "ml", "MAL", "Multi")
+     * into a canonical 3-letter uppercase code or "MULTI"/"DUAL". Returns null if unrecognized.
+     */
+    fun normalizeLanguageCode(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw
+            .trim()
+            .removePrefix("[").removeSuffix("]")
+            .removePrefix("(").removeSuffix(")")
+            .substringBefore('-').substringBefore('_')
+            .trim()
+            .lowercase()
+        if (cleaned.isBlank() || cleaned == "und" || cleaned == "unknown" || cleaned == "auto") return null
+        iso2ToIso3[cleaned]?.let { return it }
+        // Handle phrases like "Multi Audio", "Hindi Dub", "English (Original)"
+        val strippedParen = raw.trim().lowercase()
+        iso2ToIso3[strippedParen]?.let { return it }
+        if (strippedParen.contains("multi")) return "MULTI"
+        if (strippedParen.contains("dual")) return "DUAL"
+        val firstWord = strippedParen.split(Regex("""[\s(\[,/]+""")).firstOrNull()?.trim().orEmpty()
+        return iso2ToIso3[firstWord]
+    }
 
     /**
      * Tier 1 (Zero-IO, 0ms): Parses metadata (name, title, description) for language cues.
@@ -85,6 +130,17 @@ object AudioLanguageDiscovery {
         if (text.isBlank()) return emptyList()
         val found = linkedSetOf<String>()
 
+        // 0. Structured "Audio: English, Portuguese" / "🎧 Audio: Hindi, English" / "Audio: Multi" lines
+        structuredAudioLineRegex.findAll(text).forEach { match ->
+            val segment = match.groupValues.getOrNull(1).orEmpty()
+            segment.split(Regex("""[,/+\u00b7]+|\s+&\s+|\s+and\s+""", RegexOption.IGNORE_CASE)).forEach { part ->
+                val norm = normalizeLanguageCode(part)
+                if (norm != null) {
+                    found.add(norm)
+                }
+            }
+        }
+
         // 1. Unicode Regional Flag Emojis
         flagEmojiMap.forEach { (emoji, lang) ->
             if (text.contains(emoji)) {
@@ -94,8 +150,8 @@ object AudioLanguageDiscovery {
 
         val upper = text.uppercase()
 
-        // 2. Scene Tokens
-        if (Regex("""\bMULTI\b""").containsMatchIn(upper)) {
+        // 2. Scene Tokens (avoid ambiguous 3-letter words like BEN/MAR/IND/PAN in free-form titles)
+        if (Regex("""\bMULTI(?:\s*[- ]?\s*AUDIO)?\b""").containsMatchIn(upper)) {
             found.add("MULTI")
         }
         if (Regex("""\bVOSTFR\b""").containsMatchIn(upper)) {
@@ -113,22 +169,43 @@ object AudioLanguageDiscovery {
         if (Regex("""\b(?:TEL|TELUGU)\b""").containsMatchIn(upper)) {
             found.add("TEL")
         }
+        if (Regex("""\b(?:MAL|MALAYALAM)\b""").containsMatchIn(upper)) {
+            found.add("MAL")
+        }
+        if (Regex("""\b(?:KAN|KANNADA)\b""").containsMatchIn(upper)) {
+            found.add("KAN")
+        }
+        if (Regex("""\b(?:BENGALI|BANGLA)\b|[\[\(]BEN[\]\)]""").containsMatchIn(upper)) {
+            found.add("BEN")
+        }
+        if (Regex("""\bMARATHI\b|[\[\(]MAR[\]\)]""").containsMatchIn(upper)) {
+            found.add("MAR")
+        }
+        if (Regex("""\b(?:PUN|PUNJABI|PANJABI)\b|[\[\(]PAN[\]\)]""").containsMatchIn(upper)) {
+            found.add("PAN")
+        }
+        if (Regex("""\b(?:GUJ|GUJARATI)\b""").containsMatchIn(upper)) {
+            found.add("GUJ")
+        }
+        if (Regex("""\b(?:URD|URDU)\b""").containsMatchIn(upper)) {
+            found.add("URD")
+        }
         if (Regex("""\b(?:ENG|ENGLISH)\b""").containsMatchIn(upper)) {
             found.add("ENG")
         }
         if (Regex("""\b(?:JPN|JAPANESE)\b""").containsMatchIn(upper)) {
             found.add("JPN")
         }
-        if (Regex("""\b(?:SPA|SPANISH|ESP)\b""").containsMatchIn(upper)) {
+        if (Regex("""\b(?:SPA|SPANISH|ESP|CASTELLANO)\b""").containsMatchIn(upper)) {
             found.add("SPA")
         }
-        if (Regex("""\b(?:FRA|FRENCH)\b""").containsMatchIn(upper)) {
+        if (Regex("""\b(?:FRA|FRE|FRENCH|FRANCAIS|FRANÇAIS)\b""").containsMatchIn(upper)) {
             found.add("FRA")
         }
-        if (Regex("""\b(?:GER|GERMAN|DEU)\b""").containsMatchIn(upper)) {
+        if (Regex("""\b(?:GER|GERMAN|DEU|DEUTSCH)\b""").containsMatchIn(upper)) {
             found.add("GER")
         }
-        if (Regex("""\b(?:ITA|ITALIAN)\b""").containsMatchIn(upper)) {
+        if (Regex("""\b(?:ITA|ITALIAN|ITALIANO)\b""").containsMatchIn(upper)) {
             found.add("ITA")
         }
         if (Regex("""\b(?:KOR|KOREAN)\b""").containsMatchIn(upper)) {
@@ -137,12 +214,36 @@ object AudioLanguageDiscovery {
         if (Regex("""\b(?:RUS|RUSSIAN)\b""").containsMatchIn(upper)) {
             found.add("RUS")
         }
-        if (Regex("""\b(?:POR|PORTUGUESE)\b""").containsMatchIn(upper)) {
+        if (Regex("""\b(?:POR|PORTUGUESE|PORTUGUES|PORTUGUÊS)\b""").containsMatchIn(upper)) {
             found.add("POR")
+        }
+        if (Regex("""\b(?:CHI|ZHO|CHINESE|MANDARIN|CANTONESE)\b""").containsMatchIn(upper)) {
+            found.add("CHI")
+        }
+        if (Regex("""\b(?:ARA|ARABIC)\b""").containsMatchIn(upper)) {
+            found.add("ARA")
+        }
+        if (Regex("""\b(?:TUR|TURKISH)\b""").containsMatchIn(upper)) {
+            found.add("TUR")
+        }
+        if (Regex("""\b(?:INDONESIAN|BAHASA)\b|[\[\(]IND[\]\)]""").containsMatchIn(upper)) {
+            found.add("IND")
+        }
+        if (Regex("""\b(?:THA|THAI)\b""").containsMatchIn(upper)) {
+            found.add("THA")
+        }
+        if (Regex("""\b(?:VIE|VIETNAMESE)\b""").containsMatchIn(upper)) {
+            found.add("VIE")
+        }
+        if (Regex("""\b(?:POL|POLISH)\b""").containsMatchIn(upper)) {
+            found.add("POL")
+        }
+        if (Regex("""\b(?:DUT|NLD|DUTCH)\b""").containsMatchIn(upper)) {
+            found.add("DUT")
         }
 
         // 3. DUAL Token expansion using TMDB original_language
-        if (Regex("""\bDUAL\b""").containsMatchIn(upper)) {
+        if (Regex("""\bDUAL(?:\s*[- ]?\s*AUDIO)?\b""").containsMatchIn(upper)) {
             val orig = originalLanguage?.lowercase()?.trim()
             val mappedOrig = orig?.let { iso2ToIso3[it] ?: it.uppercase() }
             if (mappedOrig != null && mappedOrig != "ENG") {
@@ -156,9 +257,28 @@ object AudioLanguageDiscovery {
         return found.toList()
     }
 
+    private const val MAX_HLS_PROBE_BYTES = 65_536
+    private const val MAX_HLS_CONTENT_LENGTH = 262_144L
+    private const val MAX_CONTAINER_PROBE_BYTES = 65_536
+
+    private fun readUpToBytes(source: okio.BufferedSource, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buf = ByteArray(4096)
+        var total = 0
+        while (total < maxBytes) {
+            val toRead = minOf(buf.size, maxBytes - total)
+            val read = source.read(buf, 0, toRead)
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            total += read
+        }
+        return out.toByteArray()
+    }
+
     /**
-     * Tier 2 (HLS Master Playlist Probe): Fetches master playlist (<32KB text) in background,
+     * Tier 2 (HLS Master Playlist Probe): Fetches master playlist (strictly capped at 64KB) in background,
      * parses #EXT-X-MEDIA:TYPE=AUDIO, and caches for 60s.
+     * Never calls body.string() unbounded so mislabeled proxy/binary video streams can never cause OOM.
      */
     suspend fun probeHlsAudioTracks(
         m3u8Url: String,
@@ -170,37 +290,61 @@ object AudioLanguageDiscovery {
             return@withContext cached.second
         }
 
-        try {
+        val call = try {
             val reqBuilder = Request.Builder().url(m3u8Url)
-            headers.forEach { (k, v) -> reqBuilder.header(k, v) }
-            val req = reqBuilder.build()
-
-            val response = httpClient.newCall(req).execute()
-            if (!response.isSuccessful) {
-                response.close()
-                return@withContext emptyList()
-            }
-
-            val body = response.body ?: return@withContext emptyList()
-            val text = body.string()
-            if (!text.contains("#EXTM3U")) {
-                return@withContext emptyList()
-            }
-
-            val languages = linkedSetOf<String>()
-            val regex = Regex("""#EXT-X-MEDIA:TYPE=AUDIO.*?LANGUAGE="([^"]+)"""", RegexOption.IGNORE_CASE)
-            regex.findAll(text).forEach { match ->
-                val rawLang = match.groupValues.getOrNull(1)?.lowercase()?.trim()
-                if (!rawLang.isNullOrBlank()) {
-                    val norm = iso2ToIso3[rawLang] ?: rawLang.uppercase()
-                    languages.add(norm)
-                }
-            }
-
-            val list = languages.toList()
-            hlsCache[m3u8Url] = now to list
-            list
+            headers.forEach { (k, v) -> if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v) }
+            httpClient.newCall(reqBuilder.build())
         } catch (_: Exception) {
+            return@withContext emptyList()
+        }
+
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext emptyList()
+                }
+                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                if (contentType.startsWith("video/") ||
+                    contentType.startsWith("audio/") ||
+                    contentType.startsWith("image/") ||
+                    contentType.contains("octet-stream")
+                ) {
+                    call.cancel()
+                    hlsCache[m3u8Url] = now to emptyList()
+                    return@withContext emptyList()
+                }
+                val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                if (contentLength > MAX_HLS_CONTENT_LENGTH) {
+                    call.cancel()
+                    hlsCache[m3u8Url] = now to emptyList()
+                    return@withContext emptyList()
+                }
+
+                val body = response.body ?: return@withContext emptyList()
+                val bytes = readUpToBytes(body.source(), MAX_HLS_PROBE_BYTES)
+                call.cancel()
+                val text = String(bytes, Charsets.UTF_8)
+                if (!text.contains("#EXTM3U")) {
+                    hlsCache[m3u8Url] = now to emptyList()
+                    return@withContext emptyList()
+                }
+
+                val languages = linkedSetOf<String>()
+                val regex = Regex("""#EXT-X-MEDIA:TYPE=AUDIO.*?LANGUAGE="([^"]+)"""", RegexOption.IGNORE_CASE)
+                regex.findAll(text).forEach { match ->
+                    val rawLang = match.groupValues.getOrNull(1)?.lowercase()?.trim()
+                    if (!rawLang.isNullOrBlank()) {
+                        val norm = iso2ToIso3[rawLang] ?: rawLang.uppercase()
+                        languages.add(norm)
+                    }
+                }
+
+                val list = languages.toList()
+                hlsCache[m3u8Url] = now to list
+                list
+            }
+        } catch (_: Exception) {
+            call.cancel()
             emptyList()
         }
     }
@@ -235,9 +379,12 @@ object AudioLanguageDiscovery {
                 .header("Range", "bytes=0-65535")
             headers.forEach { (k, v) -> if (!k.equals("Range", ignoreCase = true)) reqBuilder.header(k, v) }
 
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            val call = httpClient.newCall(reqBuilder.build())
+            call.execute().use { resp ->
                 if (resp.isSuccessful || resp.code == 206) {
-                    val bytes = resp.body?.bytes() ?: return@withContext emptyList()
+                    val body = resp.body ?: return@withContext emptyList()
+                    val bytes = readUpToBytes(body.source(), MAX_CONTAINER_PROBE_BYTES)
+                    call.cancel()
                     if (isMkv) {
                         return@withContext parseMkvAudioLanguages(bytes)
                     } else if (isMp4) {

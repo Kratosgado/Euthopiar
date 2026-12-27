@@ -202,6 +202,9 @@ class PluginManagerViewModel(
         }
     }
 
+    private val _refreshingAddonUrls = MutableStateFlow<Set<String>>(emptySet())
+    val refreshingAddonUrls: StateFlow<Set<String>> = _refreshingAddonUrls.asStateFlow()
+
     fun syncCommunityRepository(onResult: (Boolean, String?) -> Unit) {
         viewModelScope.launch {
             _isRefreshing.value = true
@@ -219,8 +222,10 @@ class PluginManagerViewModel(
                 }
                 loadPlugins()
                 _selectedTab.value = Tab.MARKETPLACE
+                val scraperWord = if (total == 1) "scraper" else "scrapers"
+                val repoWord = if (urls.size == 1) "repo" else "repos"
                 withContext(Dispatchers.Main) {
-                    onResult(true, "Synced $total plugins across ${urls.size} repo(s)")
+                    onResult(true, "Synced $total $scraperWord across ${urls.size} $repoWord")
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
@@ -399,7 +404,7 @@ class PluginManagerViewModel(
             } catch (e: Exception) {
                 android.util.Log.e("PluginManagerViewModel", "Failed to install all plugins from repo: $repoUrl", e)
                 withContext(Dispatchers.Main) {
-                    onResult(0)
+                    onResult(-1)
                 }
             } finally {
                 _isRefreshing.value = false
@@ -416,14 +421,34 @@ class PluginManagerViewModel(
 
     fun installAddon(url: String, onResult: (Boolean, String?) -> Unit) {
         viewModelScope.launch {
-            val res = addonRepository.installAddon(url)
+            val cleanUrl = url.trim()
+            if (com.euthopiar.core.streams.StreamBadgeEngine.looksLikeBadgePackUrl(cleanUrl)) {
+                val badgeRes = com.euthopiar.data.badges.StreamBadgeManager.getInstance(getApplication()).addOrUpdatePack(cleanUrl)
+                withContext(Dispatchers.Main) {
+                    if (badgeRes.isSuccess) {
+                        onResult(true, badgeRes.getOrNull())
+                    } else {
+                        onResult(false, badgeRes.exceptionOrNull()?.message ?: "Could not install stream badge pack.")
+                    }
+                }
+                return@launch
+            }
+            val res = addonRepository.installAddon(cleanUrl)
             if (res.isSuccess) {
+            } else if (!cleanUrl.contains("manifest.json", ignoreCase = true) &&
+                (cleanUrl.endsWith(".json", ignoreCase = true) || cleanUrl.contains("github.com/", ignoreCase = true))
+            ) {
+                val badgeRes = com.euthopiar.data.badges.StreamBadgeManager.getInstance(getApplication()).addOrUpdatePack(cleanUrl)
+                if (badgeRes.isSuccess) {
+                    withContext(Dispatchers.Main) { onResult(true, badgeRes.getOrNull()) }
+                    return@launch
+                }
             }
             withContext(Dispatchers.Main) {
                 if (res.isSuccess) {
                     onResult(true, res.getOrNull()?.manifest?.name)
                 } else {
-                    onResult(false, res.exceptionOrNull()?.message ?: "Failed to install addon")
+                    onResult(false, "Could not install addon. Check the URL and try again.")
                 }
             }
         }
@@ -441,9 +466,22 @@ class PluginManagerViewModel(
         }
     }
 
-    fun refreshAddon(manifestUrl: String) {
+    fun refreshAddon(manifestUrl: String, onResult: ((Boolean, String) -> Unit)? = null) {
         viewModelScope.launch {
-            addonRepository.refreshAddon(manifestUrl)
+            _refreshingAddonUrls.value = _refreshingAddonUrls.value + manifestUrl
+            try {
+                addonRepository.refreshAddon(manifestUrl)
+                withContext(Dispatchers.Main) {
+                    onResult?.invoke(true, "Addon refreshed")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("PluginManagerViewModel", "Failed to refresh addon: $manifestUrl", e)
+                withContext(Dispatchers.Main) {
+                    onResult?.invoke(false, "Could not refresh addon")
+                }
+            } finally {
+                _refreshingAddonUrls.value = _refreshingAddonUrls.value - manifestUrl
+            }
         }
     }
 
@@ -500,9 +538,12 @@ class PluginManagerViewModel(
                 loadPlugins()
 
                 val summary = buildString {
-                    append("Updated $reposUpdated repos ($totalScrapersUpdated scrapers installed/updated)")
+                    val repoWord = if (reposUpdated == 1) "repo" else "repos"
+                    val scraperWord = if (totalScrapersUpdated == 1) "scraper" else "scrapers"
+                    append("Updated $reposUpdated $repoWord ($totalScrapersUpdated $scraperWord)")
                     if (addonsRefreshed > 0) {
-                        append(" and refreshed $addonsRefreshed addons")
+                        val addonWord = if (addonsRefreshed == 1) "addon" else "addons"
+                        append(" and refreshed $addonsRefreshed $addonWord")
                     }
                 }
 
@@ -512,7 +553,7 @@ class PluginManagerViewModel(
             } catch (e: Exception) {
                 android.util.Log.e("PluginManagerViewModel", "Failed to update all repos and addons", e)
                 withContext(Dispatchers.Main) {
-                    onResult?.invoke(false, e.message ?: "Failed to update repositories and addons")
+                    onResult?.invoke(false, "Failed to update repositories and addons")
                 }
             } finally {
                 _isRefreshing.value = false
@@ -531,7 +572,8 @@ class PluginManagerViewModel(
                 loadPlugins()
                 withContext(Dispatchers.Main) {
                     if (count >= 0) {
-                        onResult(true, "Updated repository · $count scrapers installed/updated")
+                        val scraperWord = if (count == 1) "scraper" else "scrapers"
+                        onResult(true, "Updated repository · $count $scraperWord")
                     } else {
                         onResult(false, "Failed to update repository")
                     }
@@ -539,7 +581,7 @@ class PluginManagerViewModel(
             } catch (e: Exception) {
                 android.util.Log.e("PluginManagerViewModel", "Failed to update repo $repoUrl", e)
                 withContext(Dispatchers.Main) {
-                    onResult(false, e.message ?: "Failed to update repository")
+                    onResult(false, "Failed to update repository")
                 }
             } finally {
                 _isRefreshing.value = false
@@ -565,7 +607,8 @@ class PluginManagerViewModel(
                     }
                 }
                 withContext(Dispatchers.Main) {
-                    onResult?.invoke(true, "Refreshed $count addons")
+                    val addonWord = if (count == 1) "addon" else "addons"
+                    onResult?.invoke(true, "Refreshed $count $addonWord")
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

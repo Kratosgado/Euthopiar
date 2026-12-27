@@ -277,8 +277,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
         val allStatuses = fromWatchlist + fromHistoryOnly
 
-        val allMediaIds = watchlistMediaIds + histories.map { it.mediaId }.toSet()
-        val favoritesCount = favoriteIds.count { it in allMediaIds }.coerceAtLeast(favoriteIds.size)
+        val allMediaIds = watchlistMediaIds + histories.map { it.mediaId }.toSet() + downloadsList.map { it.mediaId }.toSet()
+        val favoritesCount = favoriteIds.count { it in allMediaIds }
 
         mapOf(
             LibraryFilter.ALL to allStatuses.size,

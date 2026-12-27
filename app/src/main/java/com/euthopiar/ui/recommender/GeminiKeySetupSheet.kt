@@ -1,32 +1,41 @@
 package com.euthopiar.ui.recommender
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
@@ -39,45 +48,50 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.euthopiar.R
 import com.euthopiar.data.recommender.GeminiModelOption
 import com.euthopiar.data.recommender.GeminiVaultSnapshot
+import com.euthopiar.ui.components.EuthopiarGlassDialog
+import com.euthopiar.ui.settings.components.SettingsCardTokens
+import com.euthopiar.ui.settings.components.settingsPressable
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
-import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
-import com.euthopiar.ui.theme.LiquidGlassVariant
+import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeL
 import com.euthopiar.ui.theme.ShapeM
-import com.euthopiar.ui.theme.ShapeS
-import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.tabularNumbers
 import dev.chrisbanes.haze.HazeState
 
 private const val GOOGLE_AI_STUDIO_KEY_URL = "https://aistudio.google.com/apikey"
 
 /**
- * Authentic Euthopiar Liquid / Frosted Glass BYOK setup modal & verified live model selector.
- * Probes all modern Gemini generations (including 3.8 Flash, 4 Hydrogen, 3.x, 2.5, 2.0)
- * and surfaces every model that actually passes live verification on the user's key.
+ * Google AI Studio BYOK setup sheet aligned with Euthopiar's locked Settings grammar:
+ * - Circular `36.dp` close disc inside a `48.dp` target matching OAuth connect dialogs
+ * - Solid `wellFill` model list container with `20.dp` `CircleShape` radio dots
+ * - `CircleShape` action pills, `SettingsCardTokens` contrast & banner polarity, `>= 48.dp` targets
+ * - Secure keyboard/IME `Done` handling + destructive confirmation dialog on key removal
  */
 @Composable
 fun GeminiKeySetupSheet(
@@ -97,72 +111,106 @@ fun GeminiKeySetupSheet(
 ) {
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
-    val haptic = LocalHapticFeedback.current
+    val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
 
-    var keyInput by remember { mutableStateOf("") }
+    var keyInput by rememberSaveable { mutableStateOf("") }
     var showKeyText by remember { mutableStateOf(false) }
+    var isInputFocused by remember { mutableStateOf(false) }
     var showKeyForm by remember { mutableStateOf(!vaultState.hasKey) }
-    var confirmRemove by remember { mutableStateOf(false) }
+    var showRemoveDialog by remember { mutableStateOf(false) }
+
+    val inputBorderColor by animateColorAsState(
+        targetValue = when {
+            !errorMessage.isNullOrBlank() -> SettingsCardTokens.DangerMutedInk.copy(alpha = 0.55f)
+            isInputFocused -> SettingsCardTokens.FocusBorder
+            else -> SettingsCardTokens.ControlBorder
+        },
+        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationPopoverExit, easing = Motion.EaseOutQuint),
+        label = "geminiKeyBorder"
+    )
+
+    val canSubmit = keyInput.trim().length >= 16 && !isVerifying
 
     RecommenderAdaptiveSheet(
         onDismiss = onDismiss,
         inlineHazeState = inlineHazeState,
         useInlineOverlay = useInlineOverlay
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacing20)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "Google AI Studio Key",
+                        text = stringResource(R.string.gemini_sheet_title),
                         style = AppTypography.titleMedium.copy(
                             fontSize = 19.sp,
-                            color = EuthopiarColors.TextWhite96
-                        )
+                            fontWeight = FontWeight.SemiBold,
+                            color = SettingsCardTokens.InkPrimary
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = if (vaultState.hasKey) {
-                            "Key ${vaultState.maskedKey} saved on this phone"
+                            stringResource(R.string.gemini_sheet_saved_sub, vaultState.maskedKey)
                         } else {
-                            "Free with any Google account · No card needed"
+                            stringResource(R.string.gemini_sheet_free_sub)
                         },
-                        style = AppTypography.bodyMedium.copy(
-                            fontSize = 13.sp,
-                            color = EuthopiarColors.TextWhite54
-                        )
+                        style = AppTypography.bodySmall.copy(
+                            fontSize = 12.5.sp,
+                            color = SettingsCardTokens.InkMuted
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                RecommenderGlassIconTile(
-                    onClick = onDismiss,
-                    hazeState = null,
-                    size = 38.dp,
-                    cornerRadius = 11.dp,
-                    onClickLabel = "Close"
+                Box(
+                    modifier = Modifier
+                        .size(Dimens.minTouchTarget)
+                        .settingsPressable(
+                            scaleDown = if (reduceMotion) 1f else EuthopiarMotionTokens.PressScaleCompact,
+                            role = Role.Button,
+                            onClick = onDismiss
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Close",
-                        tint = EuthopiarColors.TextWhite88,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(SettingsCardTokens.wellFill(isAmoled))
+                            .border(1.dp, SettingsCardTokens.ControlBorder, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = stringResource(R.string.gemini_close_desc),
+                            tint = SettingsCardTokens.InkPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            // Status / Error banners
+            // Status / Error banners (SettingsCardTokens monochrome / muted danger polarity)
             if (!statusBanner.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(ShapeM)
-                        .background(Color(0xFF172C20).copy(alpha = 0.82f))
-                        .border(Dimens.HairlineWidth, Color(0xFF47A670).copy(alpha = 0.45f), ShapeM)
+                        .background(SettingsCardTokens.wellFill(isAmoled))
+                        .border(1.dp, SettingsCardTokens.FocusBorder, ShapeM)
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -170,28 +218,44 @@ fun GeminiKeySetupSheet(
                     Icon(
                         imageVector = Icons.Outlined.Check,
                         contentDescription = null,
-                        tint = Color(0xFF83DDA7),
+                        tint = SettingsCardTokens.InkPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = statusBanner,
-                        style = AppTypography.bodyMedium.copy(fontSize = 13.sp, color = Color(0xFFD9F5E4))
+                        style = AppTypography.bodySmall.copy(
+                            fontSize = 12.5.sp,
+                            color = SettingsCardTokens.InkPrimary
+                        )
                     )
                 }
             }
 
             if (!errorMessage.isNullOrBlank()) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(ShapeM)
-                        .background(Color(0xFF2E1618).copy(alpha = 0.84f))
-                        .border(Dimens.HairlineWidth, EuthopiarColors.Error.copy(alpha = 0.45f), ShapeM)
-                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .background(SettingsCardTokens.DangerMutedBg)
+                        .border(1.dp, SettingsCardTokens.DangerMutedInk.copy(alpha = 0.35f), ShapeM)
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = SettingsCardTokens.DangerMutedInk,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(top = 1.dp)
+                    )
                     Text(
                         text = errorMessage,
-                        style = AppTypography.bodyMedium.copy(fontSize = 13.sp, color = Color(0xFFFFCACA))
+                        style = AppTypography.bodySmall.copy(
+                            fontSize = 12.5.sp,
+                            color = SettingsCardTokens.DangerMutedInk
+                        )
                     )
                 }
             }
@@ -199,6 +263,8 @@ fun GeminiKeySetupSheet(
             // Connected: Verified Working Models Picker
             if (vaultState.hasKey) {
                 VerifiedModelsSection(
+                    isAmoled = isAmoled,
+                    reduceMotion = reduceMotion,
                     vaultState = vaultState,
                     isRefreshing = isRefreshingModels,
                     onSelectModel = onSelectModel,
@@ -207,59 +273,28 @@ fun GeminiKeySetupSheet(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    RecommenderGlassButton(
-                        onClick = {
-                            showKeyForm = !showKeyForm
-                            confirmRemove = false
-                        },
-                        hazeState = null,
-                        height = 44.dp,
-                        cornerRadius = 13.dp,
-                        modifier = Modifier.weight(1f),
-                        onClickLabel = "Change key"
-                    ) {
-                        Text(
-                            text = if (showKeyForm) "Hide key form" else "Change key",
-                            style = AppTypography.labelMedium.copy(color = EuthopiarColors.TextWhite88)
-                        )
-                    }
+                    SheetPillButton(
+                        text = stringResource(
+                            if (showKeyForm) R.string.gemini_hide_key_form else R.string.gemini_change_key
+                        ),
+                        isAmoled = isAmoled,
+                        reduceMotion = reduceMotion,
+                        onClick = { showKeyForm = !showKeyForm },
+                        modifier = Modifier.weight(1f)
+                    )
 
-                    RecommenderGlassButton(
-                        onClick = {
-                            if (confirmRemove) {
-                                onClearKey()
-                                confirmRemove = false
-                                showKeyForm = true
-                            } else {
-                                confirmRemove = true
-                            }
-                        },
-                        hazeState = null,
-                        height = 44.dp,
-                        cornerRadius = 13.dp,
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        onClickLabel = "Remove saved key"
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteOutline,
-                                contentDescription = null,
-                                tint = if (confirmRemove) Color(0xFFFFA5A5) else EuthopiarColors.TextWhite54,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (confirmRemove) "Confirm" else "Remove",
-                                style = AppTypography.labelMedium.copy(
-                                    color = if (confirmRemove) Color(0xFFFFB8B8) else EuthopiarColors.TextWhite72
-                                )
-                            )
-                        }
-                    }
+                    SheetPillButton(
+                        text = stringResource(R.string.gemini_remove),
+                        isAmoled = isAmoled,
+                        reduceMotion = reduceMotion,
+                        leadingIcon = Icons.Outlined.DeleteOutline,
+                        isMutedDanger = true,
+                        onClick = { showRemoveDialog = true },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -269,36 +304,48 @@ fun GeminiKeySetupSheet(
                 enter = if (reduceMotion) fadeIn(snap()) else expandVertically(tween(Motion.DurationEnter)) + fadeIn(),
                 exit = if (reduceMotion) fadeOut(snap()) else shrinkVertically(tween(Motion.DurationExit)) + fadeOut()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacing16)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     SimpleStepRow(
                         number = "1",
-                        title = "Open Google AI Studio",
-                        subtitle = "Sign in with Google to get a free key."
+                        title = stringResource(R.string.gemini_step1_title),
+                        subtitle = stringResource(R.string.gemini_step1_sub),
+                        isAmoled = isAmoled
                     ) {
-                        RecommenderGlassButton(
-                            onClick = {
-                                try {
-                                    uriHandler.openUri(GOOGLE_AI_STUDIO_KEY_URL)
-                                } catch (_: Exception) {}
-                            },
-                            hazeState = null,
-                            height = 36.dp,
-                            cornerRadius = 10.dp,
-                            contentPadding = PaddingValues(horizontal = 13.dp),
-                            onClickLabel = "Open Google AI Studio"
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                .settingsPressable(
+                                    scaleDown = if (reduceMotion) 1f else EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Button,
+                                    onClick = {
+                                        runCatching { uriHandler.openUri(GOOGLE_AI_STUDIO_KEY_URL) }
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .clip(CircleShape)
+                                    .background(SettingsCardTokens.wellFill(isAmoled))
+                                    .border(1.dp, SettingsCardTokens.ControlBorder, CircleShape)
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Text(
-                                    text = "Open",
-                                    style = AppTypography.labelMedium.copy(color = EuthopiarColors.TextWhite96)
+                                    text = stringResource(R.string.gemini_open),
+                                    style = AppTypography.labelMedium.copy(
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = SettingsCardTokens.InkPrimary
+                                    ),
+                                    maxLines = 1
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                                     contentDescription = null,
-                                    tint = EuthopiarColors.TextWhite82,
+                                    tint = SettingsCardTokens.InkSecondary,
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
@@ -307,36 +354,43 @@ fun GeminiKeySetupSheet(
 
                     SimpleStepRow(
                         number = "2",
-                        title = "Tap \"Create API key\" and copy it",
-                        subtitle = "Starts with AIza…"
+                        title = stringResource(R.string.gemini_step2_title),
+                        subtitle = stringResource(R.string.gemini_step2_sub),
+                        isAmoled = isAmoled
                     )
 
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SimpleStepRow(
                             number = "3",
-                            title = "Paste your key",
-                            subtitle = "Automatically tests every live Gemini model available on your key."
+                            title = stringResource(R.string.gemini_step3_title),
+                            subtitle = stringResource(R.string.gemini_step3_sub),
+                            isAmoled = isAmoled
                         )
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
-                                .clip(ShapeM)
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .border(
-                                    Dimens.HairlineWidth,
-                                    if (keyInput.isNotBlank()) Color.White.copy(alpha = 0.28f) else EuthopiarColors.HairlineDivider,
-                                    ShapeM
-                                )
-                                .padding(start = 14.dp, end = 6.dp),
+                                .heightIn(min = Dimens.minTouchTarget)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SettingsCardTokens.wellFill(isAmoled))
+                                .border(1.dp, inputBorderColor, RoundedCornerShape(14.dp))
+                                .padding(start = 14.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 10.dp)
+                            ) {
                                 if (keyInput.isEmpty()) {
                                     Text(
-                                        text = "AIzaSy…",
-                                        style = AppTypography.bodyMedium.copy(color = EuthopiarColors.TextWhite38)
+                                        text = stringResource(R.string.gemini_key_placeholder),
+                                        style = AppTypography.bodyMedium.copy(
+                                            fontSize = 13.5.sp,
+                                            color = SettingsCardTokens.InkMuted
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 BasicTextField(
@@ -345,102 +399,149 @@ fun GeminiKeySetupSheet(
                                         keyInput = it.trim()
                                         onClearFeedback()
                                     },
+                                    enabled = !isVerifying,
                                     singleLine = true,
-                                    textStyle = AppTypography.bodyMedium.copy(color = EuthopiarColors.TextWhite96),
+                                    keyboardOptions = KeyboardOptions(
+                                        autoCorrectEnabled = false,
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = { if (canSubmit) onVerifyAndSave(keyInput.trim()) }
+                                    ),
+                                    textStyle = AppTypography.bodyMedium.copy(
+                                        fontSize = 13.5.sp,
+                                        color = SettingsCardTokens.InkPrimary
+                                    ),
                                     cursorBrush = SolidColor(Color.White),
                                     visualTransformation = if (showKeyText) VisualTransformation.None else PasswordVisualTransformation(),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { isInputFocused = it.isFocused }
                                 )
                             }
 
                             IconButton(
                                 onClick = { showKeyText = !showKeyText },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(Dimens.minTouchTarget)
                             ) {
                                 Icon(
                                     imageVector = if (showKeyText) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = "Toggle key visibility",
-                                    tint = EuthopiarColors.TextWhite54,
-                                    modifier = Modifier.size(17.dp)
+                                    contentDescription = stringResource(
+                                        if (showKeyText) R.string.gemini_hide_key_desc else R.string.gemini_show_key_desc
+                                    ),
+                                    tint = SettingsCardTokens.InkSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
                             Box(
                                 modifier = Modifier
-                                    .clip(ShapeS)
-                                    .background(Color.White.copy(alpha = 0.10f))
-                                    .adaptiveGlassPressable(
-                                        frostedScaleDown = 0.94f,
+                                    .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                    .settingsPressable(
+                                        enabled = !isVerifying,
+                                        scaleDown = if (reduceMotion) 1f else EuthopiarMotionTokens.PressScaleCompact,
                                         role = Role.Button,
-                                        onClickLabel = "Paste from clipboard",
                                         onClick = {
                                             val clip = clipboard.getText()?.text?.trim()
                                             if (!clip.isNullOrBlank()) {
                                                 keyInput = clip
                                                 onClearFeedback()
-                                                try {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                } catch (_: Exception) {}
                                             }
                                         }
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 34.dp)
+                                        .clip(CircleShape)
+                                        .background(SettingsCardTokens.cardFill(isAmoled))
+                                        .border(1.dp, SettingsCardTokens.ControlBorder, CircleShape)
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ContentPaste,
                                         contentDescription = null,
-                                        tint = EuthopiarColors.TextWhite88,
+                                        tint = SettingsCardTokens.InkPrimary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "Paste",
-                                        style = AppTypography.labelSmall.copy(
-                                            color = EuthopiarColors.TextWhite96,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        text = stringResource(R.string.gemini_paste),
+                                        style = AppTypography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = SettingsCardTokens.InkPrimary
+                                        ),
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
 
-                        val canSubmit = keyInput.trim().length >= 16 && !isVerifying
-                        RecommenderGlassButton(
-                            onClick = { if (canSubmit) onVerifyAndSave(keyInput.trim()) },
-                            hazeState = null,
-                            height = 50.dp,
-                            cornerRadius = 15.dp,
-                            variant = if (canSubmit) LiquidGlassVariant.PROMINENT_LIGHT else LiquidGlassVariant.DARK_CRYSTAL,
-                            enabled = canSubmit,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClickLabel = "Connect key"
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                                .settingsPressable(
+                                    enabled = canSubmit,
+                                    scaleDown = if (reduceMotion) 1f else EuthopiarMotionTokens.PressScaleCard,
+                                    role = Role.Button,
+                                    onClick = { if (canSubmit) onVerifyAndSave(keyInput.trim()) }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (isVerifying) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(17.dp),
-                                        strokeWidth = 2.dp,
-                                        color = EuthopiarColors.TextWhite96
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (canSubmit || isVerifying) Color.White
+                                        else SettingsCardTokens.disabledButtonFill(isAmoled)
                                     )
+                                    .then(
+                                        if (!canSubmit && !isVerifying) {
+                                            Modifier.border(1.dp, SettingsCardTokens.ControlBorder, CircleShape)
+                                        } else Modifier
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isVerifying) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp,
+                                            color = SettingsCardTokens.InkDark
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.gemini_testing_models),
+                                            style = AppTypography.labelLarge.copy(
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = SettingsCardTokens.InkDark
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
                                     Text(
-                                        text = "Testing live models on your key…",
-                                        style = AppTypography.labelLarge.copy(color = EuthopiarColors.TextWhite96)
+                                        text = stringResource(R.string.gemini_connect),
+                                        style = AppTypography.labelLarge.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (canSubmit) SettingsCardTokens.InkDark else SettingsCardTokens.InkMuted
+                                        ),
+                                        maxLines = 1
                                     )
                                 }
-                            } else {
-                                Text(
-                                    text = "Connect",
-                                    style = AppTypography.labelLarge.copy(
-                                        color = if (canSubmit) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite45,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                )
                             }
                         }
                     }
@@ -455,17 +556,94 @@ fun GeminiKeySetupSheet(
                 Icon(
                     imageVector = Icons.Outlined.Lock,
                     contentDescription = null,
-                    tint = EuthopiarColors.TextWhite45,
+                    tint = SettingsCardTokens.InkMuted,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = "Encrypted on this phone only. Never synced or sent to Euthopiar.",
-                    style = AppTypography.labelSmall.copy(
+                    text = stringResource(R.string.gemini_privacy_note),
+                    style = AppTypography.bodySmall.copy(
                         fontSize = 11.5.sp,
-                        color = EuthopiarColors.TextWhite45
+                        lineHeight = 15.5.sp,
+                        color = SettingsCardTokens.InkMuted
                     )
                 )
             }
+        }
+    }
+
+    if (showRemoveDialog) {
+        EuthopiarGlassDialog(
+            title = stringResource(R.string.gemini_remove_title),
+            message = stringResource(R.string.gemini_remove_msg),
+            confirmText = stringResource(R.string.gemini_remove_confirm),
+            dismissText = stringResource(R.string.action_cancel),
+            icon = Icons.Outlined.DeleteOutline,
+            isDestructive = true,
+            hazeState = null,
+            onConfirm = {
+                showRemoveDialog = false
+                onClearKey()
+                showKeyForm = true
+            },
+            onDismiss = { showRemoveDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun SheetPillButton(
+    text: String,
+    isAmoled: Boolean,
+    reduceMotion: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    isMutedDanger: Boolean = false
+) {
+    val fg = if (isMutedDanger) SettingsCardTokens.DangerMutedInk else SettingsCardTokens.InkPrimary
+    val bg = if (isMutedDanger) SettingsCardTokens.DangerMutedBg else SettingsCardTokens.wellFill(isAmoled)
+    val rim = if (isMutedDanger) SettingsCardTokens.DangerMutedInk.copy(alpha = 0.32f) else SettingsCardTokens.ControlBorder
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+            .settingsPressable(
+                scaleDown = if (reduceMotion) 1f else EuthopiarMotionTokens.PressScaleCard,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 42.dp)
+                .clip(CircleShape)
+                .background(bg)
+                .border(1.dp, rim, CircleShape)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = AppTypography.labelLarge.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = fg
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -475,6 +653,7 @@ private fun SimpleStepRow(
     number: String,
     title: String,
     subtitle: String,
+    isAmoled: Boolean,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -482,32 +661,39 @@ private fun SimpleStepRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val stepShape = RoundedCornerShape(8.dp)
         Box(
             modifier = Modifier
                 .size(26.dp)
-                .clip(stepShape)
-                .background(Color.White.copy(alpha = 0.08f))
-                .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDivider, stepShape),
+                .clip(CircleShape)
+                .background(SettingsCardTokens.wellFill(isAmoled))
+                .border(1.dp, SettingsCardTokens.ControlBorder, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = number,
-                style = AppTypography.labelSmall.copy(
+                style = AppTypography.labelSmall.tabularNumbers().copy(
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = EuthopiarColors.TextWhite88
-                ).tabularNumbers()
+                    color = SettingsCardTokens.InkPrimary
+                )
             )
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = AppTypography.labelLarge.copy(fontSize = 14.sp, color = EuthopiarColors.TextWhite96)
+                style = AppTypography.labelLarge.copy(
+                    fontSize = 14.sp,
+                    color = SettingsCardTokens.InkPrimary
+                )
             )
             Text(
                 text = subtitle,
-                style = AppTypography.labelSmall.copy(fontSize = 12.sp, color = EuthopiarColors.TextWhite54)
+                style = AppTypography.bodySmall.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = SettingsCardTokens.InkMuted
+                )
             )
         }
 
@@ -517,6 +703,8 @@ private fun SimpleStepRow(
 
 @Composable
 private fun VerifiedModelsSection(
+    isAmoled: Boolean,
+    reduceMotion: Boolean,
     vaultState: GeminiVaultSnapshot,
     isRefreshing: Boolean,
     onSelectModel: (String) -> Unit,
@@ -527,62 +715,93 @@ private fun VerifiedModelsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ShapeL)
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, ShapeL)
-            .padding(Dimens.spacing16),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .clip(SettingsCardTokens.InnerPanelShape)
+            .background(SettingsCardTokens.wellFill(isAmoled))
+            .border(1.dp, SettingsCardTokens.ControlBorder, SettingsCardTokens.InnerPanelShape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            ) {
                 Text(
-                    text = "Working models on your key",
-                    style = AppTypography.labelLarge.copy(color = EuthopiarColors.TextWhite96)
+                    text = stringResource(R.string.gemini_models_title),
+                    style = AppTypography.labelLarge.copy(
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SettingsCardTokens.InkPrimary
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (vaultState.availableModels.isEmpty()) {
-                        "Tap Refresh to scan all live models"
-                    } else {
-                        "${vaultState.availableModels.size} verified models unlocked on your tier"
+                    text = when (vaultState.availableModels.size) {
+                        0 -> stringResource(R.string.gemini_models_empty)
+                        1 -> stringResource(R.string.gemini_models_count_one)
+                        else -> stringResource(R.string.gemini_models_count_many, vaultState.availableModels.size)
                     },
-                    style = AppTypography.labelSmall.copy(color = EuthopiarColors.TextWhite54).tabularNumbers()
+                    style = AppTypography.bodySmall.tabularNumbers().copy(
+                        fontSize = 11.5.sp,
+                        color = SettingsCardTokens.InkMuted
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            RecommenderGlassButton(
-                onClick = onRefreshModels,
-                hazeState = null,
-                height = 34.dp,
-                cornerRadius = 10.dp,
-                enabled = !isRefreshing,
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                onClickLabel = "Refresh live models"
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                    .settingsPressable(
+                        enabled = !isRefreshing,
+                        scaleDown = if (reduceMotion) 1f else EuthopiarMotionTokens.PressScaleCompact,
+                        role = Role.Button,
+                        onClick = onRefreshModels
+                    ),
+                contentAlignment = Alignment.Center
             ) {
                 Row(
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .clip(CircleShape)
+                        .background(SettingsCardTokens.cardFill(isAmoled))
+                        .border(1.dp, SettingsCardTokens.ControlBorder, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     if (isRefreshing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.5.dp,
-                            color = Color.White
+                            strokeWidth = 1.6.dp,
+                            color = SettingsCardTokens.InkPrimary
                         )
                     } else {
                         Icon(
                             imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh models",
-                            tint = EuthopiarColors.TextWhite88,
+                            contentDescription = null,
+                            tint = SettingsCardTokens.InkPrimary,
                             modifier = Modifier.size(14.dp)
                         )
                     }
                     Text(
-                        text = if (isRefreshing) "Scanning…" else "Refresh",
-                        style = AppTypography.labelSmall.copy(color = EuthopiarColors.TextWhite88)
+                        text = stringResource(
+                            if (isRefreshing) R.string.gemini_scanning else R.string.gemini_refresh
+                        ),
+                        style = AppTypography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SettingsCardTokens.InkPrimary
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -590,10 +809,12 @@ private fun VerifiedModelsSection(
 
         val isAutoSelected = vaultState.preferredModelId == GeminiVaultSnapshot.AUTO_MODEL_ID
         ModelChoiceRow(
-            title = "Auto",
-            subtitle = bestAuto?.let { "Uses ${it.displayName} (auto-fallback if busy)" }
-                ?: "Picks the newest working model automatically",
-            badge = "Best",
+            isAmoled = isAmoled,
+            reduceMotion = reduceMotion,
+            title = stringResource(R.string.gemini_auto),
+            subtitle = bestAuto?.let { stringResource(R.string.gemini_auto_uses, it.displayName) }
+                ?: stringResource(R.string.gemini_auto_fallback),
+            badge = stringResource(R.string.gemini_badge_recommended),
             selected = isAutoSelected,
             onClick = { onSelectModel(GeminiVaultSnapshot.AUTO_MODEL_ID) }
         )
@@ -601,6 +822,8 @@ private fun VerifiedModelsSection(
         vaultState.availableModels.forEach { model: GeminiModelOption ->
             val selected = vaultState.preferredModelId.equals(model.id, ignoreCase = true)
             ModelChoiceRow(
+                isAmoled = isAmoled,
+                reduceMotion = reduceMotion,
                 title = model.displayName,
                 subtitle = model.summary,
                 badge = model.badge,
@@ -613,56 +836,51 @@ private fun VerifiedModelsSection(
 
 @Composable
 private fun ModelChoiceRow(
+    isAmoled: Boolean,
+    reduceMotion: Boolean,
     title: String,
     subtitle: String,
     badge: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) Color.White.copy(alpha = 0.09f) else SettingsCardTokens.cardFill(isAmoled),
+        animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
+        label = "modelRowBg"
+    )
+    val rowBorder by animateColorAsState(
+        targetValue = if (selected) SettingsCardTokens.FocusBorder else SettingsCardTokens.Divider,
+        animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
+        label = "modelRowBorder"
+    )
+    val dotColor by animateColorAsState(
+        targetValue = if (selected) Color.White else Color.Transparent,
+        animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
+        label = "modelRadioFill"
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.28f),
+        animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
+        label = "modelRadioRing"
+    )
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ShapeM)
-            .background(if (selected) Color.White.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.03f))
-            .border(
-                Dimens.HairlineWidth,
-                if (selected) Color.White.copy(alpha = 0.30f) else EuthopiarColors.HairlineDividerSubtle,
-                ShapeM
-            )
-            .adaptiveGlassPressable(
-                liquidSwellScale = 1.02f,
-                frostedScaleDown = EuthopiarMotionTokens.PressScaleCard,
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(rowBg)
+            .border(1.dp, rowBorder, RoundedCornerShape(12.dp))
+            .selectable(
+                selected = selected,
                 role = Role.RadioButton,
-                onClickLabel = "Select $title",
                 onClick = onClick
             )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val checkShape = RoundedCornerShape(6.dp)
-        Box(
-            modifier = Modifier
-                .size(18.dp)
-                .clip(checkShape)
-                .background(if (selected) Color.White else Color.Transparent)
-                .border(
-                    1.2.dp,
-                    if (selected) Color.White else EuthopiarColors.TextWhite45,
-                    checkShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Outlined.Check,
-                    contentDescription = null,
-                    tint = Color(0xFF0A0B0E),
-                    modifier = Modifier.size(12.dp)
-                )
-            }
-        }
-
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -670,31 +888,74 @@ private fun ModelChoiceRow(
             ) {
                 Text(
                     text = title,
-                    style = AppTypography.labelLarge.copy(fontSize = 13.5.sp, color = EuthopiarColors.TextWhite96),
+                    style = AppTypography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SettingsCardTokens.InkPrimary
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
-                val tagShape = RoundedCornerShape(6.dp)
                 Box(
                     modifier = Modifier
-                        .clip(tagShape)
-                        .background(Color.White.copy(alpha = 0.075f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), tagShape)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clip(CircleShape)
+                        .background(SettingsCardTokens.wellFill(isAmoled))
+                        .border(1.dp, SettingsCardTokens.ControlBorder, CircleShape)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = badge,
-                        style = AppTypography.labelSmall.copy(fontSize = 10.sp, color = EuthopiarColors.TextWhite72)
+                        style = AppTypography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SettingsCardTokens.InkSecondary,
+                            letterSpacing = 0.sp
+                        ),
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
-                style = AppTypography.labelSmall.copy(fontSize = 11.5.sp, color = EuthopiarColors.TextWhite54),
-                maxLines = 1,
+                style = AppTypography.bodySmall.copy(
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.5.sp,
+                    color = SettingsCardTokens.InkMuted
+                ),
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+
+        // Canonical 20.dp circular radio dot matching Typography & App language
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+                .border(1.5.dp, ringColor, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = if (reduceMotion) fadeIn(snap()) else {
+                    scaleIn(initialScale = 0.6f, animationSpec = EuthopiarMotionTokens.SpringMicro) +
+                        fadeIn(tween(Motion.DurationExit, easing = Motion.EaseOutQuint))
+                },
+                exit = if (reduceMotion) fadeOut(snap()) else {
+                    scaleOut(targetScale = 0.6f) + fadeOut(tween(Motion.DurationMicro))
+                }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(SettingsCardTokens.InkDark)
+                )
+            }
         }
     }
 }

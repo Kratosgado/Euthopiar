@@ -189,235 +189,39 @@ fun RepoPluginsScreen(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Bar: Back button, title block, bulk action
-            Row(
-                modifier = Modifier
-                    .adaptiveHorizontalSafePadding(baseStart = 16.dp, baseEnd = 16.dp, includeRailClearance = false)
-                    .widthIn(max = Dimens.maxWideContentWidth)
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                PluginsGlassCircleButton(
-                    icon = Icons.AutoMirrored.Outlined.ArrowBack,
-                    onClick = onBack,
-                    contentDescription = "Back"
-                )
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = repoTitle,
-                        style = TextStyle(
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = sanitizedUrl,
-                        style = TextStyle(
-                            color = PluginsGlassTokens.TextSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Bulk Action (48dp minimum touch target around 36dp visual pill)
-                if (isInstallingAll) {
-                    Box(
-                        modifier = Modifier.defaultMinSize(minHeight = Dimens.minTouchTarget),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(ShapeFull)
-                                .background(EuthopiarColors.SurfaceLow)
-                                .border(
-                                    Dimens.HairlineWidth,
-                                    EuthopiarColors.HairlineBorder,
-                                    ShapeFull
-                                )
-                                .padding(horizontal = Dimens.spacing12),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Installing ${plugins.size - uninstalledCount} of ${plugins.size}",
-                                    style = AppTypography.labelMedium.copy(color = Color.White).tabularNumbers(),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+            RepoPluginsTopHeader(
+                repoTitle = repoTitle,
+                sanitizedUrl = sanitizedUrl,
+                isInstallingAll = isInstallingAll,
+                totalPlugins = plugins.size,
+                uninstalledCount = uninstalledCount,
+                onBack = onBack,
+                onInstallAll = {
+                    try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                    isInstallingAll = true
+                    viewModel.installAllInRepo(repoUrl) { count ->
+                        isInstallingAll = false
+                        toastMessage = "Installed $count scrapers"
                     }
-                } else if (uninstalledCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                            .pluginsPressable(scaleDown = 0.98f) {
-                                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                                isInstallingAll = true
-                                viewModel.installAllInRepo(repoUrl) { count ->
-                                    isInstallingAll = false
-                                    toastMessage = "Installed $count scrapers"
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(ShapeFull)
-                                .background(Color.White)
-                                .padding(horizontal = Dimens.spacing12),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Install all ($uninstalledCount)",
-                                style = AppTypography.labelMedium.copy(
-                                    color = EuthopiarColors.TextDark
-                                ).tabularNumbers(),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                },
+                onUpdateAll = {
+                    try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                    isInstallingAll = true
+                    viewModel.installAllInRepo(repoUrl) { count ->
+                        isInstallingAll = false
+                        toastMessage = "Updated & reinstalled $count scrapers"
                     }
-                } else if (plugins.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                            .pluginsPressable(scaleDown = 0.98f) {
-                                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                                isInstallingAll = true
-                                viewModel.installAllInRepo(repoUrl) { count ->
-                                    isInstallingAll = false
-                                    toastMessage = "Updated & reinstalled $count scrapers"
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height(36.dp)
-                                .clip(ShapeFull)
-                                .background(EuthopiarColors.SurfaceLow)
-                                .border(
-                                    Dimens.HairlineWidth,
-                                    EuthopiarColors.HairlineBorder,
-                                    ShapeFull
-                                )
-                                .padding(horizontal = Dimens.spacing12),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Sync,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Update all",
-                                    style = AppTypography.labelMedium.copy(color = Color.White),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+                },
+            )
 
-            // Category Filter Pills with 24dp soft right fade
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .widthIn(max = Dimens.maxWideContentWidth)
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .adaptiveHorizontalSafePadding(baseStart = 16.dp, baseEnd = 16.dp, includeRailClearance = false),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CATEGORY_FILTERS.forEach { cat ->
-                        val isSelected = selectedCategory == cat
-                        val pillBg = if (isSelected) Color.White else PluginsGlassTokens.GlassFill
-                        val textColor = if (isSelected) PluginsGlassTokens.TextDark else Color.White.copy(alpha = 0.75f)
-
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .pluginsPressable(scaleDown = 0.98f) {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                    selectedCategory = cat
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(PluginsGlassTokens.RadiusPill))
-                                    .background(pillBg)
-                                    .then(
-                                        if (!isSelected) Modifier.border(
-                                            PluginsGlassTokens.HairlineWidth,
-                                            PluginsGlassTokens.HairlineBorder,
-                                            RoundedCornerShape(PluginsGlassTokens.RadiusPill)
-                                        ) else Modifier
-                                    )
-                                    .padding(horizontal = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = cat,
-                                    color = textColor,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    fontFamily = AppFontFamily
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(16.dp))
-                }
-
-                // Soft 24dp fade on right edge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(24.dp)
-                        .height(34.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, pageBg)
-                            )
-                        )
-                )
-            }
+            RepoPluginsCategoryBar(
+                selectedCategory = selectedCategory,
+                pageBg = pageBg,
+                onSelectCategory = { cat ->
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                    selectedCategory = cat
+                },
+            )
 
             // Muted count subtitle (aligned with LazyColumn content bounds)
             if (!isLoadingRepo && !loadError && plugins.isNotEmpty()) {
@@ -675,6 +479,236 @@ fun RepoPluginsScreen(
     }
 }
 
+@Composable
+private fun RepoPluginsTopHeader(
+    repoTitle: String,
+    sanitizedUrl: String,
+    isInstallingAll: Boolean,
+    totalPlugins: Int,
+    uninstalledCount: Int,
+    onBack: () -> Unit,
+    onInstallAll: () -> Unit,
+    onUpdateAll: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .adaptiveHorizontalSafePadding(baseStart = 16.dp, baseEnd = 16.dp, includeRailClearance = false)
+            .widthIn(max = Dimens.maxWideContentWidth)
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        PluginsGlassCircleButton(
+            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+            onClick = onBack,
+            contentDescription = "Back"
+        )
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = repoTitle,
+                style = TextStyle(
+                    fontFamily = com.euthopiar.ui.theme.AppHeadingFontFamily,
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = sanitizedUrl,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    color = PluginsGlassTokens.TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isInstallingAll) {
+            Box(
+                modifier = Modifier.defaultMinSize(minHeight = Dimens.minTouchTarget),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(ShapeFull)
+                        .background(EuthopiarColors.SurfaceLow)
+                        .border(
+                            Dimens.HairlineWidth,
+                            EuthopiarColors.HairlineBorder,
+                            ShapeFull
+                        )
+                        .padding(horizontal = Dimens.spacing12),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Text(
+                            text = "Installing ${totalPlugins - uninstalledCount} of $totalPlugins",
+                            style = AppTypography.labelMedium.copy(color = Color.White).tabularNumbers(),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        } else if (uninstalledCount > 0) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                    .pluginsPressable(scaleDown = 0.98f, onClick = onInstallAll),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(ShapeFull)
+                        .background(Color.White)
+                        .padding(horizontal = Dimens.spacing12),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Install all ($uninstalledCount)",
+                        style = AppTypography.labelMedium.copy(
+                            color = EuthopiarColors.TextDark
+                        ).tabularNumbers(),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        } else if (totalPlugins > 0) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                    .pluginsPressable(scaleDown = 0.98f, onClick = onUpdateAll),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(ShapeFull)
+                        .background(EuthopiarColors.SurfaceLow)
+                        .border(
+                            Dimens.HairlineWidth,
+                            EuthopiarColors.HairlineBorder,
+                            ShapeFull
+                        )
+                        .padding(horizontal = Dimens.spacing12),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Sync,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Update all",
+                            style = AppTypography.labelMedium.copy(color = Color.White),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepoPluginsCategoryBar(
+    selectedCategory: String,
+    pageBg: Color,
+    onSelectCategory: (String) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = Dimens.maxWideContentWidth)
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .adaptiveHorizontalSafePadding(baseStart = 16.dp, baseEnd = 16.dp, includeRailClearance = false),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CATEGORY_FILTERS.forEach { cat ->
+                val isSelected = selectedCategory == cat
+                val pillBg = if (isSelected) Color.White else PluginsGlassTokens.GlassFill
+                val textColor = if (isSelected) PluginsGlassTokens.TextDark else Color.White.copy(alpha = 0.75f)
+
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .pluginsPressable(scaleDown = 0.98f) { onSelectCategory(cat) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(PluginsGlassTokens.RadiusPill))
+                            .background(pillBg)
+                            .then(
+                                if (!isSelected) Modifier.border(
+                                    PluginsGlassTokens.HairlineWidth,
+                                    PluginsGlassTokens.HairlineBorder,
+                                    RoundedCornerShape(PluginsGlassTokens.RadiusPill)
+                                ) else Modifier
+                            )
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cat,
+                            color = textColor,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = AppFontFamily
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(16.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(24.dp)
+                .height(34.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, pageBg)
+                    )
+                )
+        )
+    }
+}
+
 /**
  * Hairline-divided row sitting directly on background (no boxed card).
  */
@@ -771,6 +805,7 @@ private fun RepoScraperRow(
                 Text(
                     text = plugin.description,
                     style = TextStyle(
+                        fontFamily = AppFontFamily,
                         color = PluginsGlassTokens.TextSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Normal

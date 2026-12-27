@@ -193,7 +193,7 @@ fun TopTenRow(
     items: List<MediaItem>,
     onItemClick: (MediaItem) -> Unit,
     modifier: Modifier = Modifier,
-    title: String = "Top 10 today",
+    title: String = androidx.compose.ui.res.stringResource(com.euthopiar.R.string.home_top_10_today),
     style: Top10Style = Top10Style.PosterTinted,
     sectionLabelStyle: SectionLabelStyle = SectionLabelStyle.AccentBar,
     subtitle: String? = null,
@@ -201,7 +201,9 @@ fun TopTenRow(
     onItemLongClick: ((MediaItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
-    val topItems = items.take(10)
+    val topItems = androidx.compose.runtime.remember(items) {
+        items.distinctBy { item -> "${item.type.name}_${item.id}_${item.provider ?: ""}" }.take(10)
+    }
     val windowDimensions = rememberWindowDimensions()
     val scaleMode = LocalCardScaleMode.current
     val horizontalGap = CardDimensions.topTenCardGap(scaleMode)
@@ -242,7 +244,7 @@ fun TopTenRow(
         ) {
             itemsIndexed(
                 items = topItems,
-                key = { _, item -> "top10_${item.id}_${item.provider ?: ""}" }
+                key = { _, item -> "top10_${item.type.name}_${item.id}_${item.provider ?: ""}" }
             ) { index, item ->
                 when (style) {
                     Top10Style.PosterTinted -> {
@@ -275,11 +277,13 @@ private fun TopTenRankCardPosterTinted(
     onLongClick: (() -> Unit)? = null
 ) {
     val scaleMode = LocalCardScaleMode.current
-    val posterWidth = CardDimensions.verticalWidth(scaleMode)
+    val windowDimensions = rememberWindowDimensions()
+    val posterWidth = CardDimensions.verticalWidth(scaleMode, windowDimensions.widthDp)
     val posterHeight = posterWidth / Dimens.posterAspectRatio
 
     val isTwoDigit = rank >= 10
-    val tabPeekWidth = if (isTwoDigit) 90.dp else 58.dp
+    val scaleFactor = CardDimensions.phoneWidthScaleFactor(windowDimensions.widthDp)
+    val tabPeekWidth = (if (isTwoDigit) 90f else 58f).dp * scaleFactor
     val totalItemWidth = posterWidth + tabPeekWidth
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -316,13 +320,18 @@ private fun TopTenRankCardPosterTinted(
         )
     }
 
+    val rankContentDesc = androidx.compose.ui.res.stringResource(
+        com.euthopiar.R.string.home_top_10_rank_a11y,
+        rank,
+        item.title
+    )
     Box(
         modifier = Modifier
             .width(totalItemWidth)
             .height(posterHeight)
             .semantics(mergeDescendants = true) {
                 this.role = Role.Button
-                this.contentDescription = "Rank $rank, ${item.title}"
+                this.contentDescription = rankContentDesc
             }
             .pressable(
                 scaleDown = 1f,
@@ -415,13 +424,15 @@ private fun TopTenRankCardCinemaOutline(
     onLongClick: (() -> Unit)? = null
 ) {
     val scaleMode = LocalCardScaleMode.current
-    val posterWidth = CardDimensions.verticalWidth(scaleMode)
+    val windowDimensions = rememberWindowDimensions()
+    val posterWidth = CardDimensions.verticalWidth(scaleMode, windowDimensions.widthDp)
     val posterHeight = posterWidth / Dimens.posterAspectRatio
     val isAmoled = com.euthopiar.ui.theme.LocalAmoledMode.current
     val density = LocalDensity.current
 
     val isTwoDigit = rank >= 10
-    val tabPeekWidth = if (isTwoDigit) 90.dp else 58.dp
+    val scaleFactor = CardDimensions.phoneWidthScaleFactor(windowDimensions.widthDp)
+    val tabPeekWidth = (if (isTwoDigit) 90f else 58f).dp * scaleFactor
     val totalItemWidth = posterWidth + tabPeekWidth
 
     val interactionSource = remember { MutableInteractionSource() }
@@ -438,24 +449,27 @@ private fun TopTenRankCardCinemaOutline(
     }
     val strokeBrush = remember(isAmoled) {
         Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = if (isAmoled) 0.88f else 0.92f),
-            0.52f to Color(0xFFC8D2E3).copy(alpha = if (isAmoled) 0.42f else 0.48f),
-            1.0f to Color(0xFF7B859A).copy(alpha = 0.14f)
+            0.0f to Color.White.copy(alpha = if (isAmoled) 0.90f else 0.94f),
+            0.58f to Color(0xFFCBD5E1).copy(alpha = if (isAmoled) 0.50f else 0.56f),
+            1.0f to Color(0xFF8D99AE).copy(alpha = 0.26f)
         )
     }
-    val interiorFillColor = if (isAmoled) {
-        Color.Black.copy(alpha = 0.78f)
-    } else {
-        Background.copy(alpha = 0.84f)
-    }
+    // Solid opaque core cleanly masks the inner half of the centered Stroke so no ghost
+    // double-edge shadow line bleeds beneath the white numeral rim.
+    val interiorFillColor = if (isAmoled) Color.Black else Background
 
+    val rankContentDesc = androidx.compose.ui.res.stringResource(
+        com.euthopiar.R.string.home_top_10_rank_a11y,
+        rank,
+        item.title
+    )
     Box(
         modifier = Modifier
             .width(totalItemWidth)
             .height(posterHeight)
             .semantics(mergeDescendants = true) {
                 this.role = Role.Button
-                this.contentDescription = "Rank $rank, ${item.title}"
+                this.contentDescription = rankContentDesc
             }
             .pressable(
                 scaleDown = 1f,
@@ -504,29 +518,44 @@ private fun TopTenRankCardCinemaOutline(
             )
         }
 
-        // LAYER 2: POSTER CARD with subtle left-edge cast shadow separating it physically above the numeral
+        // LAYER 2: POSTER CARD with soft rounded left-edge cast shadow that scales with the poster
         Box(
             modifier = Modifier
                 .width(posterWidth)
                 .fillMaxHeight()
                 .align(Alignment.CenterEnd)
                 .zIndex(2f)
-                .drawBehind {
-                    val shadowW = 18.dp.toPx()
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            0.0f to Color.Transparent,
-                            1.0f to Color.Black.copy(alpha = 0.62f),
-                            startX = -shadowW,
-                            endX = 0f
-                        ),
-                        topLeft = Offset(-shadowW, 6.dp.toPx()),
-                        size = Size(shadowW, (size.height - 12.dp.toPx()).coerceAtLeast(1f))
-                    )
-                }
                 .graphicsLayer {
                     scaleX = cardScale
                     scaleY = cardScale
+                }
+                .drawBehind {
+                    val shadowW = 16.dp.toPx()
+                    val radius = 10.dp.toPx()
+                    val isRtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+                    val startX = if (isRtl) size.width - radius else -shadowW
+                    val endX = if (isRtl) size.width + shadowW else radius
+                    val brush = if (isRtl) {
+                        Brush.horizontalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.55f),
+                            1.0f to Color.Transparent,
+                            startX = startX,
+                            endX = endX
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            0.0f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.55f),
+                            startX = startX,
+                            endX = endX
+                        )
+                    }
+                    drawRoundRect(
+                        brush = brush,
+                        topLeft = Offset(startX, 0f),
+                        size = Size(shadowW + radius, size.height),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius)
+                    )
                 }
                 .clip(ShapeS)
                 .background(SurfaceLow)

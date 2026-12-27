@@ -8,6 +8,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.euthopiar.ui.theme.Accent
 import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppHeadingFontFamily
+import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
@@ -45,227 +47,251 @@ object LibraryColors {
 
 object LibraryTypography {
     // Screen title "Library": 30sp, Medium, tight tracking
-    val screenTitle = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.04).em,
-        color = LibraryColors.TextWhite
-    )
+    val screenTitle: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 30.sp,
+            lineHeight = 36.sp,
+            letterSpacing = (-0.04).em,
+            color = LibraryColors.TextWhite
+        )
 
     // Storage hero numeral: 54sp, Medium, very tight tracking, tabular figures
-    val storageHeroNumeral = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 54.sp,
-        lineHeight = 58.sp,
-        letterSpacing = (-0.05).em,
-        color = LibraryColors.TextWhite
-    ).tabularNumbers()
+    val storageHeroNumeral: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 54.sp,
+            lineHeight = 58.sp,
+            letterSpacing = (-0.05).em,
+            color = LibraryColors.TextWhite
+        ).tabularNumbers()
 
-    val storageHeroUnit = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 18.sp,
-        color = LibraryColors.TextMutedReadable
-    )
+    val storageHeroUnit: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            lineHeight = 18.sp,
+            color = LibraryColors.TextMutedReadable
+        )
 
     // Row file size numeral: 22sp, Medium, tight tracking, tabular figures
-    val rowSizeNumeral = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 22.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.04).em,
-        color = LibraryColors.TextWhite
-    ).tabularNumbers()
+    val rowSizeNumeral: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 22.sp,
+            lineHeight = 26.sp,
+            letterSpacing = (-0.04).em,
+            color = LibraryColors.TextWhite
+        ).tabularNumbers()
 
-    val rowSizeUnit = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        color = LibraryColors.TextMutedReadable
-    )
+    val rowSizeUnit: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            color = LibraryColors.TextMutedReadable
+        )
 
     // Row title: 15sp Medium
-    val rowTitle = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-        letterSpacing = (-0.02).em,
-        color = LibraryColors.TextWhite
-    )
+    val rowTitle: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            letterSpacing = (-0.02).em,
+            color = LibraryColors.TextWhite
+        )
 
     // Row sub-line: 12sp muted
-    val rowSubline = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        color = LibraryColors.TextMutedReadable
-    ).tabularNumbers()
+    val rowSubline: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = LibraryColors.TextMutedReadable
+        ).tabularNumbers()
 
     // Poster grid title: 13sp Medium
-    val gridTitle = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 17.sp,
-        letterSpacing = (-0.02).em,
-        color = LibraryColors.TextWhite
-    )
+    val gridTitle: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+            letterSpacing = (-0.02).em,
+            color = LibraryColors.TextWhite
+        )
 
     // Poster grid sub-line: 11sp muted
-    val gridSubline = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        color = LibraryColors.TextMutedReadable
-    ).tabularNumbers()
+    val gridSubline: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = LibraryColors.TextMutedReadable
+        ).tabularNumbers()
 
     // Section labels: 11sp muted
-    val sectionLabel = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        color = LibraryColors.TextMutedReadable
-    )
+    val sectionLabel: TextStyle
+        get() = TextStyle(
+            fontFamily = AppSmallFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            color = LibraryColors.TextMutedReadable
+        )
 
     // Tab labels: 13sp, Medium when selected, Normal when unselected
-    val tabSelected = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 16.sp,
-        letterSpacing = (-0.01).em,
-        color = LibraryColors.TextWhite
-    )
+    val tabSelected: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            letterSpacing = (-0.01).em,
+            color = LibraryColors.TextWhite
+        )
 
-    val tabUnselected = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 16.sp,
-        letterSpacing = (-0.01).em,
-        color = LibraryColors.TextMutedReadable
-    )
+    val tabUnselected: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 13.sp,
+            lineHeight = 16.sp,
+            letterSpacing = (-0.01).em,
+            color = LibraryColors.TextMutedReadable
+        )
 
     // Continue card title: 28sp Medium tight tracking
-    val continueCardTitle = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 28.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.04).em,
-        color = LibraryColors.TextWhite
-    )
+    val continueCardTitle: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 28.sp,
+            lineHeight = 32.sp,
+            letterSpacing = (-0.04).em,
+            color = LibraryColors.TextWhite
+        )
 
     // Playlist banner title: 20sp Medium tight tracking
-    val playlistBannerTitle = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 20.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.03).em,
-        color = LibraryColors.TextWhite
-    )
+    val playlistBannerTitle: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 20.sp,
+            lineHeight = 24.sp,
+            letterSpacing = (-0.03).em,
+            color = LibraryColors.TextWhite
+        )
 
     // Page headline ("Library"): 34sp, medium, tight line height
-    val pageHeadline = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 34.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.03).em,
-        color = TextPrimary
-    )
+    val pageHeadline: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 34.sp,
+            lineHeight = 36.sp,
+            letterSpacing = (-0.03).em,
+            color = TextPrimary
+        )
 
     // Storage hero numeral 64sp medium, tabular figures
-    val storageHeroNumeral64 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 64.sp,
-        lineHeight = 64.sp,
-        letterSpacing = (-0.03).em,
-        color = TextPrimary
-    ).tabularNumbers()
+    val storageHeroNumeral64: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 64.sp,
+            lineHeight = 64.sp,
+            letterSpacing = (-0.03).em,
+            color = TextPrimary
+        ).tabularNumbers()
 
-    val storageHeroUnit18 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 18.sp,
-        lineHeight = 22.sp,
-        color = EuthopiarColors.TextWhite54
-    )
+    val storageHeroUnit18: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 18.sp,
+            lineHeight = 22.sp,
+            color = EuthopiarColors.TextWhite54
+        )
 
     // Calm sentence-case section label (11sp, readable 54% contrast, no excessive uppercase tracking)
-    val sectionLabel11 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        color = EuthopiarColors.TextWhite54
-    )
+    val sectionLabel11: TextStyle
+        get() = TextStyle(
+            fontFamily = AppSmallFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            color = EuthopiarColors.TextWhite54
+        )
 
     // Title 15sp Medium
-    val title15 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-        color = TextPrimary
-    )
+    val title15: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            color = TextPrimary
+        )
 
     // Title 14sp
-    val title14 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        color = TextPrimary
-    )
+    val title14: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            color = TextPrimary
+        )
 
     // Metadata 11.5sp, 54% white, tabular figures
-    val metadata11 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 11.5.sp,
-        lineHeight = 15.sp,
-        color = EuthopiarColors.TextWhite54
-    ).tabularNumbers()
+    val metadata11: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp,
+            color = EuthopiarColors.TextWhite54
+        ).tabularNumbers()
 
     // Tab labels 14sp
-    val tab14Active = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        color = TextPrimary
-    )
+    val tab14Active: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            color = TextPrimary
+        )
 
-    val tab14Inactive = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        color = EuthopiarColors.TextWhite54
-    )
+    val tab14Inactive: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            color = EuthopiarColors.TextWhite54
+        )
 
     // Continue card title 26sp
-    val continueCardTitle26 = TextStyle(
-        fontFamily = AppFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 26.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.03).em,
-        color = TextPrimary
-    )
+    val continueCardTitle26: TextStyle
+        get() = TextStyle(
+            fontFamily = AppHeadingFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 26.sp,
+            lineHeight = 28.sp,
+            letterSpacing = (-0.03).em,
+            color = TextPrimary
+        )
 }
 
 object LibraryDimens {

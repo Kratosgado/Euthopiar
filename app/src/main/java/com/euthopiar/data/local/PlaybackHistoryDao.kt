@@ -80,20 +80,24 @@ interface PlaybackHistoryDao {
           AND mediaId = :mediaId
           AND isDeleted = 0
         ORDER BY
-          CASE WHEN :provider IS NOT NULL AND LOWER(provider) = LOWER(:provider) THEN 0 ELSE 1 END ASC,
-          lastWatchedTimestamp DESC
+          lastWatchedTimestamp DESC,
+          CASE WHEN :provider IS NOT NULL AND LOWER(provider) = LOWER(:provider) THEN 0 ELSE 1 END ASC
         LIMIT 1
     """)
     fun observeLatestPlaybackForMedia(mediaId: String, provider: String? = null, profileId: String = "default_user"): Flow<PlaybackHistoryEntity?>
 
+    /**
+     * Ordered ASC by watch timestamp with matching provider last (`1` vs `0`) so callers converting
+     * the list with `.toMap()` keyed by `(season, episode)` retain the newest / matching-provider row.
+     */
     @Query("""
         SELECT * FROM playback_history
         WHERE profileId = :profileId
           AND mediaId = :mediaId
           AND isDeleted = 0
         ORDER BY
-          CASE WHEN :provider IS NOT NULL AND LOWER(provider) = LOWER(:provider) THEN 0 ELSE 1 END ASC,
-          lastWatchedTimestamp ASC
+          lastWatchedTimestamp ASC,
+          CASE WHEN :provider IS NOT NULL AND LOWER(provider) = LOWER(:provider) THEN 1 ELSE 0 END ASC
     """)
     fun observePlaybackForMedia(mediaId: String, provider: String? = null, profileId: String = "default_user"): Flow<List<PlaybackHistoryEntity>>
 
@@ -151,10 +155,22 @@ interface PlaybackHistoryDao {
     @Query("UPDATE playback_history SET isDismissedFromContinueWatching = 1, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE id = :id")
     suspend fun dismissFromContinueWatching(id: String, now: Long = System.currentTimeMillis())
 
+    @Query("UPDATE playback_history SET isDismissedFromContinueWatching = 1, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE profileId = :profileId AND mediaId = :mediaId AND isDeleted = 0 AND isCompleted = 0 AND isDismissedFromContinueWatching = 0")
+    suspend fun dismissMediaFromContinueWatching(mediaId: String, profileId: String = "default_user", now: Long = System.currentTimeMillis())
+
+    @Query("SELECT id FROM playback_history WHERE profileId = :profileId AND mediaId = :mediaId AND isDeleted = 0 AND isCompleted = 0 AND isDismissedFromContinueWatching = 0")
+    suspend fun getActiveContinueWatchingIdsForMedia(mediaId: String, profileId: String = "default_user"): List<String>
+
+    @Query("SELECT id FROM playback_history WHERE profileId = :profileId AND isDeleted = 0 AND isCompleted = 0 AND isDismissedFromContinueWatching = 0 AND (:provider IS NULL OR LOWER(provider) = LOWER(:provider))")
+    suspend fun getActiveContinueWatchingIds(provider: String? = null, profileId: String = "default_user"): List<String>
+
+    @Query("UPDATE playback_history SET isDismissedFromContinueWatching = 0, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE id IN (:ids) AND isDeleted = 0")
+    suspend fun undismissByIds(ids: List<String>, now: Long = System.currentTimeMillis())
+
     @Query("UPDATE playback_history SET isDismissedFromContinueWatching = 1, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE id IN (:ids)")
     suspend fun dismissBatchFromContinueWatching(ids: List<String>, now: Long = System.currentTimeMillis())
 
-    @Query("UPDATE playback_history SET isDismissedFromContinueWatching = 1, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE profileId = :profileId AND (:provider IS NULL OR LOWER(provider) = LOWER(:provider))")
+    @Query("UPDATE playback_history SET isDismissedFromContinueWatching = 1, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE profileId = :profileId AND isDeleted = 0 AND isCompleted = 0 AND isDismissedFromContinueWatching = 0 AND (:provider IS NULL OR LOWER(provider) = LOWER(:provider))")
     suspend fun clearContinueWatching(provider: String? = null, profileId: String = "default_user", now: Long = System.currentTimeMillis())
 
     @Query("UPDATE playback_history SET isDeleted = 1, isDirty = 1, clientUpdatedAtMs = MAX(:now, MAX(clientUpdatedAtMs, lastWatchedTimestamp) + 1) WHERE id = :id")

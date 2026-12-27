@@ -176,59 +176,7 @@ fun DetroitCircleCropDialog(
                         .verticalScroll(rememberScrollState())
                 ) {
                     // Header Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = Dimens.spacing24, end = Dimens.spacing12, top = Dimens.spacing16, bottom = Dimens.spacing16),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Crop Avatar",
-                                style = AppGlassTypography.sheetTitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacing4))
-                            Text(
-                                text = "Drag to frame, adjust zoom below",
-                                style = AppGlassTypography.sheetSubtitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(Dimens.spacing8))
-
-                        Box(
-                            modifier = Modifier
-                                .size(Dimens.minTouchTarget)
-                                .pressable(
-                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                                    role = Role.Button,
-                                    onClickLabel = "Close",
-                                    onClick = { animateDismiss() }
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(EuthopiarColors.SurfaceSubtle)
-                                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Close",
-                                    tint = EuthopiarColors.TextWhite72,
-                                    modifier = Modifier.size(Dimens.iconM),
-                                )
-                            }
-                        }
-                    }
+                    CircleCropDialogHeader(onClose = { animateDismiss() })
 
                     HairlineDivider()
 
@@ -315,99 +263,173 @@ fun DetroitCircleCropDialog(
 
                         Spacer(modifier = Modifier.height(Dimens.spacing12))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Zoom Level",
-                                style = AppGlassTypography.caption.copy(fontSize = 13.sp)
-                            )
-                            Text(
-                                text = "${(zoomFactor * 100).toInt()}%",
-                                style = TextStyle(
-                                    fontFamily = AppFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp,
-                                    color = Color.White
-                                ).tabularNumbers()
-                            )
-                        }
+                        CircleCropZoomAndActionControls(
+                            zoomFactor = zoomFactor,
+                            onZoomChange = { zoomFactor = it },
+                            onReset = {
+                                panOffsetX = 0f
+                                panOffsetY = 0f
+                                zoomFactor = 1.0f
+                            },
+                            onApply = {
+                                val vw = if (viewportSizePx.width > 0) viewportSizePx.width else 512f
+                                val vh = if (viewportSizePx.height > 0) viewportSizePx.height else 512f
+                                val circleRadius = min(vw, vh) * 0.39f
+                                val circleCenterX = vw / 2f
+                                val circleCenterY = vh / 2f
 
-                        Slider(
-                            value = zoomFactor,
-                            onValueChange = { zoomFactor = it },
-                            valueRange = 1.0f..3.0f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = Color.White,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.15f),
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
+                                val baseScale = maxOf(vw / srcW, vh / srcH)
+                                val currentScale = baseScale * zoomFactor
+                                val drawW = srcW * currentScale
+                                val drawH = srcH * currentScale
+
+                                val maxPanX = maxOf(0f, (drawW / 2f) - circleRadius)
+                                val maxPanY = maxOf(0f, (drawH / 2f) - circleRadius)
+
+                                val clampedPanX = panOffsetX.coerceIn(-maxPanX, maxPanX)
+                                val clampedPanY = panOffsetY.coerceIn(-maxPanY, maxPanY)
+
+                                val imgLeft = circleCenterX - (drawW / 2f) + clampedPanX
+                                val imgTop = circleCenterY - (drawH / 2f) + clampedPanY
+
+                                val srcCenterX = (circleCenterX - imgLeft) / currentScale
+                                val srcCenterY = (circleCenterY - imgTop) / currentScale
+                                val srcRadius = circleRadius / currentScale
+
+                                val cropped = ImageCropUtils.cropCircularBitmap(
+                                    sourceBitmap = sourceBitmap,
+                                    cropCenterX = srcCenterX,
+                                    cropCenterY = srcCenterY,
+                                    cropRadius = srcRadius,
+                                    targetOutputSize = 512,
+                                )
+                                animateDismiss { onCropConfirmed(cropped) }
+                            },
                         )
-
-                        Spacer(modifier = Modifier.height(Dimens.spacing12))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ProfileGlassPill(
-                                text = "Reset",
-                                onClick = {
-                                    panOffsetX = 0f
-                                    panOffsetY = 0f
-                                    zoomFactor = 1.0f
-                                },
-                                visualHeight = Dimens.buttonHeight,
-                                fontSize = 14,
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            ProfileWhitePillButton(
-                                text = "Apply Crop",
-                                onClick = {
-                                    val vw = if (viewportSizePx.width > 0) viewportSizePx.width else 512f
-                                    val vh = if (viewportSizePx.height > 0) viewportSizePx.height else 512f
-                                    val circleRadius = min(vw, vh) * 0.39f
-                                    val circleCenterX = vw / 2f
-                                    val circleCenterY = vh / 2f
-
-                                    val baseScale = maxOf(vw / srcW, vh / srcH)
-                                    val currentScale = baseScale * zoomFactor
-                                    val drawW = srcW * currentScale
-                                    val drawH = srcH * currentScale
-
-                                    val maxPanX = maxOf(0f, (drawW / 2f) - circleRadius)
-                                    val maxPanY = maxOf(0f, (drawH / 2f) - circleRadius)
-
-                                    val clampedPanX = panOffsetX.coerceIn(-maxPanX, maxPanX)
-                                    val clampedPanY = panOffsetY.coerceIn(-maxPanY, maxPanY)
-
-                                    val imgLeft = circleCenterX - (drawW / 2f) + clampedPanX
-                                    val imgTop = circleCenterY - (drawH / 2f) + clampedPanY
-
-                                    val srcCenterX = (circleCenterX - imgLeft) / currentScale
-                                    val srcCenterY = (circleCenterY - imgTop) / currentScale
-                                    val srcRadius = circleRadius / currentScale
-
-                                    val cropped = ImageCropUtils.cropCircularBitmap(
-                                        sourceBitmap = sourceBitmap,
-                                        cropCenterX = srcCenterX,
-                                        cropCenterY = srcCenterY,
-                                        cropRadius = srcRadius,
-                                        targetOutputSize = 512,
-                                    )
-                                    animateDismiss { onCropConfirmed(cropped) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CircleCropDialogHeader(
+    onClose: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = Dimens.spacing24, end = Dimens.spacing12, top = Dimens.spacing16, bottom = Dimens.spacing16),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Crop Avatar",
+                style = AppGlassTypography.sheetTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(Dimens.spacing4))
+            Text(
+                text = "Drag to frame, adjust zoom below",
+                style = AppGlassTypography.sheetSubtitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.width(Dimens.spacing8))
+
+        Box(
+            modifier = Modifier
+                .size(Dimens.minTouchTarget)
+                .pressable(
+                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                    role = Role.Button,
+                    onClickLabel = "Close",
+                    onClick = onClose
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(EuthopiarColors.SurfaceSubtle)
+                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Close",
+                    tint = EuthopiarColors.TextWhite72,
+                    modifier = Modifier.size(Dimens.iconM),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CircleCropZoomAndActionControls(
+    zoomFactor: Float,
+    onZoomChange: (Float) -> Unit,
+    onReset: () -> Unit,
+    onApply: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "Zoom Level",
+            style = AppGlassTypography.caption.copy(fontSize = 13.sp)
+        )
+        Text(
+            text = "${(zoomFactor * 100).toInt()}%",
+            style = TextStyle(
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                color = Color.White
+            ).tabularNumbers()
+        )
+    }
+
+    Slider(
+        value = zoomFactor,
+        onValueChange = onZoomChange,
+        valueRange = 1.0f..3.0f,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color.White,
+            inactiveTrackColor = Color.White.copy(alpha = 0.15f),
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Spacer(modifier = Modifier.height(Dimens.spacing12))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ProfileGlassPill(
+            text = "Reset",
+            onClick = onReset,
+            visualHeight = Dimens.buttonHeight,
+            fontSize = 14,
+            modifier = Modifier.weight(1f)
+        )
+
+        ProfileWhitePillButton(
+            text = "Apply Crop",
+            onClick = onApply,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

@@ -97,7 +97,11 @@ object HomeCatalogParser {
                 val year = meta.string("releaseInfo")?.take(4)?.toIntOrNull()
                     ?: meta.string("year")?.take(4)?.toIntOrNull()
                     ?: meta.string("released")?.take(4)?.toIntOrNull()
-                val rating = meta.addonString("imdbRating") ?: meta.addonString("rating")
+                val extraRatings = meta.parseAddonRatings()
+                val rating = meta.addonString("imdbRating")
+                    ?: meta.addonString("rating")
+                    ?: extraRatings.imdbRating
+                    ?: extraRatings.tmdbRating
                 val parsedGenres = meta.parseAddonGenres()
                 val parsedContentRating = meta.parseAddonContentRating()
 
@@ -116,7 +120,9 @@ object HomeCatalogParser {
                             provider = addonName,
                             logoUrl = logo,
                             contentRating = parsedContentRating,
-                            genres = parsedGenres
+                            genres = parsedGenres,
+                            voteCount = extraRatings.preferredVotes,
+                            tmdbRating = extraRatings.tmdbRating
                         )
                     )
                 }
@@ -189,3 +195,58 @@ internal fun JsonObject.parseAddonGenres(): List<String> = buildList {
 
 internal fun JsonObject.parseAddonContentRating(): String? =
     addonString("ageRating") ?: addonString("contentRating") ?: addonString("certification")
+
+internal data class AddonRatingsSummary(
+    val imdbRating: String? = null,
+    val imdbVotes: Int? = null,
+    val tmdbRating: String? = null,
+    val tmdbVotes: Int? = null
+) {
+    val preferredVotes: Int? get() = imdbVotes ?: tmdbVotes
+}
+
+internal fun JsonObject.parseAddonRatings(): AddonRatingsSummary {
+    val ratingsObj = (this["app_extras"] as? JsonObject)?.get("ratings") as? JsonObject
+        ?: return AddonRatingsSummary()
+    fun readEntry(key: String): Pair<String?, Int?> {
+        val entry = ratingsObj[key] as? JsonObject ?: return null to null
+        val r = entry.addonString("rating")
+        val votesPrim = entry["votes"] as? JsonPrimitive
+        val votes = if (votesPrim == null || votesPrim is kotlinx.serialization.json.JsonNull) {
+            null
+        } else {
+            votesPrim.intOrNull ?: votesPrim.contentOrNull?.toIntOrNull()
+        }?.takeIf { it >= 0 }
+        return r to votes
+    }
+    val (imdbR, imdbV) = readEntry("imdb")
+    val (tmdbR, tmdbV) = readEntry("tmdb")
+    return AddonRatingsSummary(
+        imdbRating = imdbR,
+        imdbVotes = imdbV,
+        tmdbRating = tmdbR,
+        tmdbVotes = tmdbV
+    )
+}
+
+internal fun JsonObject.parseAddonOriginCountries(): List<String> {
+    val elem = this["country"] ?: this["origin_country"] ?: return emptyList()
+    return when (elem) {
+        is JsonArray -> elem.mapNotNull { item ->
+            val p = item as? JsonPrimitive
+            if (p == null || p is kotlinx.serialization.json.JsonNull) null
+            else p.contentOrNull?.trim()?.uppercase(java.util.Locale.US)?.takeIf { it.isNotBlank() && !it.equals("NULL", true) }
+        }.distinct()
+        is JsonPrimitive -> {
+            if (elem is kotlinx.serialization.json.JsonNull) emptyList()
+            else elem.contentOrNull
+                ?.split(',', '/')
+                ?.mapNotNull { token ->
+                    token.trim().uppercase(java.util.Locale.US).takeIf { it.isNotBlank() && !it.equals("NULL", true) }
+                }
+                ?.distinct()
+                .orEmpty()
+        }
+        else -> emptyList()
+    }
+}

@@ -5,8 +5,10 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -17,12 +19,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -31,7 +35,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private val Context.geminiVaultDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "euthopiar_ai_vault"
+    name = "euthopiar_ai_vault",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
 /**
@@ -81,7 +86,9 @@ class GeminiKeyVault private constructor(context: Context) {
         }
     }
 
-    val vaultFlow: Flow<GeminiVaultSnapshot> = appContext.geminiVaultDataStore.data.map { prefs ->
+    val vaultFlow: Flow<GeminiVaultSnapshot> = appContext.geminiVaultDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+        .map { prefs ->
         val rawBlob = prefs[KEY_ENCRYPTED_API_KEY].orEmpty()
         val hasKey = rawBlob.isNotBlank()
         val masked = prefs[KEY_MASKED_KEY].orEmpty()
@@ -90,8 +97,17 @@ class GeminiKeyVault private constructor(context: Context) {
         // Ignore stale pre-v2 unverified model lists until refreshed via live probe
         val models = if (schemaVer >= GeminiVaultSnapshot.CURRENT_SCHEMA_VERSION) {
             decodeModels(prefs[KEY_CACHED_MODELS_JSON])
+                .filter { GeminiModelCatalog.isAllowedRecommendationModelId(it.id) }
         } else {
             emptyList()
+        }
+        val effectivePreferred = if (
+            preferred != GeminiVaultSnapshot.AUTO_MODEL_ID &&
+            !GeminiModelCatalog.isAllowedRecommendationModelId(preferred)
+        ) {
+            GeminiVaultSnapshot.AUTO_MODEL_ID
+        } else {
+            preferred
         }
         val fetchedAt = prefs[KEY_MODELS_FETCHED_AT] ?: 0L
         val dismissed = decodeDismissed(prefs[KEY_DISMISSED_JSON])
@@ -99,7 +115,7 @@ class GeminiKeyVault private constructor(context: Context) {
         GeminiVaultSnapshot(
             hasKey = hasKey,
             maskedKey = masked,
-            preferredModelId = preferred,
+            preferredModelId = effectivePreferred,
             availableModels = models,
             lastSyncedAtMs = fetchedAt,
             dismissedTitleKeys = dismissed,
@@ -115,7 +131,9 @@ class GeminiKeyVault private constructor(context: Context) {
     )
 
     suspend fun getDecryptedApiKey(): String? = withContext(Dispatchers.IO) {
-        val prefs = appContext.geminiVaultDataStore.data.first()
+        val prefs = appContext.geminiVaultDataStore.data
+            .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
+            .first()
         val blob = prefs[KEY_ENCRYPTED_API_KEY].orEmpty()
         if (blob.isBlank()) return@withContext null
         val decrypted = decryptSecret(blob)?.trim()?.takeIf { it.isNotBlank() }

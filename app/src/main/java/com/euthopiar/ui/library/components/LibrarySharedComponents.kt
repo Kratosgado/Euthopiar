@@ -243,62 +243,17 @@ fun LibraryGlassToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    contentDescription: String? = null
 ) {
-    val reduceMotion = LocalReduceMotion.current
-    val density = LocalDensity.current
-    val toggleProgress by rememberGpuToggleProgress(checked)
-    val startPx = with(density) { 2.dp.toPx() }
-    val endPx = with(density) { 16.dp.toPx() }
-
-    val trackAlpha by animateFloatAsState(
-        targetValue = if (checked) 0.18f else 0.07f,
-        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationExit, easing = Motion.EaseOutQuint),
-        label = "trackAlpha"
+    com.euthopiar.ui.components.EuthopiarSwitch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier,
+        enabled = enabled,
+        size = com.euthopiar.ui.components.EuthopiarSwitchSize.COMPACT,
+        contentDescription = contentDescription
     )
-
-    val borderAlpha by animateFloatAsState(
-        targetValue = if (checked) 0.32f else 0.16f,
-        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationExit, easing = Motion.EaseOutQuint),
-        label = "borderAlpha"
-    )
-
-    val knobColor = if (checked) Color.White else EuthopiarColors.TextWhite54
-
-    Box(
-        modifier = modifier
-            .size(Dimens.minTouchTarget)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Switch,
-                enabled = enabled,
-                onClickLabel = "Offline only, switch, ${if (checked) "on" else "off"}"
-            ) {
-                onCheckedChange(!checked)
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = LibraryDimens.toggleWidth, height = LibraryDimens.toggleHeight)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = trackAlpha))
-                .border(EuthopiarGlassTokens.HairlineWidth, Color.White.copy(alpha = borderAlpha), CircleShape)
-                .padding(vertical = Dimens.spacing2),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = startPx + (endPx - startPx) * toggleProgress
-                    }
-                    .size(LibraryDimens.toggleKnobSize)
-                    .clip(CircleShape)
-                    .background(knobColor)
-            )
-        }
-    }
 }
 
 /**

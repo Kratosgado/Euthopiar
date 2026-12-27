@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,25 +64,34 @@ fun HeroMetadataChips(
     modifier: Modifier = Modifier,
     @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null
 ) {
-    val items = remember(year, type, quality, contentRating, imdbRating, rottenTomatoesRating) {
+    val localizedTypeLabel = when (type) {
+        MediaType.MOVIE -> stringResource(R.string.media_type_movie)
+        MediaType.TV_SERIES -> stringResource(R.string.media_type_series)
+        MediaType.ANIME -> stringResource(R.string.media_type_anime)
+        MediaType.LIVE_TV -> stringResource(R.string.media_type_live_tv)
+        null -> null
+    }
+
+    val items = remember(year, type, localizedTypeLabel, quality, contentRating, imdbRating, rottenTomatoesRating) {
         buildList {
             year?.let { y ->
                 add(
                     HeroChipData(
                         iconRes = R.drawable.ic_year_calendar,
                         text = "$y",
-                        contentDescription = "Release year $y"
+                        contentDescription = "$y"
                     )
                 )
             }
 
             type?.let { t ->
-                val (iconRes, label) = when (t) {
-                    MediaType.MOVIE -> Pair(R.drawable.ic_type_movie_clapperboard, "Movie")
-                    MediaType.TV_SERIES -> Pair(R.drawable.ic_type_tv_monitor, "Series")
-                    MediaType.ANIME -> Pair(R.drawable.ic_type_tv_monitor, "Anime")
-                    else -> Pair(R.drawable.ic_type_movie_clapperboard, t.name.replace("_", " "))
+                val iconRes = when (t) {
+                    MediaType.MOVIE -> R.drawable.ic_type_movie_clapperboard
+                    MediaType.TV_SERIES -> R.drawable.ic_type_tv_monitor
+                    MediaType.ANIME -> R.drawable.ic_type_tv_monitor
+                    else -> R.drawable.ic_type_movie_clapperboard
                 }
+                val label = localizedTypeLabel ?: t.name.replace("_", " ")
                 add(
                     HeroChipData(
                         iconRes = iconRes,

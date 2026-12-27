@@ -2,6 +2,9 @@ package com.euthopiar.ui.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,18 +33,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -49,8 +59,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -66,8 +79,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.euthopiar.R
 import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.player.subtitles.AnimatedCaptionCue
@@ -81,12 +97,15 @@ import com.euthopiar.ui.player.subtitles.CaptionVerticalPosition
 import com.euthopiar.ui.player.subtitles.SubtitlePreset
 import com.euthopiar.ui.theme.SubtitleColors
 import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.HairlineWidth
 import com.euthopiar.ui.theme.LocalReduceMotion
+import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.animateLiquidPressProgress
+import com.euthopiar.ui.theme.originPopoverReveal
 import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.tabularNumbers
 
@@ -176,6 +195,9 @@ fun PlayerSidePanel(
     selectedServer: ServerSourceOption?,
     onSelectServer: (ServerSourceOption) -> Unit,
     onDownloadServer: ((ServerSourceOption) -> Unit)? = null,
+    preferredAudioLanguage: String = "en",
+    preferredQualityLabel: String = "Auto",
+    onlyCloudStreamsFound: Boolean = false,
     qualities: List<VideoQualityOption>,
     selectedQuality: VideoQualityOption? = null,
     onSelectQuality: (VideoQualityOption) -> Unit,
@@ -184,6 +206,9 @@ fun PlayerSidePanel(
     videoDecoderMode: VideoDecoderMode = VideoDecoderMode.AUTO,
     activeVideoDecoderName: String? = null,
     onSelectVideoDecoderMode: (VideoDecoderMode) -> Unit = {},
+    audioDecoderMode: AudioDecoderMode = AudioDecoderMode.AUTO,
+    activeAudioDecoderName: String? = null,
+    onSelectAudioDecoderMode: (AudioDecoderMode) -> Unit = {},
     onOpenSleepTimer: () -> Unit = {},
     isPipSupported: Boolean = false,
     onEnterPip: () -> Unit = {},
@@ -227,6 +252,40 @@ fun PlayerSidePanel(
         PlayerSidePanelType.VIDEO_QUALITY -> R.drawable.ic_quality_fhd
         else -> R.drawable.ic_player_tuning
     }
+
+    // Per-session Sources filter state hoisted here so count + Clear sit neatly in the existing header (0dp extra height)
+    var sourcesCategory by remember { mutableStateOf(StreamCategoryFilter.ALL) }
+    var sourcesAudioChip by remember { mutableStateOf("ALL") }
+    var sourcesQualityChip by remember { mutableStateOf("ALL") }
+    var sourcesSort by remember { mutableStateOf(SourceSortOption.BEST_MATCH) }
+    val hasActiveDebrid = remember { com.euthopiar.core.debrid.DebridManager.hasActiveDebrid() }
+    val sourcesAudioChips = remember(servers, preferredAudioLanguage) {
+        SmartStreamSelection.buildAudioFilterChips(
+            options = servers.map { it.audioLanguages to it.isMultiAudio },
+            preferredAudioCode = preferredAudioLanguage
+        )
+    }
+    val sourcesQualityChips = remember(servers) {
+        SmartStreamSelection.buildQualityFilterChips(servers.map { it.resolutionLabel })
+    }
+    val effectiveSourcesAudio = if (sourcesAudioChip == "ALL" || sourcesAudioChip in sourcesAudioChips) sourcesAudioChip else "ALL"
+    val effectiveSourcesQuality = if (sourcesQualityChip == "ALL" || sourcesQualityChip in sourcesQualityChips) sourcesQualityChip else "ALL"
+    val sourcesHasActiveFilters = sourcesCategory != StreamCategoryFilter.ALL ||
+        effectiveSourcesAudio != "ALL" ||
+        effectiveSourcesQuality != "ALL"
+    val filteredSourcesForHeader = remember(servers, sourcesCategory, effectiveSourcesAudio, effectiveSourcesQuality, hasActiveDebrid) {
+        servers.filter { opt ->
+            matchesCategory(opt, sourcesCategory, hasActiveDebrid) &&
+                SmartStreamSelection.matchesAudioChipFilter(opt.audioLanguages, opt.isMultiAudio, effectiveSourcesAudio) &&
+                SmartStreamSelection.matchesQualityChipFilter(opt.resolutionLabel, effectiveSourcesQuality)
+        }
+    }
+    val headerRegularCount = remember(filteredSourcesForHeader) { filteredSourcesForHeader.count { !it.isCloudStream } }
+    val headerCloudCount = remember(filteredSourcesForHeader) { filteredSourcesForHeader.count { it.isCloudStream } }
+    val sourcesHeaderSubtitle = if (activePanel == PlayerSidePanelType.SOURCES) {
+        val baseCount = if (headerRegularCount == 1) "1 source" else "$headerRegularCount sources"
+        if (headerCloudCount > 0) "$baseCount · $headerCloudCount cloud" else baseCount
+    } else null
 
     BackHandler { onDismiss() }
 
@@ -302,46 +361,89 @@ fun PlayerSidePanel(
                                 tint = Color.White,
                                 modifier = Modifier.size(Dimens.iconM)
                             )
-                            Text(
-                                text = activeTitle,
-                                style = PlayerTokens.SheetHeadline.copy(fontSize = 20.sp, lineHeight = 24.sp),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = activeTitle,
+                                    style = PlayerTokens.SheetHeadline.copy(fontSize = 20.sp, lineHeight = 24.sp),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!sourcesHeaderSubtitle.isNullOrBlank()) {
+                                    Text(
+                                        text = sourcesHeaderSubtitle,
+                                        style = PlayerTokens.RowMeta.copy(fontSize = 11.sp, lineHeight = 14.sp).tabularNumbers(),
+                                        color = EuthopiarColors.TextWhite54,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
 
-                        val closePanelPressState = rememberLiquidPressState()
-                        val closePanelPressProgress = animateLiquidPressProgress(closePanelPressState.isPressed)
-                        Box(
-                            modifier = Modifier
-                                .size(Dimens.minTouchTarget)
-                                .playerPressable(
-                                    pressState = closePanelPressState,
-                                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
-                                    role = Role.Button,
-                                    onClickLabel = "Close",
-                                    onClick = onDismiss
-                                )
-                                .tvFocusable(shape = PlayerTokens.RadiusCircle),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AnimatedVisibility(
+                                visible = activePanel == PlayerSidePanelType.SOURCES && sourcesHasActiveFilters,
+                                enter = fadeIn(tween(if (reduceMotion) 120 else 150, easing = Motion.EaseOutQuint)),
+                                exit = fadeOut(tween(100, easing = Motion.EaseOutQuint))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = Dimens.minTouchTarget)
+                                        .playerPressable(
+                                            role = Role.Button,
+                                            onClickLabel = "Clear filters",
+                                            onClick = {
+                                                sourcesCategory = StreamCategoryFilter.ALL
+                                                sourcesAudioChip = "ALL"
+                                                sourcesQualityChip = "ALL"
+                                            }
+                                        )
+                                        .padding(horizontal = Dimens.spacing8),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Clear",
+                                        style = PlayerTokens.PillText,
+                                        color = EuthopiarColors.TextWhite82,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            val closePanelPressState = rememberLiquidPressState()
+                            val closePanelPressProgress = animateLiquidPressProgress(closePanelPressState.isPressed)
                             Box(
                                 modifier = Modifier
-                                    .size(Dimens.chipHeight)
-                                    .videoOverlayGlass(
-                                        shape = PlayerTokens.RadiusCircle,
+                                    .size(Dimens.minTouchTarget)
+                                    .playerPressable(
                                         pressState = closePanelPressState,
-                                        pressProgress = closePanelPressProgress
-                                    ),
+                                        liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
+                                        role = Role.Button,
+                                        onClickLabel = "Close",
+                                        onClick = onDismiss
+                                    )
+                                    .tvFocusable(shape = PlayerTokens.RadiusCircle),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Close",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(Dimens.iconM)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(Dimens.chipHeight)
+                                        .videoOverlayGlass(
+                                            shape = PlayerTokens.RadiusCircle,
+                                            pressState = closePanelPressState,
+                                            pressProgress = closePanelPressProgress
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Close",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(Dimens.iconM)
+                                    )
+                                }
                             }
                         }
                     }
@@ -413,15 +515,31 @@ fun PlayerSidePanel(
                                 )
                             }
                             PlayerSidePanelType.SOURCES -> {
-                                SourcesListContent(
+                                SmartSourcesPanelContent(
                                     servers = servers,
                                     selectedServer = selectedServer,
                                     isSearching = isSearchingStreams,
                                     isSearchingAudioSources = isSearchingAudioSources,
                                     audioSourceSearchMessage = audioSourceSearchMessage,
+                                    preferredAudioLanguage = preferredAudioLanguage,
+                                    preferredQualityLabel = preferredQualityLabel,
+                                    onlyCloudStreamsFound = onlyCloudStreamsFound,
+                                    selectedCategory = sourcesCategory,
+                                    onSelectCategory = { sourcesCategory = it },
+                                    selectedAudioChip = effectiveSourcesAudio,
+                                    onSelectAudioChip = { sourcesAudioChip = it },
+                                    selectedQualityChip = effectiveSourcesQuality,
+                                    onSelectQualityChip = { sourcesQualityChip = it },
+                                    selectedSort = sourcesSort,
+                                    onSelectSort = { sourcesSort = it },
+                                    audioChips = sourcesAudioChips,
+                                    qualityChips = sourcesQualityChips,
+                                    hasActiveDebrid = hasActiveDebrid,
                                     onSelectServer = { server ->
                                         onSelectServer(server)
-                                        onDismiss()
+                                        if (!server.isCloudStream) {
+                                            onDismiss()
+                                        }
                                     },
                                     onDownloadServer = onDownloadServer,
                                     onSearchAudioSources = onSearchAudioSources.takeIf { canSearchAudioSources }
@@ -440,6 +558,9 @@ fun PlayerSidePanel(
                                     videoDecoderMode = videoDecoderMode,
                                     activeVideoDecoderName = activeVideoDecoderName,
                                     onSelectVideoDecoderMode = onSelectVideoDecoderMode,
+                                    audioDecoderMode = audioDecoderMode,
+                                    activeAudioDecoderName = activeAudioDecoderName,
+                                    onSelectAudioDecoderMode = onSelectAudioDecoderMode,
                                     onOpenSleepTimer = onOpenSleepTimer,
                                     isPipSupported = isPipSupported,
                                     onEnterPip = onEnterPip,
@@ -596,49 +717,25 @@ private fun SubtitlesOnlyTabContent(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sleek 2-segment switcher: Tracks | Style & Place
-        val switcherShape = RoundedCornerShape(11.dp)
-        val activeCellShape = RoundedCornerShape(8.dp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing12)
-                .clip(switcherShape)
-                .background(Color.White.copy(alpha = 0.06f))
-                .border(HairlineWidth, Color.White.copy(alpha = 0.12f), switcherShape)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            listOf("Tracks", "Style & Place").forEachIndexed { idx, label ->
-                val selected = activeSubTab == idx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .clip(activeCellShape)
-                        .background(if (selected) Color.White else Color.Transparent)
-                        .playerPressable(
-                            role = Role.Tab,
-                            onClickLabel = label,
-                            onClick = {
-                                activeSubTab = idx
-                                onInteraction()
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        style = PlayerTokens.PillText.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = if (selected) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite72,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+        val subTabOptions = remember {
+            listOf(
+                com.euthopiar.ui.components.EuthopiarSegmentOption(value = 0, label = "Tracks"),
+                com.euthopiar.ui.components.EuthopiarSegmentOption(value = 1, label = "Style & Place")
+            )
         }
+        com.euthopiar.ui.components.EuthopiarSegmentedControl(
+            options = subTabOptions,
+            selectedValue = activeSubTab,
+            onSelect = { idx ->
+                activeSubTab = idx
+                onInteraction()
+            },
+            modifier = Modifier.padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8),
+            shape = com.euthopiar.ui.components.EuthopiarSegmentShape.ROUNDED,
+            size = com.euthopiar.ui.components.EuthopiarSegmentSize.COMPACT,
+            equalWidth = true,
+            selectionRole = Role.Tab
+        )
 
         if (activeSubTab == 0) {
             LazyColumn(
@@ -1250,45 +1347,23 @@ private fun <T> DrawerCaptionSegmentedRow(
     labelFor: (T) -> String,
     onSelect: (T) -> Unit
 ) {
-    val trackShape = RoundedCornerShape(10.dp)
-    val cellShape = RoundedCornerShape(7.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(trackShape)
-            .background(Color.White.copy(alpha = 0.055f))
-            .border(HairlineWidth, Color.White.copy(alpha = 0.12f), trackShape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        options.forEach { option ->
-            val isActive = option == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .clip(cellShape)
-                    .background(if (isActive) Color.White else Color.Transparent)
-                    .playerPressable(
-                        role = Role.RadioButton,
-                        onClickLabel = labelFor(option),
-                        onClick = { onSelect(option) }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = labelFor(option),
-                    style = PlayerTokens.PillText.copy(
-                        fontSize = 11.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = if (isActive) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite72,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+    val mapped = remember(options) {
+        options.map { opt ->
+            com.euthopiar.ui.components.EuthopiarSegmentOption(
+                value = opt,
+                label = labelFor(opt)
+            )
         }
     }
+    com.euthopiar.ui.components.EuthopiarSegmentedControl(
+        options = mapped,
+        selectedValue = selected,
+        onSelect = onSelect,
+        shape = com.euthopiar.ui.components.EuthopiarSegmentShape.ROUNDED,
+        size = com.euthopiar.ui.components.EuthopiarSegmentSize.COMPACT,
+        equalWidth = true,
+        selectionRole = Role.RadioButton
+    )
 }
 
 /**
@@ -1568,6 +1643,9 @@ private fun PlayerSettingsPanelContent(
     videoDecoderMode: VideoDecoderMode,
     activeVideoDecoderName: String?,
     onSelectVideoDecoderMode: (VideoDecoderMode) -> Unit,
+    audioDecoderMode: AudioDecoderMode,
+    activeAudioDecoderName: String?,
+    onSelectAudioDecoderMode: (AudioDecoderMode) -> Unit,
     onOpenSleepTimer: () -> Unit,
     isPipSupported: Boolean,
     onEnterPip: () -> Unit,
@@ -1611,49 +1689,23 @@ private fun PlayerSettingsPanelContent(
                     style = PlayerTokens.RowMeta
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing8))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(PlayerMotionMath.BUTTON_GAP_DP.dp)
-                ) {
-                    val modes = listOf(
-                        AspectRatioMode.FIT to "Fit",
-                        AspectRatioMode.ZOOM to "Fill",
-                        AspectRatioMode.FIXED_16_9 to "16:9",
-                        AspectRatioMode.STRETCH to "Stretch"
+                val aspectOptions = remember {
+                    listOf(
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AspectRatioMode.FIT, "Fit"),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AspectRatioMode.ZOOM, "Fill"),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AspectRatioMode.FIXED_16_9, "16:9"),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AspectRatioMode.STRETCH, "Stretch"),
                     )
-                    modes.forEach { (mode, label) ->
-                        val isSelected = aspectRatioMode == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = Dimens.minTouchTarget)
-                                .tvFocusable(shape = PlayerTokens.RadiusPill)
-                                .playerPressable(
-                                    isWhiteElement = isSelected,
-                                    onClick = { onSelectAspectRatio(mode) }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(Dimens.spacing40)
-                                    .clip(PlayerTokens.RadiusPill)
-                                    .background(if (isSelected) Color.White else PlayerTokens.VideoOverlayGlassBase)
-                                    .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusPill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = PlayerTokens.PillText,
-                                    color = if (isSelected) PlayerTokens.LabelDark else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
                 }
+                com.euthopiar.ui.components.EuthopiarSegmentedControl(
+                    options = aspectOptions,
+                    selectedValue = aspectRatioMode,
+                    onSelect = onSelectAspectRatio,
+                    shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
+                    size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+                    equalWidth = true,
+                    selectionRole = Role.RadioButton,
+                )
             }
         }
 
@@ -1683,50 +1735,66 @@ private fun PlayerSettingsPanelContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing8))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(PlayerMotionMath.BUTTON_GAP_DP.dp)
-                ) {
-                    val decoderOptions = listOf(
-                        VideoDecoderMode.AUTO to "Auto",
-                        VideoDecoderMode.HARDWARE to "HW",
-                        VideoDecoderMode.SOFTWARE to "SW"
+                val decoderOptions = remember {
+                    listOf(
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(VideoDecoderMode.AUTO, "Auto", contentDescription = VideoDecoderMode.AUTO.label),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(VideoDecoderMode.HARDWARE, "HW", contentDescription = VideoDecoderMode.HARDWARE.label),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(VideoDecoderMode.SOFTWARE, "SW", contentDescription = VideoDecoderMode.SOFTWARE.label),
                     )
-                    decoderOptions.forEach { (mode, label) ->
-                        val isSelected = videoDecoderMode == mode
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = Dimens.minTouchTarget)
-                                .playerPressable(
-                                    isWhiteElement = isSelected,
-                                    role = Role.Button,
-                                    onClickLabel = mode.label,
-                                    onClick = { onSelectVideoDecoderMode(mode) }
-                                )
-                                .tvFocusable(shape = PlayerTokens.RadiusPill),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(Dimens.spacing40)
-                                    .clip(PlayerTokens.RadiusPill)
-                                    .background(if (isSelected) Color.White else PlayerTokens.VideoOverlayGlassBase)
-                                    .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusPill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = PlayerTokens.PillText,
-                                    color = if (isSelected) PlayerTokens.LabelDark else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
                 }
+                com.euthopiar.ui.components.EuthopiarSegmentedControl(
+                    options = decoderOptions,
+                    selectedValue = videoDecoderMode,
+                    onSelect = onSelectVideoDecoderMode,
+                    shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
+                    size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+                    equalWidth = true,
+                    selectionRole = Role.RadioButton,
+                )
+            }
+        }
+
+        // Audio Decoder Mode (Auto / System / FFmpeg)
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing8)
+            ) {
+                Text(
+                    text = "Audio Decoder",
+                    style = PlayerTokens.RowTitle
+                )
+                Spacer(modifier = Modifier.height(Dimens.spacing4))
+                val audioHint = when {
+                    !activeAudioDecoderName.isNullOrBlank() -> "Active: $activeAudioDecoderName"
+                    audioDecoderMode == AudioDecoderMode.FFMPEG -> "FFmpeg software audio (AC3, EAC3, DTS, TrueHD)"
+                    audioDecoderMode == AudioDecoderMode.SYSTEM -> "System MediaCodec audio only"
+                    else -> "System preferred with automatic FFmpeg fallback"
+                }
+                Text(
+                    text = audioHint,
+                    style = PlayerTokens.RowMeta,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(Dimens.spacing8))
+                val audioOptions = remember {
+                    listOf(
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AudioDecoderMode.AUTO, "Auto", contentDescription = AudioDecoderMode.AUTO.label),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AudioDecoderMode.SYSTEM, "System", contentDescription = AudioDecoderMode.SYSTEM.label),
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(AudioDecoderMode.FFMPEG, "FFmpeg", contentDescription = AudioDecoderMode.FFMPEG.label),
+                    )
+                }
+                com.euthopiar.ui.components.EuthopiarSegmentedControl(
+                    options = audioOptions,
+                    selectedValue = audioDecoderMode,
+                    onSelect = onSelectAudioDecoderMode,
+                    shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
+                    size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+                    equalWidth = true,
+                    selectionRole = Role.RadioButton,
+                )
             }
         }
 
@@ -1747,43 +1815,20 @@ private fun PlayerSettingsPanelContent(
                     style = PlayerTokens.RowMeta
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacing8))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(PlayerMotionMath.BUTTON_GAP_DP.dp)
-                ) {
-                    listOf(5, 10, 15, 30).forEach { sec ->
-                        val isSelected = seekIntervalSeconds == sec
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = Dimens.minTouchTarget)
-                                .tvFocusable(shape = PlayerTokens.RadiusPill)
-                                .playerPressable(
-                                    isWhiteElement = isSelected,
-                                    onClick = { onSelectSeekInterval(sec) }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(Dimens.spacing40)
-                                    .clip(PlayerTokens.RadiusPill)
-                                    .background(if (isSelected) Color.White else PlayerTokens.VideoOverlayGlassBase)
-                                    .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusPill),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${sec}s",
-                                    style = PlayerTokens.PillText,
-                                    color = if (isSelected) PlayerTokens.LabelDark else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+                val seekOptions = remember {
+                    listOf(5, 10, 15, 30).map { sec ->
+                        com.euthopiar.ui.components.EuthopiarSegmentOption(sec, "${sec}s")
                     }
                 }
+                com.euthopiar.ui.components.EuthopiarSegmentedControl(
+                    options = seekOptions,
+                    selectedValue = seekIntervalSeconds,
+                    onSelect = onSelectSeekInterval,
+                    shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
+                    size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+                    equalWidth = true,
+                    selectionRole = Role.RadioButton,
+                )
             }
         }
 
@@ -1904,16 +1949,10 @@ private fun DrawerActionToggleRow(
                 )
             }
             Spacer(modifier = Modifier.width(Dimens.spacing16))
-            Switch(
+            com.euthopiar.ui.components.EuthopiarSwitch(
                 checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = PlayerTokens.LabelDark,
-                    checkedTrackColor = Color.White,
-                    uncheckedThumbColor = Color.White.copy(alpha = 0.60f),
-                    uncheckedTrackColor = PlayerTokens.VideoOverlayGlassBase,
-                    uncheckedBorderColor = Color.White.copy(alpha = 0.20f)
-                )
+                onCheckedChange = null,
+                size = com.euthopiar.ui.components.EuthopiarSwitchSize.STANDARD
             )
         }
         Box(
@@ -2067,13 +2106,8 @@ fun ResponsiveDialogueBoostControl(
         )
         Spacer(modifier = Modifier.height(Dimens.spacing8))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(PlayerMotionMath.BUTTON_GAP_DP.dp)
-        ) {
-            val levels = DialogueBoostLevel.values()
-            levels.forEach { level ->
-                val isSelected = selectedLevel == level
+        val boostOptions = remember(tier) {
+            DialogueBoostLevel.entries.map { level ->
                 val (line1, line2) = when (tier) {
                     PlayerMotionMath.SegmentedControlTier.TIER_1_TWO_LINE_STACK -> when (level) {
                         DialogueBoostLevel.OFF -> "Off" to "0 dB"
@@ -2094,74 +2128,673 @@ fun ResponsiveDialogueBoostControl(
                         DialogueBoostLevel.HIGH -> "3" to null
                     }
                 }
+                com.euthopiar.ui.components.EuthopiarSegmentOption(
+                    value = level,
+                    label = line1,
+                    subLabel = line2,
+                    contentDescription = level.label
+                )
+            }
+        }
+        com.euthopiar.ui.components.EuthopiarSegmentedControl(
+            options = boostOptions,
+            selectedValue = selectedLevel,
+            onSelect = onSelectLevel,
+            shape = com.euthopiar.ui.components.EuthopiarSegmentShape.ROUNDED,
+            size = if (tier == PlayerMotionMath.SegmentedControlTier.TIER_1_TWO_LINE_STACK) {
+                com.euthopiar.ui.components.EuthopiarSegmentSize.PROMINENT
+            } else {
+                com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR
+            },
+            equalWidth = true,
+            selectionRole = Role.RadioButton
+        )
+    }
+}
 
-                val buttonHeight = if (tier == PlayerMotionMath.SegmentedControlTier.TIER_1_TWO_LINE_STACK) 44.dp else Dimens.spacing40
+/**
+ * Per-session Audio + Quality filtered Sources panel that separates download-style
+ * cloud streams (non-seekable, excluded from auto-play) from normal seekable streams.
+ * Filter selections stay local to the current video session and never mutate Settings.
+ */
+@Composable
+private fun SmartSourcesPanelContent(
+    servers: List<ServerSourceOption>,
+    selectedServer: ServerSourceOption?,
+    isSearching: Boolean,
+    preferredAudioLanguage: String,
+    preferredQualityLabel: String,
+    onlyCloudStreamsFound: Boolean,
+    selectedCategory: StreamCategoryFilter,
+    onSelectCategory: (StreamCategoryFilter) -> Unit,
+    selectedAudioChip: String,
+    onSelectAudioChip: (String) -> Unit,
+    selectedQualityChip: String,
+    onSelectQualityChip: (String) -> Unit,
+    selectedSort: SourceSortOption,
+    onSelectSort: (SourceSortOption) -> Unit,
+    audioChips: List<String>,
+    qualityChips: List<String>,
+    hasActiveDebrid: Boolean,
+    onSelectServer: (ServerSourceOption) -> Unit,
+    isSearchingAudioSources: Boolean = false,
+    audioSourceSearchMessage: String? = null,
+    onDownloadServer: ((ServerSourceOption) -> Unit)? = null,
+    onSearchAudioSources: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val filteredServers = remember(servers, selectedCategory, selectedAudioChip, selectedQualityChip, hasActiveDebrid) {
+        servers.filter { opt ->
+            matchesCategory(opt, selectedCategory, hasActiveDebrid) &&
+                SmartStreamSelection.matchesAudioChipFilter(opt.audioLanguages, opt.isMultiAudio, selectedAudioChip) &&
+                SmartStreamSelection.matchesQualityChipFilter(opt.resolutionLabel, selectedQualityChip)
+        }
+    }
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = Dimens.minTouchTarget)
-                        .tvFocusable(shape = PlayerTokens.RadiusPill)
-                        .playerPressable(
-                            isWhiteElement = isSelected,
-                            onClick = { onSelectLevel(level) }
-                        ),
-                    contentAlignment = Alignment.Center
+    // Cross-filtered counts per dimension so users see live results before tapping into a dead end
+    val availableTransportOptions = remember(servers, hasActiveDebrid, selectedAudioChip, selectedQualityChip) {
+        val candidates = buildList {
+            add(StreamCategoryFilter.ALL)
+            if (hasActiveDebrid) add(StreamCategoryFilter.DEBRID)
+            add(StreamCategoryFilter.P2P)
+        }
+        val counts = candidates.associateWith { filter ->
+            servers.count { opt ->
+                matchesCategory(opt, filter, hasActiveDebrid) &&
+                    SmartStreamSelection.matchesAudioChipFilter(opt.audioLanguages, opt.isMultiAudio, selectedAudioChip) &&
+                    SmartStreamSelection.matchesQualityChipFilter(opt.resolutionLabel, selectedQualityChip)
+            }
+        }
+        val nonAllPresent = candidates.filter { it != StreamCategoryFilter.ALL && (counts[it] ?: 0) > 0 }
+        if (nonAllPresent.isEmpty() && selectedCategory == StreamCategoryFilter.ALL) {
+            emptyList()
+        } else {
+            candidates.filter { it == StreamCategoryFilter.ALL || (counts[it] ?: 0) > 0 || it == selectedCategory }
+                .map { filter -> SourcesDropdownItem(filter, filter.label, counts[filter] ?: 0) }
+        }
+    }
+
+    val audioDropdownItems = remember(servers, audioChips, selectedCategory, selectedQualityChip, hasActiveDebrid) {
+        if (audioChips.size <= 1) emptyList()
+        else audioChips.map { code ->
+            val count = servers.count { opt ->
+                matchesCategory(opt, selectedCategory, hasActiveDebrid) &&
+                    SmartStreamSelection.matchesQualityChipFilter(opt.resolutionLabel, selectedQualityChip) &&
+                    SmartStreamSelection.matchesAudioChipFilter(opt.audioLanguages, opt.isMultiAudio, code)
+            }
+            SourcesDropdownItem(code, SmartStreamSelection.audioChipLabel(code), count)
+        }
+    }
+
+    val qualityDropdownItems = remember(servers, qualityChips, selectedCategory, selectedAudioChip, hasActiveDebrid) {
+        if (qualityChips.size <= 1) emptyList()
+        else qualityChips.map { qChip ->
+            val count = servers.count { opt ->
+                matchesCategory(opt, selectedCategory, hasActiveDebrid) &&
+                    SmartStreamSelection.matchesAudioChipFilter(opt.audioLanguages, opt.isMultiAudio, selectedAudioChip) &&
+                    SmartStreamSelection.matchesQualityChipFilter(opt.resolutionLabel, qChip)
+            }
+            val label = if (qChip == "ALL") "All qualities" else qChip
+            SourcesDropdownItem(qChip, label, count)
+        }
+    }
+
+    val sortedServers = remember(filteredServers, selectedSort) {
+        when (selectedSort) {
+            SourceSortOption.BEST_MATCH -> filteredServers
+            SourceSortOption.SIZE_DESC -> filteredServers.sortedWith(
+                compareBy<ServerSourceOption> { if (it.isCloudStream) 1 else 0 }
+                    .thenByDescending { parseSizeToBytes(it.size) }
+            )
+            SourceSortOption.SIZE_ASC -> filteredServers.sortedWith(
+                compareBy<ServerSourceOption> { if (it.isCloudStream) 1 else 0 }
+                    .thenBy {
+                        val b = parseSizeToBytes(it.size)
+                        if (b <= 0L) Long.MAX_VALUE else b
+                    }
+            )
+            SourceSortOption.SEEDERS -> filteredServers.sortedWith(
+                compareBy<ServerSourceOption> { if (it.isCloudStream) 1 else 0 }
+                    .thenByDescending { it.seeders ?: it.streamSource.seeders ?: 0 }
+                    .thenByDescending { parseSizeToBytes(it.size) }
+            )
+            SourceSortOption.LATENCY -> filteredServers.sortedWith(
+                compareBy<ServerSourceOption> { if (it.isCloudStream) 1 else 0 }
+                    .thenBy {
+                        val lat = it.latencyMs
+                        if (lat != null && lat > 0L) lat else Long.MAX_VALUE
+                    }.thenByDescending { it.seeders ?: it.streamSource.seeders ?: 0 }
+            )
+        }
+    }
+
+    val regularServers = remember(sortedServers) { sortedServers.filterNot { it.isCloudStream } }
+    val cloudServers = remember(sortedServers) { sortedServers.filter { it.isCloudStream }.distinctBy { it.id } }
+    val heroServer = regularServers.firstOrNull()
+    val remainingRegularServers = remember(regularServers, heroServer?.id) {
+        if (regularServers.size > 1) {
+            regularServers.drop(1).filterNot { it.id == heroServer?.id }.distinctBy { it.id }
+        } else emptyList()
+    }
+    val sourcesListState = rememberLazyListState()
+
+    val reduceMotion = LocalReduceMotion.current
+    val fontScale = LocalDensity.current.fontScale
+    val showBar = availableTransportOptions.isNotEmpty() || audioDropdownItems.isNotEmpty() ||
+        qualityDropdownItems.isNotEmpty() || servers.size > 1
+    val audioFooterHint = remember(preferredAudioLanguage, preferredQualityLabel) {
+        if (preferredAudioLanguage.isNotBlank() && preferredAudioLanguage != "auto") {
+            val prefLabel = PlaybackLanguageOptions.labelForAudio(preferredAudioLanguage)
+            val qHint = if (preferredQualityLabel.isNotBlank() && !preferredQualityLabel.equals("Auto", ignoreCase = true)) {
+                " · $preferredQualityLabel"
+            } else ""
+            "Auto-play prefers $prefLabel$qHint"
+        } else null
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Pinned single-row quiet filter & sort bar (48dp total — reclaims ~176dp on landscape phones)
+        if (showBar) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .padding(horizontal = Dimens.spacing12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+            ) {
+                val filterRowMod = if (fontScale >= 1.4f) {
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState())
+                } else {
+                    Modifier.weight(1f)
+                }
+                Row(
+                    modifier = filterRowMod,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
                 ) {
-                    Box(
+                    if (availableTransportOptions.isNotEmpty()) {
+                        SourcesFilterDropdown(
+                            label = if (selectedCategory == StreamCategoryFilter.ALL) "All" else selectedCategory.label,
+                            isActive = selectedCategory != StreamCategoryFilter.ALL,
+                            items = availableTransportOptions,
+                            selectedValue = selectedCategory,
+                            onSelect = onSelectCategory,
+                            alignEnd = false
+                        )
+                    }
+                    if (audioDropdownItems.isNotEmpty()) {
+                        SourcesFilterDropdown(
+                            label = if (selectedAudioChip == "ALL") "Audio" else SmartStreamSelection.audioChipLabel(selectedAudioChip),
+                            isActive = selectedAudioChip != "ALL",
+                            items = audioDropdownItems,
+                            selectedValue = selectedAudioChip,
+                            onSelect = onSelectAudioChip,
+                            alignEnd = false,
+                            footerHint = audioFooterHint,
+                            modifier = Modifier.widthIn(max = 108.dp)
+                        )
+                    }
+                    if (qualityDropdownItems.isNotEmpty()) {
+                        val alignQualityEnd = availableTransportOptions.isEmpty() && audioDropdownItems.isEmpty()
+                        SourcesFilterDropdown(
+                            label = if (selectedQualityChip == "ALL") "Quality" else selectedQualityChip,
+                            isActive = selectedQualityChip != "ALL",
+                            items = qualityDropdownItems,
+                            selectedValue = selectedQualityChip,
+                            onSelect = onSelectQualityChip,
+                            alignEnd = alignQualityEnd
+                        )
+                    }
+                }
+
+                if (servers.size > 1) {
+                    SourceSortDropdown(
+                        selectedSort = selectedSort,
+                        onSelectSort = onSelectSort,
+                        compactIconOnly = true
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(HairlineWidth)
+                    .background(EuthopiarColors.HairlineDivider)
+            )
+        }
+
+        LazyColumn(
+            state = sourcesListState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
+            contentPadding = PaddingValues(top = Dimens.spacing8, bottom = Dimens.spacing24)
+        ) {
+            if (onSearchAudioSources != null) {
+                item(key = "audio_source_search") {
+                    AudioSourceSearchButton(isSearchingAudioSources, audioSourceSearchMessage, onSearchAudioSources)
+                }
+            }
+
+            // Only-cloud notice banner
+            if (onlyCloudStreamsFound || (regularServers.isEmpty() && cloudServers.isNotEmpty())) {
+                item(key = "only_cloud_banner", contentType = "only_cloud_banner") {
+                    val bannerShape = RoundedCornerShape(12.dp)
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(buttonHeight)
-                            .clip(PlayerTokens.RadiusPill)
-                            .background(if (isSelected) Color.White else PlayerTokens.VideoOverlayGlassBase)
-                            .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusPill),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4)
+                            .clip(bannerShape)
+                            .background(Color(0xFFFFB74D).copy(alpha = 0.12f))
+                            .border(HairlineWidth, Color(0xFFFFB74D).copy(alpha = 0.36f), bannerShape)
+                            .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing12),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (line2 != null) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Text(
-                                    text = line1,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = if (tier == PlayerMotionMath.SegmentedControlTier.TIER_1_TWO_LINE_STACK) 12.sp else 11.sp,
-                                        lineHeight = if (tier == PlayerMotionMath.SegmentedControlTier.TIER_1_TWO_LINE_STACK) 14.sp else 13.sp,
-                                        fontFeatureSettings = "tnum",
-                                        color = if (isSelected) PlayerTokens.LabelDark else Color.White
+                        Icon(
+                            imageVector = Icons.Outlined.WarningAmber,
+                            contentDescription = null,
+                            tint = Color(0xFFFFCC80),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Only cloud download streams found. Tap one below to play (seeking may be limited).",
+                            style = PlayerTokens.RowMeta.copy(color = Color(0xFFFFE0B2)),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Empty state
+            if (regularServers.isEmpty() && cloudServers.isEmpty()) {
+                item(key = "empty_sources_state", contentType = "empty_sources_state") {
+                    val activeSummary = buildList {
+                        if (selectedQualityChip != "ALL") add(selectedQualityChip)
+                        if (selectedAudioChip != "ALL") add(SmartStreamSelection.audioChipLabel(selectedAudioChip))
+                        if (selectedCategory != StreamCategoryFilter.ALL) add(selectedCategory.label)
+                    }.joinToString(" · ")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = Dimens.spacing40, horizontal = Dimens.spacing24),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    ) {
+                        Text(
+                            text = "No matching sources",
+                            style = PlayerTokens.SheetSubtitle,
+                            color = EuthopiarColors.TextWhite82
+                        )
+                        if (activeSummary.isNotBlank()) {
+                            Text(
+                                text = activeSummary,
+                                style = PlayerTokens.RowMeta.copy(fontSize = 12.sp),
+                                color = EuthopiarColors.TextWhite54
+                            )
+                        }
+                        if (activeSummary.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = Dimens.minTouchTarget)
+                                    .playerPressable(
+                                        isWhiteElement = true,
+                                        role = Role.Button,
+                                        onClickLabel = "Clear filters",
+                                        onClick = {
+                                            onSelectCategory(StreamCategoryFilter.ALL)
+                                            onSelectAudioChip("ALL")
+                                            onSelectQualityChip("ALL")
+                                        }
                                     ),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .clip(PlayerTokens.RadiusSmall)
+                                        .background(Color.White)
+                                        .tvFocusable(shape = PlayerTokens.RadiusSmall)
+                                        .padding(horizontal = Dimens.spacing16),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Clear filters",
+                                        style = PlayerTokens.PillText,
+                                        color = PlayerTokens.LabelDark,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Hero / Recommended seekable stream
+                if (heroServer != null) {
+                    item(key = "hero_stream_${heroServer.id}", contentType = "hero_stream") {
+                        val isSelected = heroServer.id == selectedServer?.id
+                        Box(modifier = Modifier.padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4)) {
+                            StreamHeroCard(
+                                server = heroServer,
+                                isSelected = isSelected,
+                                badgeLabel = if (selectedSort == SourceSortOption.BEST_MATCH) "Recommended" else "Top match",
+                                onClick = { onSelectServer(heroServer) },
+                                onDownload = onDownloadServer?.let { download -> { download(heroServer) } }
+                            )
+                        }
+                    }
+                }
+
+                // Remaining seekable streams
+                items(remainingRegularServers, key = { it.id }, contentType = { "regular_stream" }) { server ->
+                    val isSelected = server.id == selectedServer?.id
+                    SourceItemRow(
+                        server = server,
+                        isSelected = isSelected,
+                        onClick = { onSelectServer(server) },
+                        onDownload = onDownloadServer?.let { download -> { download(server) } }
+                    )
+                }
+
+                // Separated Cloud Download Streams section (never auto-played; tap shows warning dialog)
+                if (cloudServers.isNotEmpty()) {
+                    item(key = "cloud_streams_header", contentType = "cloud_streams_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = Dimens.spacing12, end = Dimens.spacing12, top = Dimens.spacing16, bottom = Dimens.spacing4)
+                        ) {
+                            Text(
+                                text = "Cloud streams · limited seek",
+                                style = PlayerTokens.SectionLabel.copy(color = Color(0xFFFFCC80)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Download-style servers · excluded from auto-play",
+                                style = PlayerTokens.RowMeta.copy(fontSize = 11.sp),
+                                color = Color.White.copy(alpha = 0.60f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    items(cloudServers, key = { "cloud_${it.id}" }, contentType = { "cloud_stream" }) { server ->
+                        val isSelected = server.id == selectedServer?.id
+                        val cardShape = RoundedCornerShape(14.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = Dimens.spacing12, vertical = 2.dp)
+                                .clip(cardShape)
+                                .border(HairlineWidth, Color(0xFFFFB74D).copy(alpha = 0.24f), cardShape)
+                                .background(Color(0xFFFFB74D).copy(alpha = 0.04f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = Dimens.spacing12, end = Dimens.spacing12, top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WarningAmber,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFFCC80),
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = line2,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 10.sp,
-                                        lineHeight = 12.sp,
-                                        fontFeatureSettings = "tnum",
-                                        color = if (isSelected) PlayerTokens.LabelDark.copy(alpha = 0.75f) else EuthopiarColors.TextWhite72
-                                    ),
+                                    text = "Cloud · limited seek",
+                                    style = PlayerTokens.PillText.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                    color = Color(0xFFFFCC80),
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
-                        } else {
+                            SourceItemRow(
+                                server = server,
+                                isSelected = isSelected,
+                                onClick = { onSelectServer(server) },
+                                onDownload = onDownloadServer?.let { download -> { download(server) } }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // STILL SEARCHING Footer
+            item(key = "searching_footer", contentType = "searching_footer") {
+                AnimatedVisibility(
+                    visible = isSearching,
+                    enter = fadeIn(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else 150)),
+                    exit = if (reduceMotion) {
+                        fadeOut(tween(PlayerTokens.ReduceMotionFadeOutMs))
+                    } else {
+                        fadeOut(tween(PlayerTokens.SourcesFooterFadeMs)) +
+                            androidx.compose.animation.shrinkVertically(tween(PlayerTokens.SourcesFooterCollapseMs, easing = PlayerTokens.EaseIn))
+                    }
+                ) {
+                    SearchingFooter(count = servers.size)
+                }
+            }
+        }
+    }
+}
+
+private data class SourcesDropdownItem<T>(
+    val value: T,
+    val label: String,
+    val count: Int
+)
+
+@Composable
+private fun <T> SourcesFilterDropdown(
+    label: String,
+    isActive: Boolean,
+    items: List<SourcesDropdownItem<T>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    alignEnd: Boolean,
+    footerHint: String? = null,
+    modifier: Modifier = Modifier
+) {
+    var isExpanded by remember { mutableStateOf(false) }
+    var keepPopupMounted by remember { mutableStateOf(false) }
+    var popupRevealed by remember { mutableStateOf(false) }
+    val reduceMotion = LocalReduceMotion.current
+
+    LaunchedEffect(isExpanded) {
+        if (isExpanded) {
+            keepPopupMounted = true
+            popupRevealed = true
+        } else {
+            popupRevealed = false
+            if (keepPopupMounted) {
+                kotlinx.coroutines.delay(if (reduceMotion) 100L else Motion.DurationPopoverExit.toLong())
+                keepPopupMounted = false
+            }
+        }
+    }
+
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationPopoverEnter, easing = Motion.EaseOutQuint),
+        label = "filterChevronAngle"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = when {
+            isActive -> Color.White
+            isExpanded -> EuthopiarColors.SurfacePressed
+            else -> EuthopiarColors.SurfaceSubtle
+        },
+        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationFast, easing = Motion.EaseOutQuint),
+        label = "filterBgColor"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isActive) Color.White else EuthopiarColors.HairlineBorder,
+        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationFast, easing = Motion.EaseOutQuint),
+        label = "filterBorderColor"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isActive) PlayerTokens.LabelDark else EuthopiarColors.TextWhite82,
+        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationFast, easing = Motion.EaseOutQuint),
+        label = "filterTextColor"
+    )
+    val chevronColor by animateColorAsState(
+        targetValue = if (isActive) PlayerTokens.LabelDark else EuthopiarColors.TextWhite54,
+        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationFast, easing = Motion.EaseOutQuint),
+        label = "filterChevronColor"
+    )
+
+    Box(modifier = modifier.wrapContentSize()) {
+        Box(
+            modifier = Modifier
+                .wrapContentWidth()
+                .heightIn(min = Dimens.minTouchTarget)
+                .playerPressable(
+                    isWhiteElement = isActive,
+                    role = Role.DropdownList,
+                    onClickLabel = label,
+                    onClick = { isExpanded = !isExpanded }
+                ),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Row(
+                modifier = Modifier
+                    .wrapContentWidth()
+                    .height(32.dp)
+                    .clip(PlayerTokens.RadiusSmall)
+                    .background(bgColor)
+                    .border(HairlineWidth, borderColor, PlayerTokens.RadiusSmall)
+                    .tvFocusable(shape = PlayerTokens.RadiusSmall)
+                    .padding(horizontal = Dimens.spacing8),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+            ) {
+                Text(
+                    text = label,
+                    style = PlayerTokens.PillText.tabularNumbers(),
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = chevronColor,
+                    modifier = Modifier
+                        .size(Dimens.iconS)
+                        .graphicsLayer { rotationZ = chevronAngle }
+                )
+            }
+        }
+
+        if (keepPopupMounted) {
+            val density = LocalDensity.current
+            Popup(
+                alignment = if (alignEnd) Alignment.TopEnd else Alignment.TopStart,
+                offset = IntOffset(0, with(density) { 44.dp.roundToPx() }),
+                onDismissRequest = { isExpanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .originPopoverReveal(
+                            visible = popupRevealed,
+                            pivotFractionX = if (alignEnd) 1f else 0f,
+                            pivotFractionY = 0f
+                        )
+                        .widthIn(min = 176.dp, max = 240.dp)
+                        .heightIn(max = 264.dp)
+                        .sheetGlass(PlayerTokens.RadiusMedium)
+                        .padding(Dimens.spacing4)
+                ) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(Dimens.spacing2)
+                    ) {
+                        items.forEach { item ->
+                            val isSelected = item.value == selectedValue
+                            val isZero = item.count == 0 && !isSelected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = Dimens.minTouchTarget)
+                                    .clip(PlayerTokens.RadiusSmall)
+                                    .background(if (isSelected) EuthopiarColors.SurfacePressed else Color.Transparent)
+                                    .tvFocusable(shape = PlayerTokens.RadiusSmall)
+                                    .playerPressable(
+                                        role = Role.Button,
+                                        onClickLabel = "${item.label} (${item.count})"
+                                    ) {
+                                        onSelect(item.value)
+                                        isExpanded = false
+                                    }
+                                    .padding(horizontal = Dimens.spacing12),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = item.label,
+                                    color = if (isZero) EuthopiarColors.TextWhite38 else Color.White,
+                                    style = PlayerTokens.RowTitle.copy(fontSize = 13.sp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                                ) {
+                                    Text(
+                                        text = "${item.count}",
+                                        style = PlayerTokens.RowMeta.copy(fontSize = 12.sp).tabularNumbers(),
+                                        color = if (isZero) EuthopiarColors.TextWhite38 else EuthopiarColors.TextWhite54,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(Dimens.iconS)
+                                                .clip(PlayerTokens.RadiusCircle)
+                                                .background(Color.White),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = "Selected",
+                                                tint = PlayerTokens.LabelDark,
+                                                modifier = Modifier.size(Dimens.iconXS)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!footerHint.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(Dimens.spacing2))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = Dimens.spacing8)
+                                    .height(HairlineWidth)
+                                    .background(EuthopiarColors.HairlineDivider)
+                            )
                             Text(
-                                text = line1,
-                                style = TextStyle(
-                                    fontFamily = AppFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    fontFeatureSettings = "tnum",
-                                    color = if (isSelected) PlayerTokens.LabelDark else Color.White
-                                ),
-                                maxLines = 1,
-                                softWrap = false
+                                text = footerHint,
+                                style = PlayerTokens.RowMeta.copy(fontSize = 11.sp),
+                                color = EuthopiarColors.TextWhite54,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8)
                             )
                         }
                     }

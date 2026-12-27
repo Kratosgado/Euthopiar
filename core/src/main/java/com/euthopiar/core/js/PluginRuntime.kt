@@ -483,7 +483,30 @@ object PluginRuntime {
                     val cleanIsAdaptive = obj.boolean("isAdaptive") ?: obj.boolean("is_adaptive") ?: obj.boolean("adaptive")
                     val cleanHdrType = (obj.string("hdrType") ?: obj.string("hdr_type") ?: obj.string("hdr"))?.trim()?.takeIf { it.isNotBlank() }
                     val cleanCodec = (obj.string("codec") ?: obj.string("videoCodec") ?: obj.string("video_codec"))?.trim()?.takeIf { it.isNotBlank() }
-                    val cleanAudioFormat = (obj.string("audioFormat") ?: obj.string("audio_format") ?: obj.string("audio"))?.trim()?.takeIf { it.isNotBlank() }
+                    val audioObj = obj["audio"] as? JsonObject
+                    val cleanAudioFormat = (obj.string("audioFormat") ?: obj.string("audio_format") ?: if (audioObj == null) obj.string("audio") else null)?.trim()?.takeIf { it.isNotBlank() }
+                    val parsedIsSequential = obj.boolean("isSequential") ?: obj.boolean("is_sequential") ?: false
+                    val audioIsMulti = audioObj?.boolean("isMulti") ?: audioObj?.boolean("is_multi")
+                    val audioPrimary = audioObj?.string("primary")?.trim()?.takeIf { it.isNotBlank() }
+                    val audioTag = (audioObj?.string("tag") ?: audioObj?.string("code"))?.trim()?.takeIf { it.isNotBlank() }
+                    val audioBadge = audioObj?.string("badge")?.trim()?.takeIf { it.isNotBlank() }
+                    val structuredAudioLangs = buildList {
+                        (audioObj?.get("languages") as? JsonArray)?.forEach { elem ->
+                            (elem as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                        audioObj?.string("code")?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        audioTag?.let { add(it) }
+                        audioPrimary?.let { add(it) }
+                        audioBadge?.let { b ->
+                            com.euthopiar.core.streams.AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(b).forEach { add(it) }
+                        }
+                    }.mapNotNull { token ->
+                        com.euthopiar.core.streams.AudioLanguageDiscovery.normalizeLanguageCode(token)
+                    }.distinct().takeIf { it.isNotEmpty() }
+                    val resolvedLanguage = language?.trim()?.takeIf { it.isNotBlank() }
+                        ?: audioBadge
+                        ?: audioPrimary
+                        ?: audioTag
                     val cleanSourceType = (obj.string("sourceType") ?: obj.string("source_type") ?: obj.string("releaseType"))?.trim()?.takeIf { it.isNotBlank() }
                     val cleanTags = (obj["tags"] as? JsonArray)?.mapNotNull { tElem ->
                         (tElem as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
@@ -558,7 +581,7 @@ object PluginRuntime {
                         url = finalUrl,
                         quality = finalQuality,
                         size = size?.trim(),
-                        language = language?.trim(),
+                        language = resolvedLanguage,
                         provider = provider,
                         type = type?.trim(),
                         seeders = seeders,
@@ -581,7 +604,13 @@ object PluginRuntime {
                         codec = cleanCodec,
                         audioFormat = cleanAudioFormat,
                         sourceType = cleanSourceType,
-                        tags = cleanTags
+                        tags = cleanTags,
+                        isSequential = parsedIsSequential,
+                        audioLanguages = structuredAudioLangs,
+                        isMultiAudio = audioIsMulti,
+                        audioPrimary = audioPrimary,
+                        audioTag = audioTag,
+                        audioBadge = audioBadge
                     )
                 } catch (e: Exception) {
                     android.util.Log.w("PluginRuntime", "Skipping malformed stream item from $scraperId: ${e.message}")

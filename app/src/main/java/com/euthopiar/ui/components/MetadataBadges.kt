@@ -157,11 +157,18 @@ fun ReleaseStatusBadge(
 
     val context = LocalContext.current
     val isCinemas = status == ReleaseStatus.IN_CINEMAS
+    val cardScale = LocalCardScaleMode.current
+    val isCompactCard = cardScale == com.euthopiar.data.preferences.CardScaleMode.COMPACT
     val pillShape = CircleShape
+    val badgePadH = if (isCompactCard) 6.dp else if (cardScale == com.euthopiar.data.preferences.CardScaleMode.BALANCED) 7.dp else Dimens.spacing8
+    val badgePadV = if (isCompactCard) 2.5.dp else 3.dp
+    val badgeTextSp = if (isCompactCard) 9.5.sp else if (cardScale == com.euthopiar.data.preferences.CardScaleMode.BALANCED) 10.sp else 10.5.sp
+    val dotSize = if (isCompactCard) 5.dp else 5.5.dp
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
     val isLiquidGlass = com.euthopiar.ui.theme.LocalGlassStyle.current == com.euthopiar.data.preferences.GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val isUsingHaze = uiBlurEnabled && !isLowEnd && hazeState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val fallbackScrim = EuthopiarGlassTokens.fallbackFill(isAmoled)
     val glassFill = EuthopiarGlassTokens.chromeFill(isAmoled)
@@ -193,6 +200,9 @@ fun ReleaseStatusBadge(
                         )
                     }
                     noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.NoiseFactor
+                    inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                    )
                     fallbackTint = HazeTint(fallbackScrim)
                 }
             } else {
@@ -215,7 +225,7 @@ fun ReleaseStatusBadge(
                 )
             }
         )
-        .padding(horizontal = Dimens.spacing8, vertical = Dimens.spacing4)
+        .padding(horizontal = badgePadH, vertical = badgePadV)
 
     Box(
         modifier = surfaceModifier,
@@ -223,20 +233,20 @@ fun ReleaseStatusBadge(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+            horizontalArrangement = Arrangement.spacedBy(if (isCompactCard) 3.5.dp else Dimens.spacing4)
         ) {
             if (isCinemas) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(dotSize)
                         .clip(CircleShape)
                         .background(EuthopiarColors.Error)
                 )
                 Text(
-                    text = "In Cinemas",
+                    text = androidx.compose.ui.res.stringResource(com.euthopiar.R.string.badge_in_cinemas),
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontSize = 11.sp,
+                        fontSize = badgeTextSp,
                         fontWeight = FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),
@@ -250,13 +260,17 @@ fun ReleaseStatusBadge(
                     imageVector = LucideIcons.Clock,
                     contentDescription = null,
                     tint = EuthopiarColors.TextWhite88,
-                    modifier = Modifier.size(Dimens.iconXS)
+                    modifier = Modifier.size(if (isCompactCard) 10.dp else Dimens.iconXS)
                 )
                 Text(
-                    text = if (formattedDate == "Soon") "Coming Soon" else formattedDate,
+                    text = if (formattedDate == "Soon") {
+                        androidx.compose.ui.res.stringResource(com.euthopiar.R.string.badge_coming_soon)
+                    } else {
+                        formattedDate
+                    },
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontSize = 11.sp,
+                        fontSize = badgeTextSp,
                         fontWeight = FontWeight.SemiBold,
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false)

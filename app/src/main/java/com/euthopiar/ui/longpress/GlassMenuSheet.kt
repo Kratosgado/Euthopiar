@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +57,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.addOutline
@@ -90,7 +92,9 @@ import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.EuthopiarSlideUpTokens
 import com.euthopiar.ui.theme.GoldAccent
+import com.euthopiar.ui.theme.LiquidDropletPhysics
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.LocalWindowDimensions
@@ -126,6 +130,7 @@ fun GlassMenuSheet(
     val reduceMotion = LocalReduceMotion.current
     val openAnim = remember { Animatable(0f) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var rawDragAccumulator by remember { mutableFloatStateOf(0f) }
     var isDismissing by remember { mutableStateOf(false) }
 
     val posterTint = rememberPosterTint(
@@ -133,6 +138,16 @@ fun GlassMenuSheet(
         imageUrl = item.posterUrl ?: item.backdropUrl,
         fallbackColor = Color.White
     )
+
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val windowDimensions = LocalWindowDimensions.current
+    val screenHeight = configuration.screenHeightDp.dp
+
+    val dismissDistancePx = with(density) { EuthopiarSlideUpTokens.DismissDragDistanceDp.toPx() }
+    val dismissVelocityPx = with(density) { EuthopiarSlideUpTokens.DismissVelocityDpPerSec.toPx() }
+    val maxUpwardPullPx = with(density) { EuthopiarSlideUpTokens.MaxUpwardRubberBandDp.toPx() }
+    val dismissSlideDistancePx = with(density) { 420.dp.toPx() }
 
     LaunchedEffect(Unit) {
         if (reduceMotion) {
@@ -145,30 +160,38 @@ fun GlassMenuSheet(
         }
     }
 
-    val dismissWithAnim: () -> Unit = {
+    val dismissWithAnim: (Float) -> Unit = { velocityPxPerSec ->
         if (!isDismissing) {
             isDismissing = true
             coroutineScope.launch {
                 if (!reduceMotion) {
-                    openAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = Motion.DurationExit, easing = Motion.DrawerCurve)
-                    )
+                    val activeDrag = dragOffsetY.coerceAtLeast(0f)
+                    val startProgress = (openAnim.value - (activeDrag / dismissSlideDistancePx)).coerceIn(0f, 1f)
+                    dragOffsetY = 0f
+                    openAnim.snapTo(startProgress)
+                    val normalizedVelocity = (-velocityPxPerSec / dismissSlideDistancePx).coerceAtMost(0f)
+                    if (velocityPxPerSec > dismissVelocityPx) {
+                        openAnim.animateTo(
+                            targetValue = 0f,
+                            initialVelocity = normalizedVelocity,
+                            animationSpec = EuthopiarSlideUpTokens.FlickDismissSpring
+                        )
+                    } else {
+                        openAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = Motion.DurationExit, easing = Motion.DrawerCurve)
+                        )
+                    }
                 }
                 onDismiss()
             }
         }
     }
 
-    BackHandler { dismissWithAnim() }
+    BackHandler(enabled = !isDismissing) { dismissWithAnim(0f) }
 
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
-    val windowDimensions = LocalWindowDimensions.current
-    val screenHeight = configuration.screenHeightDp.dp
-
-    val rowCount = if (actions.onAddToPlaylist != null) 6 else 5
-    val menuHeight = (rowCount * 48 + 10).dp
+    val stackedRows = if (actions.onAddToPlaylist != null) 3 else 2
+    val menuHeight = (64 + stackedRows * 48 + 4).dp
     val menuBottomMargin = 18.dp
     val gapBetweenPosterAndMenu = if (windowDimensions.isCompactHeight) 12.dp else 18.dp
     val minTopStatusMargin = if (windowDimensions.isCompactHeight) 16.dp else 36.dp
@@ -189,20 +212,33 @@ fun GlassMenuSheet(
             .fillMaxSize()
             .draggable(
                 state = rememberDraggableState { delta ->
-                    dragOffsetY = if (dragOffsetY + delta < 0f) {
-                        // Gentle upward rubber-band resistance instead of a hard brick wall
-                        (dragOffsetY + delta * 0.18f).coerceAtLeast(-28f)
+                    if (isDismissing) return@rememberDraggableState
+                    rawDragAccumulator += delta
+                    dragOffsetY = if (rawDragAccumulator >= 0f) {
+                        rawDragAccumulator
                     } else {
-                        (dragOffsetY + delta).coerceAtLeast(-28f)
+                        LiquidDropletPhysics.rubberBand(rawDragAccumulator, maxUpwardPullPx)
                     }
                 },
                 orientation = Orientation.Vertical,
+                onDragStarted = {
+                    if (!isDismissing) {
+                        rawDragAccumulator = dragOffsetY
+                    }
+                },
                 onDragStopped = { velocity ->
-                    if (dragOffsetY > 130f || (dragOffsetY > 40f && velocity > 950f)) {
-                        dismissWithAnim()
+                    if (isDismissing) return@draggable
+                    val currentDrag = dragOffsetY
+                    rawDragAccumulator = 0f
+                    val projected = currentDrag + velocity * EuthopiarSlideUpTokens.MomentumProjectionSeconds
+                    val shouldDismiss = currentDrag > 0f && (
+                        projected > dismissDistancePx || velocity > dismissVelocityPx
+                    )
+                    if (shouldDismiss) {
+                        dismissWithAnim(velocity.coerceAtLeast(0f))
                     } else {
                         coroutineScope.launch {
-                            Animatable(dragOffsetY).animateTo(
+                            Animatable(currentDrag).animateTo(
                                 targetValue = 0f,
                                 animationSpec = spring(
                                     dampingRatio = Spring.DampingRatioNoBouncy,
@@ -218,7 +254,7 @@ fun GlassMenuSheet(
             )
     ) {
         SharedScrim(
-            onDismiss = dismissWithAnim,
+            onDismiss = { dismissWithAnim(0f) },
             scrimAlpha = 0.74f,
             progress = animProgress,
             hazeState = hazeState
@@ -404,6 +440,7 @@ fun GlassMenuSheet(
                     .fillMaxWidth()
                     .graphicsLayer {
                         clip = false
+                        // Keep default Auto compositing here so glassElevationShadow is never clipped during spring scale
                         scaleX = menuScale
                         scaleY = menuScale
                         transformOrigin = TransformOrigin(0.5f, 0f)
@@ -426,30 +463,66 @@ fun GlassMenuSheet(
                     else -> "${item.progressPercent}%"
                 }
 
-                // Row 1: Primary Play / Resume action with crisp hierarchy
-                GlassMenuRow(
-                    label = playLabel,
-                    trailingBadge = resumeTag,
-                    icon = LucideIcons.Play,
-                    isEmphasized = true,
-                    onClick = {
-                        try { haptic.performHapticFeedback(HapticFeedbackType.Confirm) } catch (_: Throwable) {}
-                        dismissWithAnim()
-                        if (isResume) actions.onResume() else actions.onPlay()
-                    }
-                )
-
-                HorizontalDivider(color = EuthopiarGlassTokens.HairlineDivider, thickness = EuthopiarGlassTokens.HairlineWidth)
-
-                // Row 2: Watchlist toggle with animated icon (keeps menu open)
-                GlassMenuWatchlistRow(
-                    inWatchlist = isInWatchlist,
-                    onClick = {
-                        try { haptic.performHapticFeedback(HapticFeedbackType.Confirm) } catch (_: Throwable) {}
-                        isInWatchlist = !isInWatchlist
-                        actions.onToggleWatchlist()
-                    }
-                )
+                // Compact 3-tile quick-action strip (Play/Resume · Watchlist · Share)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassMenuQuickTile(
+                        label = playLabel,
+                        subLabel = resumeTag,
+                        icon = LucideIcons.Play,
+                        isEmphasized = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            try { haptic.performHapticFeedback(HapticFeedbackType.Confirm) } catch (_: Throwable) {}
+                            dismissWithAnim(0f)
+                            if (isResume) actions.onResume() else actions.onPlay()
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(EuthopiarGlassTokens.HairlineWidth)
+                            .height(34.dp)
+                            .background(EuthopiarGlassTokens.HairlineDivider)
+                    )
+                    GlassMenuQuickTile(
+                        label = if (isInWatchlist) "Saved" else "Save",
+                        icon = null,
+                        customIcon = {
+                            WatchlistIcon(
+                                inWatchlist = isInWatchlist,
+                                tint = if (isInWatchlist) GoldAccent else LongPressPrimaryText.copy(alpha = 0.90f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        },
+                        tint = if (isInWatchlist) Color.White else LongPressPrimaryText,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            try { haptic.performHapticFeedback(HapticFeedbackType.Confirm) } catch (_: Throwable) {}
+                            isInWatchlist = !isInWatchlist
+                            actions.onToggleWatchlist()
+                        }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(EuthopiarGlassTokens.HairlineWidth)
+                            .height(34.dp)
+                            .background(EuthopiarGlassTokens.HairlineDivider)
+                    )
+                    GlassMenuQuickTile(
+                        label = "Share",
+                        icon = Icons.Outlined.Share,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                            dismissWithAnim(0f)
+                            actions.onShare()
+                        }
+                    )
+                }
 
                 HorizontalDivider(color = EuthopiarGlassTokens.HairlineDivider, thickness = EuthopiarGlassTokens.HairlineWidth)
 
@@ -459,7 +532,7 @@ fun GlassMenuSheet(
                         icon = Icons.AutoMirrored.Outlined.PlaylistAdd,
                         onClick = {
                             try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                            dismissWithAnim()
+                            dismissWithAnim(0f)
                             actions.onAddToPlaylist.invoke()
                         }
                     )
@@ -467,23 +540,11 @@ fun GlassMenuSheet(
                 }
 
                 GlassMenuRow(
-                    label = "Share",
-                    icon = Icons.Outlined.Share,
-                    onClick = {
-                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                        dismissWithAnim()
-                        actions.onShare()
-                    }
-                )
-
-                HorizontalDivider(color = EuthopiarGlassTokens.HairlineDivider, thickness = EuthopiarGlassTokens.HairlineWidth)
-
-                GlassMenuRow(
                     label = "View details",
                     icon = Icons.Outlined.Info,
                     onClick = {
                         try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                        dismissWithAnim()
+                        dismissWithAnim(0f)
                         actions.onOpenDetails()
                     }
                 )
@@ -496,11 +557,91 @@ fun GlassMenuSheet(
                     tint = LongPressDestructive,
                     onClick = {
                         try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Throwable) {}
-                        dismissWithAnim()
+                        dismissWithAnim(0f)
                         actions.onNotInterested()
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun GlassMenuQuickTile(
+    label: String,
+    icon: ImageVector?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subLabel: String? = null,
+    customIcon: (@Composable () -> Unit)? = null,
+    tint: Color = LongPressPrimaryText,
+    isEmphasized: Boolean = false
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (isPressed) 0.12f else 0f,
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 100),
+        label = "glassQuickTileBg"
+    )
+    val tileScale by animateFloatAsState(
+        targetValue = if (isPressed && !reduceMotion) 0.94f else 1f,
+        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
+        label = "glassQuickTileScale"
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(Color.White.copy(alpha = pressAlpha))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = if (!subLabel.isNullOrBlank()) "$label, $subLabel" else label,
+                onClick = onClick
+            )
+            .graphicsLayer {
+                scaleX = tileScale
+                scaleY = tileScale
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (subLabel != null) 2.dp else 5.dp, Alignment.CenterVertically)
+    ) {
+        if (customIcon != null) {
+            customIcon()
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isEmphasized) Color.White else tint.copy(alpha = 0.90f),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = TextStyle(
+                fontFamily = AppFontFamily,
+                fontSize = 11.5.sp,
+                fontWeight = if (isEmphasized) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isEmphasized) Color.White else tint
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!subLabel.isNullOrBlank()) {
+            Text(
+                text = subLabel,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = EuthopiarColors.TextWhite72
+                ).tabularNumbers(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -591,72 +732,6 @@ private fun GlassMenuRow(
             imageVector = icon,
             contentDescription = null,
             tint = if (isEmphasized) tint else tint.copy(alpha = 0.88f),
-            modifier = Modifier.size(19.dp)
-        )
-    }
-}
-
-@Composable
-private fun GlassMenuWatchlistRow(
-    inWatchlist: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val reduceMotion = LocalReduceMotion.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val pressAlpha by animateFloatAsState(
-        targetValue = if (isPressed) 0.11f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 100),
-        label = "glassMenuWatchlistBg"
-    )
-    val rowScale by animateFloatAsState(
-        targetValue = if (isPressed && !reduceMotion) 0.985f else 1f,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
-        label = "glassMenuWatchlistScale"
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (inWatchlist) GoldAccent else LongPressPrimaryText.copy(alpha = 0.88f),
-        animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationFast),
-        label = "glassMenuWatchlistTint"
-    )
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .background(Color.White.copy(alpha = pressAlpha))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                role = Role.Button,
-                onClickLabel = if (inWatchlist) "Remove from watchlist" else "Add to watchlist",
-                onClick = onClick
-            )
-            .graphicsLayer {
-                scaleX = rowScale
-                scaleY = rowScale
-            }
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = if (inWatchlist) "In watchlist" else "Add to watchlist",
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = if (inWatchlist) Color.White else LongPressPrimaryText
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        Spacer(modifier = Modifier.width(Dimens.spacing12))
-        WatchlistIcon(
-            inWatchlist = inWatchlist,
-            tint = iconTint,
             modifier = Modifier.size(19.dp)
         )
     }

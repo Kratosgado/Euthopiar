@@ -73,11 +73,12 @@ class TrackerSyncOverlapTest {
     fun testWatchlistTombstoneBlocksResurrectionAndRequestsRemoteRemoval() {
         val tombstone = makeWatchlist(isDeleted = true, clientUpdatedAtMs = 1_000_000L)
 
-        // Missing or older remote timestamp must stay deleted and request removal from MDBList
+        // Missing remote timestamp must stay deleted locally WITHOUT blindly deleting remote data
         assertEquals(
-            TrackerReconciliationPolicy.WatchlistPullAction.SKIP_LOCAL_TOMBSTONE_AND_REMOVE_REMOTE,
+            TrackerReconciliationPolicy.WatchlistPullAction.KEEP_LOCAL,
             TrackerReconciliationPolicy.decideWatchlistPull(tombstone, null)
         )
+        // Known older remote timestamp stays deleted and requests removal from Trakt/Simkl
         assertEquals(
             TrackerReconciliationPolicy.WatchlistPullAction.SKIP_LOCAL_TOMBSTONE_AND_REMOVE_REMOTE,
             TrackerReconciliationPolicy.decideWatchlistPull(tombstone, 999_000L)
@@ -154,11 +155,23 @@ class TrackerSyncOverlapTest {
             )
         )
 
+        // Within 5s clock skew guard stays dismissed
+        assertEquals(
+            TrackerReconciliationPolicy.PlaybackPullAction.SKIP_LOCAL_DELETED_OR_DISMISSED,
+            TrackerReconciliationPolicy.decidePlaybackPull(
+                localRowsForMedia = listOf(dismissedRow),
+                remoteEventTsMs = 1_504_999L,
+                remoteIsCompleted = false,
+                isSyntheticPlaceholder = false
+            )
+        )
+
+        // Strictly newer remote pause (> +5s) resumes
         assertEquals(
             TrackerReconciliationPolicy.PlaybackPullAction.APPLY_REMOTE,
             TrackerReconciliationPolicy.decidePlaybackPull(
                 localRowsForMedia = listOf(dismissedRow),
-                remoteEventTsMs = 1_500_001L,
+                remoteEventTsMs = 1_505_001L,
                 remoteIsCompleted = false,
                 isSyntheticPlaceholder = false
             )

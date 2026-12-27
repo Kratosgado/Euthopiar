@@ -305,6 +305,7 @@ class DohDns(
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
+                .addInterceptor(VaultCallTelemetry.interceptor)
                 .build()
         }
 
@@ -356,6 +357,7 @@ class DohDns(
                 .followRedirects(true)
                 .followSslRedirects(true)
                 .retryOnConnectionFailure(true)
+                .addInterceptor(VaultCallTelemetry.interceptor)
                 .build()
         }
     }
@@ -370,12 +372,18 @@ private val TMDB_DETAIL_PATH_REGEX = Regex("""^/3/(movie|tv)/\d+$""")
 internal fun resolveMetadataCacheMaxAgeSeconds(host: String, path: String): Int? {
     val normalizedHost = host.lowercase(java.util.Locale.US)
     return when (normalizedHost) {
-        "catalog.nuvio.tv", "v3-cinemeta.strem.io", "thearcreactorguy.github.io" -> 21_600
+        "catalog.nuvio.tv" -> {
+            val p = path.lowercase(java.util.Locale.US)
+            if (p.contains("/meta/")) 86_400 else 21_600
+        }
+        "v3-cinemeta.strem.io", "thearcreactorguy.github.io" -> 21_600
+        "v3.sg.media-imdb.com" -> 86_400
         "euthopiar-vault.sehgalvansh716.workers.dev", "api.themoviedb.org" -> {
             val p = path.lowercase(java.util.Locale.US)
             when {
                 p.endsWith("/external_ids") || p.contains("/find/") -> 2_592_000
-                p.endsWith("/images") -> 1_209_600
+                p.endsWith("/images") || p.contains("/person/") -> 1_209_600
+                p.endsWith("/recommendations") -> 86_400
                 p.contains("/season/") -> 259_200
                 p.contains("/search/") -> 43_200
                 p.contains("/trending/") -> 21_600

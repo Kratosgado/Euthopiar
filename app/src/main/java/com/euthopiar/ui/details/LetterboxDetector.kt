@@ -57,6 +57,22 @@ class LetterboxTracker {
     private var streak = 0
 
     fun onSample(bar: Float): Float? {
+        val stableBar = updateStreak(bar)
+        if (streak < STABLE_SAMPLES || stableBar <= 0f) return null
+        return LetterboxDetector.zoomFor(stableBar)
+    }
+
+    /**
+     * Resolves both letterboxed (`> 1f`) and full-frame (`1f`) clips once 3 matching samples land,
+     * allowing the ambient player to stay hidden behind the backdrop until framing is known.
+     */
+    fun resolveSample(bar: Float): Float? {
+        val stableBar = updateStreak(bar)
+        if (streak < PRE_REVEAL_STABLE_SAMPLES) return null
+        return LetterboxDetector.zoomFor(stableBar)
+    }
+
+    private fun updateStreak(bar: Float): Float {
         val current = streakBar
         val stableBar = if (current != null && abs(bar - current) <= STABLE_TOLERANCE) {
             streak++
@@ -66,12 +82,40 @@ class LetterboxTracker {
             bar
         }
         streakBar = stableBar
-        if (streak < STABLE_SAMPLES || stableBar <= 0f) return null
-        return LetterboxDetector.zoomFor(stableBar)
+        return stableBar
     }
 
     private companion object {
         const val STABLE_SAMPLES = 4
+        const val PRE_REVEAL_STABLE_SAMPLES = 3
         const val STABLE_TOLERANCE = 0.015f
+    }
+}
+
+object TrailerLetterboxCache {
+    private const val MAX_ENTRIES = 64
+    private val map = object : LinkedHashMap<String, Float>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Float>?): Boolean =
+            size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(trailerUrl: String): Float? = trailerUrl.takeIf { it.isNotBlank() }?.let { map[it] }
+
+    @Synchronized
+    fun put(trailerUrl: String, zoom: Float) {
+        if (trailerUrl.isBlank() || zoom < 1f || zoom.isNaN() || zoom.isInfinite()) return
+        map[trailerUrl] = zoom
+    }
+
+    @Synchronized
+    fun remove(trailerUrl: String) {
+        if (trailerUrl.isBlank()) return
+        map.remove(trailerUrl)
+    }
+
+    @Synchronized
+    fun clear() {
+        map.clear()
     }
 }

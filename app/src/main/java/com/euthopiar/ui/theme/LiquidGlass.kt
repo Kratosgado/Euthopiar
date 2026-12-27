@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.euthopiar.data.preferences.GlassStyle
+import dev.chrisbanes.haze.HazeInputScale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -62,6 +63,17 @@ import kotlin.math.ceil
  * Active user-selected glass material style (Frosted Glass vs Apple Liquid Glass).
  */
 val LocalGlassStyle = staticCompositionLocalOf { GlassStyle.LIQUID }
+
+/**
+ * When true, skips live AGSL refraction shaders and uses ultra-light 0.25x Haze blur
+ * for maximum battery life and smooth scrolling on mid-range devices.
+ */
+val LocalGlassPerformanceMode = staticCompositionLocalOf { false }
+
+/**
+ * Opt-in tintless progressive scroll-edge blur in top headers (feathers gently into content).
+ */
+val LocalProgressiveTopBlur = staticCompositionLocalOf { false }
 
 /**
  * Pure LIFO source registry ensuring the most recently attached active screen owns backdrop
@@ -336,6 +348,7 @@ private const val LIQUID_REFRACTION_AGSL = """
     uniform float innerRimBleed;
     uniform float2 rippleCenter;
     uniform float rippleProgress;
+    uniform float renderScale;
 
     $ROUNDED_RECT_SDF_AGSL
 
@@ -345,7 +358,7 @@ private const val LIQUID_REFRACTION_AGSL = """
             float2 clamped = max(cornerCoord, float2(0.0001));
             return sign(coord) * normalize(clamped);
         }
-        float blendBand = max(radius * 0.45, 6.0);
+        float blendBand = max(radius * 0.45, 6.0 * renderScale);
         float gradX = smoothstep(-blendBand, blendBand, cornerCoord.x - cornerCoord.y);
         float2 s = float2(coord.x >= 0.0 ? 1.0 : -1.0, coord.y >= 0.0 ? 1.0 : -1.0);
         return normalize(max(float2(0.0001), float2(gradX, 1.0 - gradX))) * s;
@@ -391,7 +404,7 @@ private const val LIQUID_REFRACTION_AGSL = """
         float2 lensCenterPx = lensCenter * safeSize;
         float2 deltaLens = localPos - lensCenterPx;
         float stretchX = 1.0 + clamp(abs(lensVelocity), 0.0, 1.0) * 0.48;
-        float lensRadius = max(minHalf * 1.65, 24.0);
+        float lensRadius = max(minHalf * 1.65, 24.0 * renderScale);
         float2 scaledDelta = float2(deltaLens.x / stretchX, deltaLens.y);
         float lensDistSq = dot(scaledDelta, scaledDelta) / (lensRadius * lensRadius);
         float lensFalloff = exp(-lensDistSq * 1.85);
@@ -407,12 +420,12 @@ private const val LIQUID_REFRACTION_AGSL = """
             float rDist = length(rDelta);
             float maxR = max(safeSize.x, safeSize.y) * 0.72;
             float waveR = rippleProgress * maxR;
-            float bandW = max(minHalf * 0.42, 14.0);
+            float bandW = max(minHalf * 0.42, 14.0 * renderScale);
             float bandDelta = (rDist - waveR) / bandW;
             float ring = exp(-bandDelta * bandDelta);
             float fade = (1.0 - rippleProgress) * (1.0 - rippleProgress);
             float2 rDir = rDist > 0.5 ? (rDelta / rDist) : float2(0.0);
-            float pull = min(refractionAmount * 0.22, 5.5) * ring * fade;
+            float pull = min(refractionAmount * 0.22, 5.5 * renderScale) * ring * fade;
             rippleOffset = -rDir * pull * smoothstep(0.98, 0.22, pillBevelT);
             rippleCrest = ring * fade * 0.055;
         }
@@ -592,7 +605,8 @@ private object LiquidGlassApi33 {
         pressEnergy: Float,
         isHeaderBar: Boolean,
         rippleCenter: Offset = Offset(0.5f, 0.5f),
-        rippleProgress: Float = 0f
+        rippleProgress: Float = 0f,
+        renderScale: Float = 1f
     ): RenderEffect {
         refractionShader.setFloatUniform("size", widthPx, heightPx)
         refractionShader.setFloatUniform("offset", -paddingPx, -paddingPx)
@@ -616,6 +630,7 @@ private object LiquidGlassApi33 {
         refractionShader.setFloatUniform("innerRimBleed", EuthopiarLiquidGlassTokens.InnerRimColorBleed)
         refractionShader.setFloatUniform("rippleCenter", rippleCenter.x, rippleCenter.y)
         refractionShader.setFloatUniform("rippleProgress", rippleProgress)
+        refractionShader.setFloatUniform("renderScale", renderScale.coerceIn(0.25f, 1f))
 
         val vibrancy = getVibrancyEffect()
         val softenedBackdrop = if (preBlurPx >= 0.5f) {
@@ -650,7 +665,8 @@ private object LiquidGlassApi33 {
         isHeaderBar: Boolean,
         rippleCenter: Offset,
         rippleProgress: Float,
-        prismStrength: Float
+        prismStrength: Float,
+        backdropScale: Float = if (isHeaderBar) 0.33f else 0.50f
     ): Modifier = PaddedLiquidBackdropElement(
         controller = controller,
         shape = shape,
@@ -673,7 +689,8 @@ private object LiquidGlassApi33 {
         isHeaderBar = isHeaderBar,
         rippleCenter = rippleCenter,
         rippleProgress = rippleProgress,
-        prismStrength = prismStrength
+        prismStrength = prismStrength,
+        backdropScale = backdropScale
     )
 }
 
@@ -701,7 +718,8 @@ private data class PaddedLiquidBackdropElement(
     val headerRimColor: Color = EuthopiarHeaderLiquidTokens.RimColor,
     val rippleCenter: Offset = Offset(0.5f, 0.5f),
     val rippleProgress: Float = 0f,
-    val prismStrength: Float = EuthopiarLiquidGlassTokens.PrismaticCausticChrome
+    val prismStrength: Float = EuthopiarLiquidGlassTokens.PrismaticCausticChrome,
+    val backdropScale: Float = 0.50f
 ) : ModifierNodeElement<PaddedLiquidBackdropNode>() {
     override fun create(): PaddedLiquidBackdropNode = PaddedLiquidBackdropNode(
         controller = controller,
@@ -726,7 +744,8 @@ private data class PaddedLiquidBackdropElement(
         headerRimColor = headerRimColor,
         rippleCenter = rippleCenter,
         rippleProgress = rippleProgress,
-        prismStrength = prismStrength
+        prismStrength = prismStrength,
+        backdropScale = backdropScale
     )
 
     override fun update(node: PaddedLiquidBackdropNode) {
@@ -753,7 +772,8 @@ private data class PaddedLiquidBackdropElement(
             nextHeaderRimColor = headerRimColor,
             nextRippleCenter = rippleCenter,
             nextRippleProgress = rippleProgress,
-            nextPrismStrength = prismStrength
+            nextPrismStrength = prismStrength,
+            nextBackdropScale = backdropScale
         )
     }
 }
@@ -782,7 +802,8 @@ private class PaddedLiquidBackdropNode(
     private var headerRimColor: Color,
     private var rippleCenter: Offset,
     private var rippleProgress: Float,
-    private var prismStrength: Float
+    private var prismStrength: Float,
+    private var backdropScale: Float
 ) : Modifier.Node(), DrawModifierNode, GlobalPositionAwareModifierNode {
 
     private var selfCoords: LayoutCoordinates? = null
@@ -817,6 +838,7 @@ private class PaddedLiquidBackdropNode(
     private var lastRecordedPaddedH = -1
     private var lastRecordedBgFill = Color.Unspecified
     private var lastRecordedHasFrame = false
+    private var lastRecordedScale = -1f
 
     // Cached RenderEffect & BlurMaskFilter keys so steady-state scrolling allocates zero GPU pipeline objects
     private var cachedWidth = -1f
@@ -840,6 +862,7 @@ private class PaddedLiquidBackdropNode(
     private var cachedRippleY = -1f
     private var cachedRippleProgress = -1f
     private var cachedStrokeBlurPx = -1f
+    private var cachedScale = -1f
 
     // Cached highlight uniform keys
     private var cachedHlWidth = -1f
@@ -879,6 +902,7 @@ private class PaddedLiquidBackdropNode(
         cachedSheenW = -1f
         cachedOutline = null
         lastRecordedVersion = Long.MIN_VALUE
+        lastRecordedScale = -1f
     }
 
     override fun onAttach() {
@@ -950,7 +974,8 @@ private class PaddedLiquidBackdropNode(
         nextHeaderRimColor: Color,
         nextRippleCenter: Offset,
         nextRippleProgress: Float,
-        nextPrismStrength: Float
+        nextPrismStrength: Float,
+        nextBackdropScale: Float
     ) {
         if (controller !== nextController) {
             controller.unregisterObserver(this)
@@ -980,6 +1005,7 @@ private class PaddedLiquidBackdropNode(
         rippleCenter = nextRippleCenter
         rippleProgress = nextRippleProgress
         prismStrength = nextPrismStrength
+        backdropScale = nextBackdropScale
         updateHighlightPaintMask()
         invalidateDraw()
     }
@@ -1029,13 +1055,25 @@ private class PaddedLiquidBackdropNode(
             return
         }
 
-        val pad = ceil(paddingPx).toInt().coerceIn(1, 256)
+        // Downscale backdrop recording & AGSL refraction pass (0.5x = 4x fewer pixels, 0.33x = 9x for header bars)
+        // while keeping the perimeter specular highlight shader at 100% full resolution.
+        val s = backdropScale.coerceIn(0.25f, 1f)
+        val sw = w * s
+        val sh = h * s
+        val pad = ceil(paddingPx * s).toInt().coerceIn(1, 256)
         val padF = pad.toFloat()
 
         val nextHeaderFlag = if (isHeaderBar) 1f else 0f
         val cornerRadii = resolveCornerRadiiPx(shape, size, this, layoutDirection, cornerRadiusPx)
+        val scaledCorners = if (s >= 0.999f) cornerRadii else floatArrayOf(
+            cornerRadii[0] * s,
+            cornerRadii[1] * s,
+            cornerRadii[2] * s,
+            cornerRadii[3] * s
+        )
         if (cachedWidth != w ||
             cachedHeight != h ||
+            cachedScale != s ||
             cachedPad != padF ||
             cachedCornerTL != cornerRadii[0] ||
             cachedCornerTR != cornerRadii[1] ||
@@ -1057,6 +1095,7 @@ private class PaddedLiquidBackdropNode(
         ) {
             cachedWidth = w
             cachedHeight = h
+            cachedScale = s
             cachedPad = padF
             cachedCornerTL = cornerRadii[0]
             cachedCornerTR = cornerRadii[1]
@@ -1079,13 +1118,13 @@ private class PaddedLiquidBackdropNode(
             val effectRes = runCatching {
                 LiquidGlassApi33.buildLiquidBackdropRenderEffect(
                     refractionShader = refShader,
-                    widthPx = w,
-                    heightPx = h,
+                    widthPx = sw,
+                    heightPx = sh,
                     paddingPx = padF,
-                    cornerRadiiTlTrBrBl = cornerRadii,
-                    refractionHeightPx = refractionHeightPx,
-                    refractionAmountPx = refractionAmountPx,
-                    preBlurPx = preBlurPx,
+                    cornerRadiiTlTrBrBl = scaledCorners,
+                    refractionHeightPx = refractionHeightPx * s,
+                    refractionAmountPx = refractionAmountPx * s,
+                    preBlurPx = preBlurPx * s,
                     depthEffect = depthEffect,
                     chromaticAberration = chromaticAberration,
                     lensCenter = lensCenter,
@@ -1093,7 +1132,8 @@ private class PaddedLiquidBackdropNode(
                     pressEnergy = pressEnergy,
                     isHeaderBar = isHeaderBar,
                     rippleCenter = rippleCenter,
-                    rippleProgress = rippleProgress
+                    rippleProgress = rippleProgress,
+                    renderScale = s
                 ).asComposeRenderEffect()
             }
             if (effectRes.isFailure) {
@@ -1109,8 +1149,8 @@ private class PaddedLiquidBackdropNode(
         }
 
         val paddedSize = IntSize(
-            width = (ceil(w).toInt() + pad * 2).coerceIn(2, 4096),
-            height = (ceil(h).toInt() + pad * 2).coerceIn(2, 4096)
+            width = (ceil(sw).toInt() + pad * 2).coerceIn(2, 4096),
+            height = (ceil(sh).toInt() + pad * 2).coerceIn(2, 4096)
         )
 
         val bgCoords = controller.backdropCoordinates
@@ -1147,6 +1187,7 @@ private class PaddedLiquidBackdropNode(
             lastRecordedPaddedW != paddedSize.width ||
             lastRecordedPaddedH != paddedSize.height ||
             lastRecordedBgFill != backgroundFill ||
+            lastRecordedScale != s ||
             relMoved
 
         if (needsRecord) {
@@ -1155,6 +1196,7 @@ private class PaddedLiquidBackdropNode(
             lastRecordedPaddedW = paddedSize.width
             lastRecordedPaddedH = paddedSize.height
             lastRecordedBgFill = backgroundFill
+            lastRecordedScale = s
             lastRecordedRelX = if (canSampleSource) rel.x else Float.NaN
             lastRecordedRelY = if (canSampleSource) rel.y else Float.NaN
 
@@ -1163,9 +1205,13 @@ private class PaddedLiquidBackdropNode(
                 layer.record(size = paddedSize) {
                     drawRect(backgroundFill)
                     if (canSampleSource) {
-                        translate(left = padF - rel.x, top = padF - rel.y) {
+                        val invS = 1f / s
+                        drawContext.canvas.save()
+                        drawContext.canvas.scale(s, s)
+                        translate(left = padF * invS - rel.x, top = padF * invS - rel.y) {
                             drawLayer(controller.layer)
                         }
+                        drawContext.canvas.restore()
                     }
                 }
             } finally {
@@ -1174,9 +1220,13 @@ private class PaddedLiquidBackdropNode(
         }
 
         clipPath(clipPath) {
-            // 1. Live optically refracted + brightened background
-            translate(left = -padF, top = -padF) {
+            // 1. Live optically refracted + brightened background (upscaled back smoothly)
+            val invS = 1f / s
+            translate(left = -padF * invS, top = -padF * invS) {
+                drawContext.canvas.save()
+                drawContext.canvas.scale(invS, invS)
                 drawLayer(layer)
+                drawContext.canvas.restore()
             }
 
             // 2. Translucent crystal tint + bottom optical lip sheen (cached per geometry/tint; zero per-frame Brush allocs)
@@ -1349,10 +1399,12 @@ fun LiquidGlassBackdropLayer(
     val backdropController = backdropControllerOverride ?: LocalLiquidBackdropController.current
     val lightState = LocalLiquidLightState.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
+    val glassPerfMode = LocalGlassPerformanceMode.current
     val spec = remember(preset) { EuthopiarLiquidGlassTokens.specFor(preset) }
     val isHeaderBar = preset == LiquidGlassPreset.HEADER_BAR
 
     val canUseAgslLiquid = uiBlurEnabled &&
+        !glassPerfMode &&
         !isLowEnd &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         backdropController != null
@@ -1446,6 +1498,7 @@ fun LiquidGlassBackdropLayer(
                                 )
                             }
                             noiseFactor = EuthopiarLiquidGlassTokens.CrystalNoiseFactor
+                            inputScale = HazeInputScale.Fixed(EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode))
                             fallbackTint = HazeTint(fallbackColor)
                         }
                     } else {
@@ -1497,8 +1550,9 @@ fun Modifier.liquidGlassBackdrop(
     val backdropController = backdropControllerOverride ?: LocalLiquidBackdropController.current
     val lightState = LocalLiquidLightState.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
+    val glassPerfMode = LocalGlassPerformanceMode.current
 
-    if (!uiBlurEnabled || isLowEnd || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdropController == null) {
+    if (!uiBlurEnabled || glassPerfMode || isLowEnd || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backdropController == null) {
         return this
     }
 
@@ -1565,11 +1619,13 @@ fun Modifier.adaptiveGlassSurface(
     isAmoled: Boolean = LocalAmoledMode.current,
     variant: LiquidGlassVariant = LiquidGlassVariant.DARK_CRYSTAL,
     touchPointNormalized: Offset = Offset(0.5f, 0.5f),
-    pressState: LiquidPressState? = null
+    pressState: LiquidPressState? = null,
+    customFillColor: Color? = null
 ): Modifier {
     val glassStyle = LocalGlassStyle.current
     val context = LocalContext.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
+    val glassPerfMode = LocalGlassPerformanceMode.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
     val canBlur = uiBlurEnabled && !isLowEnd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
     val activePress = pressProgress.coerceIn(0f, 1f)
@@ -1593,6 +1649,7 @@ fun Modifier.adaptiveGlassSurface(
                             pressProgress = activePress
                         )
                         noiseFactor = EuthopiarLiquidGlassTokens.CrystalNoiseFactor
+                        inputScale = HazeInputScale.Fixed(EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode))
                         fallbackTint = HazeTint(fallbackColor)
                     }
                 } else {
@@ -1621,9 +1678,14 @@ fun Modifier.adaptiveGlassSurface(
                         LiquidGlassVariant.PROMINENT_LIGHT -> listOf(
                             HazeTint(Color.White.copy(alpha = 0.88f + 0.10f * activePress))
                         )
-                        LiquidGlassVariant.DARK_CRYSTAL -> EuthopiarGlassTokens.appleDarkTints(appleHazeMaterial, isAmoled)
+                        LiquidGlassVariant.DARK_CRYSTAL -> EuthopiarGlassTokens.appleDarkTints(
+                            material = appleHazeMaterial,
+                            isAmoled = isAmoled,
+                            customFill = customFillColor
+                        )
                     }
                     noiseFactor = EuthopiarGlassTokens.AppleFrostNoiseFactor
+                    inputScale = HazeInputScale.Fixed(EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode))
                     fallbackTint = HazeTint(fallbackColor)
                 }
             } else {

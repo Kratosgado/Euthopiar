@@ -112,6 +112,9 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     fun setSecondarySubtitleLanguage(v: String?) { viewModelScope.launch { prefs.setSecondarySubtitleLanguage(v) } }
     fun setShowOnlyPreferredSubtitles(v: Boolean) { viewModelScope.launch { prefs.setShowOnlyPreferredSubtitles(v) } }
 
+    private val _audioDecoderMode = MutableStateFlow(com.euthopiar.ui.player.AudioDecoderMode.AUTO)
+    val audioDecoderMode: StateFlow<com.euthopiar.ui.player.AudioDecoderMode> = _audioDecoderMode.asStateFlow()
+
     init {
         viewModelScope.launch { prefs.defaultQuality.collect { _defaultQuality.value = it } }
         viewModelScope.launch { prefs.askSourceBeforePlay.collect { _askSourceBeforePlay.value = it } }
@@ -135,6 +138,11 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
         viewModelScope.launch { prefs.hardwareAccelerationEnabled.collect { _hardwareAcceleration.value = it } }
         viewModelScope.launch { prefs.smartFailoverEnabled.collect { _smartFailover.value = it } }
         viewModelScope.launch { prefs.audioPassthroughEnabled.collect { _audioPassthrough.value = it } }
+        viewModelScope.launch {
+            prefs.audioDecoderMode.collect {
+                _audioDecoderMode.value = com.euthopiar.ui.player.AudioDecoderMode.fromPreference(it)
+            }
+        }
     }
 
     fun setDefaultQuality(quality: String) {
@@ -299,12 +307,85 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
         viewModelScope.launch { prefs.setAudioPassthroughEnabled(enabled) }
     }
 
+    fun setAudioDecoderMode(mode: com.euthopiar.ui.player.AudioDecoderMode) {
+        _audioDecoderMode.value = mode
+        viewModelScope.launch { prefs.setAudioDecoderMode(mode.prefValue) }
+    }
+
+    data class PlaybackSettingsSnapshot(
+        val defaultQuality: String,
+        val bufferSizeMb: Int,
+        val hardwareAcceleration: Boolean,
+        val smartFailover: Boolean,
+        val audioPassthrough: Boolean,
+        val audioDecoderMode: com.euthopiar.ui.player.AudioDecoderMode,
+        val preferredAudioLanguage: String,
+        val preferredSubtitleLanguage: String,
+        val seekInterval: Int,
+        val autoPlayNext: Boolean,
+        val autoSkipIntro: Boolean,
+        val skipIntroDuration: Int,
+        val skipOutroDuration: Int,
+        val countdownDuration: Int,
+        val captionStyle: CaptionStyleConfig,
+        val externalSubtitlesEnabled: Boolean
+    )
+
+    fun captureSnapshot(): PlaybackSettingsSnapshot = PlaybackSettingsSnapshot(
+        defaultQuality = _defaultQuality.value,
+        bufferSizeMb = _bufferSizeMb.value,
+        hardwareAcceleration = _hardwareAcceleration.value,
+        smartFailover = _smartFailover.value,
+        audioPassthrough = _audioPassthrough.value,
+        audioDecoderMode = _audioDecoderMode.value,
+        preferredAudioLanguage = preferredAudioLanguage.value,
+        preferredSubtitleLanguage = preferredSubtitleLanguage.value,
+        seekInterval = _seekInterval.value,
+        autoPlayNext = _autoPlayNext.value,
+        autoSkipIntro = _autoSkipIntro.value,
+        skipIntroDuration = _skipIntroDuration.value,
+        skipOutroDuration = _skipOutroDuration.value,
+        countdownDuration = _countdownDuration.value,
+        captionStyle = _captionStyle.value,
+        externalSubtitlesEnabled = _externalSubtitlesEnabled.value
+    )
+
+    fun restoreSnapshot(snapshot: PlaybackSettingsSnapshot) {
+        setDefaultQuality(snapshot.defaultQuality)
+        setBufferSizeMb(snapshot.bufferSizeMb)
+        setHardwareAcceleration(snapshot.hardwareAcceleration)
+        setSmartFailover(snapshot.smartFailover)
+        setAudioPassthrough(snapshot.audioPassthrough)
+        setAudioDecoderMode(snapshot.audioDecoderMode)
+        setPreferredAudioLanguage(snapshot.preferredAudioLanguage)
+        setPreferredSubtitleLanguage(snapshot.preferredSubtitleLanguage)
+        setSeekInterval(snapshot.seekInterval)
+        setAutoPlayNext(snapshot.autoPlayNext)
+        setAutoSkipIntro(snapshot.autoSkipIntro)
+        setSkipIntroDuration(snapshot.skipIntroDuration)
+        setSkipOutroDuration(snapshot.skipOutroDuration)
+        setCountdownDuration(snapshot.countdownDuration)
+        setSubtitleSize(snapshot.captionStyle.safeFontSizeSp)
+        setSubtitleColor(snapshot.captionStyle.color)
+        setCaptionFontStyle(snapshot.captionStyle.fontStyle)
+        setCaptionBold(snapshot.captionStyle.isBold)
+        setCaptionEdgeStyle(snapshot.captionStyle.edgeStyle)
+        setCaptionBackgroundStyle(snapshot.captionStyle.backgroundStyle)
+        setCaptionBackgroundOpacity(snapshot.captionStyle.safeBackgroundOpacityPercent)
+        setCaptionAnimationStyle(snapshot.captionStyle.animationStyle)
+        setCaptionVerticalPosition(snapshot.captionStyle.verticalPosition)
+        setCaptionHorizontalAlign(snapshot.captionStyle.horizontalAlign)
+        setCaptionVerticalOffsetPercent(snapshot.captionStyle.safeVerticalOffsetPercent)
+        setExternalSubtitlesEnabled(snapshot.externalSubtitlesEnabled)
+    }
+
     fun resetDefaults() {
         setDefaultQuality("Auto")
         setBufferSizeMb(50)
         setHardwareAcceleration(true)
         setSmartFailover(false)
         setAudioPassthrough(false)
+        setAudioDecoderMode(com.euthopiar.ui.player.AudioDecoderMode.AUTO)
         setSeekInterval(10)
         setAutoPlayNext(true)
         setAutoSkipIntro(false)

@@ -585,12 +585,14 @@ fun PlayerCenterCluster(
 
     val playSize = if (isPortrait) PlayerTokens.SizePlayPausePortrait else PlayerTokens.SizePlayPauseLandscape
     val sideSize = if (isPortrait) PlayerTokens.SizeSeekButtonPortrait else PlayerTokens.SizeSeekButtonLandscape
+    val episodeNavSize = if (isPortrait) PlayerTokens.SizeEpisodeNavPortrait else PlayerTokens.SizeEpisodeNavLandscape
     val hasEpisodeNav = !isLiveStream && (hasPreviousEpisode || hasNextEpisode)
     val gap = when {
-        isPortrait -> 24.dp
+        isPortrait -> 20.dp
         hasEpisodeNav -> 32.dp
         else -> 44.dp
     }
+    val epNavGap = if (isPortrait) 26.dp else 40.dp
 
     val scrubAlpha by animateFloatAsState(
         targetValue = if (isScrubbing) 0.04f else 1f,
@@ -625,22 +627,28 @@ fun PlayerCenterCluster(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(gap)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                 if (!isLiveStream) {
                     if (hasPreviousEpisode) {
                         val prevPressState = rememberLiquidPressState()
                         val prevPressProgress = animateLiquidPressProgress(prevPressState.isPressed, enabled = !isSpinning)
+                        val prevEpDesc = stringResource(R.string.player_prev_episode_desc)
+                        val prevAlpha by animateFloatAsState(
+                            targetValue = if (isSpinning) 0.40f else 0.85f,
+                            animationSpec = if (reduceMotion) snap() else tween(PlayerTokens.ReduceMotionFadeInMs),
+                            label = "prevEpAlpha"
+                        )
                         Box(
                             modifier = Modifier
-                                .size(sideSize)
+                                .size(episodeNavSize)
+                                .graphicsLayer { alpha = prevAlpha }
                                 .playerPressable(
                                     enabled = !isSpinning,
                                     pressState = prevPressState,
                                     liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScaleCircle,
                                     role = Role.Button,
-                                    onClickLabel = "Previous Episode",
+                                    onClickLabel = prevEpDesc,
                                     onClick = onPreviousEpisode
                                 )
                                 .tvFocusable(shape = PlayerTokens.RadiusCircle)
@@ -653,13 +661,15 @@ fun PlayerCenterCluster(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.SkipPrevious,
-                                contentDescription = stringResource(R.string.player_prev_episode_desc),
+                                contentDescription = prevEpDesc,
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(PlayerTokens.IconEpisodeNav)
                             )
                         }
+                        Spacer(modifier = Modifier.width(epNavGap))
                     } else if (hasNextEpisode) {
-                        Spacer(modifier = Modifier.size(sideSize))
+                        Spacer(modifier = Modifier.size(episodeNavSize))
+                        Spacer(modifier = Modifier.width(epNavGap))
                     }
 
                     // Rewind 10 seconds button (56 dp circle, rotates 20 deg on tap)
@@ -670,6 +680,7 @@ fun PlayerCenterCluster(
                         dimmed = isSpinning,
                         onClick = { onSeekRelative(-seekIntervalSeconds * 1000L) }
                     )
+                    Spacer(modifier = Modifier.width(gap))
                 }
 
                 // Play / Pause / Buffering Primary Button
@@ -733,6 +744,7 @@ fun PlayerCenterCluster(
                 }
 
                 if (!isLiveStream) {
+                    Spacer(modifier = Modifier.width(gap))
                     // Forward 10 seconds button (56 dp circle, rotates 20 deg on tap)
                     SeekIntervalButton(
                         isForward = true,
@@ -743,12 +755,19 @@ fun PlayerCenterCluster(
                     )
 
                     if (hasNextEpisode) {
+                        Spacer(modifier = Modifier.width(epNavGap))
                         val nextPressState = rememberLiquidPressState()
                         val nextPressProgress = animateLiquidPressProgress(nextPressState.isPressed, enabled = !isSpinning)
                         val nextEpDesc = stringResource(R.string.player_next_episode_desc)
+                        val nextAlpha by animateFloatAsState(
+                            targetValue = if (isSpinning) 0.40f else 0.85f,
+                            animationSpec = if (reduceMotion) snap() else tween(PlayerTokens.ReduceMotionFadeInMs),
+                            label = "nextEpAlpha"
+                        )
                         Box(
                             modifier = Modifier
-                                .size(sideSize)
+                                .size(episodeNavSize)
+                                .graphicsLayer { alpha = nextAlpha }
                                 .playerPressable(
                                     enabled = !isSpinning,
                                     pressState = nextPressState,
@@ -769,11 +788,12 @@ fun PlayerCenterCluster(
                                 imageVector = Icons.Outlined.SkipNext,
                                 contentDescription = nextEpDesc,
                                 tint = Color.White,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(PlayerTokens.IconEpisodeNav)
                             )
                         }
                     } else if (hasPreviousEpisode) {
-                        Spacer(modifier = Modifier.size(sideSize))
+                        Spacer(modifier = Modifier.width(epNavGap))
+                        Spacer(modifier = Modifier.size(episodeNavSize))
                     }
                 }
             }

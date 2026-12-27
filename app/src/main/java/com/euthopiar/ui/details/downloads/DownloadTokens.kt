@@ -134,6 +134,66 @@ object DownloadTokens {
     }
 
     /**
+     * Canonical identity key for download deduplication and Hero exclusion:
+     * - Torrents dedupe by canonical lowercase infoHash + fileIdx (collapsing identical swarms across addons).
+     * - Direct streams dedupe by URL without `#fragment` (preserving query tokens).
+     */
+    fun streamIdentityKey(stream: StreamItem): String {
+        val hash = stream.effectiveInfoHash?.trim()?.lowercase(Locale.US)
+        if (stream.isTorrentStream && !hash.isNullOrBlank()) {
+            return "torrent_${hash}_${stream.fileIdx ?: -1}"
+        }
+        val directUrl = stream.playableDirectUrl?.substringBefore('#')?.trim()
+        if (!directUrl.isNullOrBlank()) {
+            return "direct_$directUrl"
+        }
+        val fallbackMagnet = stream.effectiveMagnetOrHash?.trim()?.lowercase(Locale.US)
+        if (stream.isTorrentStream && !fallbackMagnet.isNullOrBlank()) {
+            return "torrent_mag_$fallbackMagnet"
+        }
+        return "meta_${stream.addonId}_${stream.name.orEmpty()}_${stream.title.orEmpty()}_${stream.quality.orEmpty()}_${stream.size.orEmpty()}"
+    }
+
+    /**
+     * Deduplicates download streams across addons while merging torrent tracker lists
+     * and preserving the healthiest/cached/highest-seeded entry.
+     */
+    fun deduplicateDownloadStreams(streams: List<StreamItem>): List<StreamItem> {
+        if (streams.size <= 1) return streams
+        val winners = LinkedHashMap<String, StreamItem>(streams.size)
+        for (candidate in streams) {
+            val key = streamIdentityKey(candidate)
+            val existing = winners[key]
+            if (existing == null) {
+                winners[key] = candidate
+            } else {
+                val candidateWins = when {
+                    candidate.isCached != existing.isCached -> candidate.isCached
+                    (candidate.seeders ?: 0) != (existing.seeders ?: 0) -> (candidate.seeders ?: 0) > (existing.seeders ?: 0)
+                    candidate.matchScore != existing.matchScore -> candidate.matchScore > existing.matchScore
+                    candidate.headers.size != existing.headers.size -> candidate.headers.size > existing.headers.size
+                    existing.size.isNullOrBlank() && !candidate.size.isNullOrBlank() -> true
+                    else -> false
+                }
+                val primary = if (candidateWins) candidate else existing
+                val secondary = if (candidateWins) existing else candidate
+                val mergedTrackers = (primary.trackers + secondary.trackers)
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                winners[key] = primary.copy(
+                    trackers = mergedTrackers,
+                    magnetUrl = primary.magnetUrl ?: secondary.magnetUrl,
+                    size = primary.size?.takeIf { it.isNotBlank() } ?: secondary.size,
+                    seeders = maxOf(primary.seeders ?: 0, secondary.seeders ?: 0).takeIf { it > 0 },
+                    isCached = primary.isCached || secondary.isCached
+                )
+            }
+        }
+        return winners.values.toList()
+    }
+
+    /**
      * Ranks and partitions streams for editorial presentation:
      * - If [preferredHeight] is set and matching streams exist, pick the Hero from that pool
      *   while still preferring healthy sources (torrent >= [directSeedThreshold] seeds, else direct CDN).
@@ -158,8 +218,9 @@ object DownloadTokens {
             pool = matchingPreferred ?: streams,
             directSeedThreshold = directSeedThreshold
         )
+        val heroKey = streamIdentityKey(hero)
 
-        val remainingStreams = streams.filter { it !== hero }
+        val remainingStreams = streams.filter { it !== hero && streamIdentityKey(it) != heroKey }
         val (highSeedTorrents, lowerSeedTorrents) = remainingStreams
             .filter { it.isTorrentStream }
             .partition { (it.seeders ?: 0) >= directSeedThreshold }

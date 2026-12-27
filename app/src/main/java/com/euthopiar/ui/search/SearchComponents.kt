@@ -155,36 +155,42 @@ object SearchTokens {
     val BackButtonRadius = EuthopiarRadii.m
     val PopoverRadius = EuthopiarRadii.card
 
-    val LargeHeadline = AppTypography.displayHero.copy(
-        fontWeight = FontWeight.Medium,
-        fontSize = 40.sp,
-        lineHeight = 46.sp,
-        letterSpacing = (-0.50).sp
-    )
+    val LargeHeadline: TextStyle
+        get() = AppTypography.displayHero.copy(
+            fontWeight = FontWeight.Medium,
+            fontSize = 40.sp,
+            lineHeight = 46.sp,
+            letterSpacing = (-0.50).sp
+        )
 
-    val QueryHeadline = AppTypography.displayHero.copy(
-        fontWeight = FontWeight.Medium,
-        letterSpacing = (-0.40).sp
-    )
+    val QueryHeadline: TextStyle
+        get() = AppTypography.displayHero.copy(
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.40).sp
+        )
 
-    val SectionLabel = AppGlassTypography.sectionLabel
+    val SectionLabel: TextStyle
+        get() = AppGlassTypography.sectionLabel
 
-    val ItemTitle = AppTypography.titleSmall.copy(
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 20.sp,
-        color = TextPrimary
-    )
+    val ItemTitle: TextStyle
+        get() = AppTypography.titleSmall.copy(
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            color = TextPrimary
+        )
 
-    val BestMatchTitle = AppTypography.titleMedium.copy(
-        fontWeight = FontWeight.Medium,
-        lineHeight = 23.sp,
-        color = TextPrimary
-    )
+    val BestMatchTitle: TextStyle
+        get() = AppTypography.titleMedium.copy(
+            fontWeight = FontWeight.Medium,
+            lineHeight = 23.sp,
+            color = TextPrimary
+        )
 
-    val ItemMetadata = AppGlassTypography.caption.copy(
-        color = TextMuted
-    ).tabularNumbers()
+    val ItemMetadata: TextStyle
+        get() = AppGlassTypography.caption.copy(
+            color = TextMuted
+        ).tabularNumbers()
 }
 
 /**
@@ -253,6 +259,7 @@ fun Modifier.searchGlassSurface(
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val isAmoled = LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val isLowEnd = LocalContext.current.isLowEndHardware()
     val fallbackFill = EuthopiarGlassTokens.fallbackFill(isAmoled)
     val canBlur = uiBlurEnabled && !isLowEnd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hazeState != null
@@ -280,6 +287,9 @@ fun Modifier.searchGlassSurface(
                         )
                     }
                     noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.AppleFrostNoiseFactor
+                    inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                    )
                     fallbackTint = HazeTint(fallbackFill)
                 }
             } else {

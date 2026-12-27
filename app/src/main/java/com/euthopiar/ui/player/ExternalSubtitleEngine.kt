@@ -44,8 +44,10 @@ object ExternalSubtitleEngine {
         imdbId: String? = null,
         videoHash: String? = null,
         videoSize: Long? = null,
-        filename: String? = null
+        filename: String? = null,
+        preferredLanguage: String = "en"
     ): List<SubtitleTrack> = withContext(Dispatchers.IO) {
+        val normalizedPref = preferredLanguage.trim().lowercase().takeIf { it.isNotBlank() && it != "off" && it != "auto" } ?: "en"
         val results = mutableListOf<SubtitleTrack>()
 
         // 1. Resolve IMDb ID if not already provided or if title contains it
@@ -82,7 +84,8 @@ object ExternalSubtitleEngine {
                         imdbId = resolvedImdb,
                         season = season,
                         episode = episode,
-                        type = if (season != null && episode != null) "tv" else "movie"
+                        type = if (season != null && episode != null) "tv" else "movie",
+                        language = normalizedPref
                     )
                 subDlResult.getOrNull()?.let { results.addAll(it) }
             } catch (t: Throwable) {
@@ -106,8 +109,11 @@ object ExternalSubtitleEngine {
         }
 
         finalTracks.sortedWith(
-            compareByDescending<SubtitleTrack> { it.language.contains("english", ignoreCase = true) }
-                .thenBy { it.language }
+            compareByDescending<SubtitleTrack> {
+                PlaybackLanguageOptions.matchesLanguage(it.language, normalizedPref)
+            }.thenByDescending {
+                it.language.contains("english", ignoreCase = true)
+            }.thenBy { it.language }
         )
     }
 

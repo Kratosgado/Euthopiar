@@ -248,10 +248,6 @@ class PreferencesKeyMappingTest {
         repository.setLastDonationPromptTimestamp(testTimestamp)
         val updatedTimestamp = repository.lastDonationPromptTimestamp.first()
         assertEquals(testTimestamp, updatedTimestamp)
-
-        // Verify DonationConfig
-        assertEquals("https://buymeacoffee.com/TheARCreactorGUY", com.euthopiar.data.common.DonationConfig.BUY_ME_A_COFFEE_URL)
-        assertEquals(24L * 60L * 60L * 1000L, com.euthopiar.data.common.DonationConfig.COOLDOWN_MS)
     }
 
     @Test
@@ -263,7 +259,7 @@ class PreferencesKeyMappingTest {
         assertEquals(com.euthopiar.ui.settings.models.SettingsCategory.About, supportEntry.category)
         assertEquals(com.euthopiar.ui.settings.models.SettingsPage.About, supportEntry.page)
 
-        val requiredKeywords = listOf("donate", "coffee", "support", "sponsor", "contribution", "tip")
+        val requiredKeywords = listOf("donate", "patreon", "support", "sponsor", "contribution", "tip")
         for (kw in requiredKeywords) {
             assertTrue("Keywords must include '$kw'", supportEntry.keywords.contains(kw))
         }

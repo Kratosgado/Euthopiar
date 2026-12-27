@@ -52,9 +52,9 @@ object Dimens {
     val toggleKnobSize = 18.dp
     val dragHandleWidth = 36.dp
     val dragHandleHeight = 4.dp
-    val navBarHeight = 56.dp
-    val bottomClearanceFloating = 80.dp
-    val bottomClearanceDocked = 68.dp
+    val navBarHeight = 62.dp
+    val bottomClearanceFloating = 88.dp
+    val bottomClearanceDocked = 74.dp
     val navRailWidth = 72.dp
     val navRailWidthCompact = 64.dp
     val navRailWidthTablet = 84.dp

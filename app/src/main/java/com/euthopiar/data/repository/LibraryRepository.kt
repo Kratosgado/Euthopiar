@@ -318,7 +318,9 @@ class LibraryRepository(
         posterUrl: String?,
         provider: String? = null,
         mediaType: String? = null,
-        episodeData: String? = null
+        episodeData: String? = null,
+        notifyCloud: Boolean = true,
+        allowComplete: Boolean = true
     ) {
         val season = episodeItem?.seasonNumber
         val episode = episodeItem?.episodeNumber
@@ -336,7 +338,9 @@ class LibraryRepository(
             posterUrl = posterUrl,
             provider = provider,
             mediaType = mediaType,
-            episodeData = episodeData
+            episodeData = episodeData,
+            notifyCloud = notifyCloud,
+            allowComplete = allowComplete
         )
     }
 
@@ -352,7 +356,9 @@ class LibraryRepository(
         posterUrl: String?,
         provider: String? = null,
         mediaType: String? = null,
-        episodeData: String? = null
+        episodeData: String? = null,
+        notifyCloud: Boolean = true,
+        allowComplete: Boolean = true
     ) {
         updatePlaybackProgressInternal(
             mediaId = mediaId,
@@ -366,7 +372,9 @@ class LibraryRepository(
             posterUrl = posterUrl,
             provider = provider,
             mediaType = mediaType,
-            episodeData = episodeData
+            episodeData = episodeData,
+            notifyCloud = notifyCloud,
+            allowComplete = allowComplete
         )
     }
 
@@ -382,13 +390,15 @@ class LibraryRepository(
         posterUrl: String?,
         provider: String? = null,
         mediaType: String? = null,
-        episodeData: String? = null
+        episodeData: String? = null,
+        notifyCloud: Boolean = true,
+        allowComplete: Boolean = true
     ) {
         val profileId = currentProfileId()
         val id = PlaybackHistoryEntity.buildId(provider, mediaId, seasonNumber, episodeNumber, profileId)
 
-        val isCompleted = if (durationMs > 0) {
-            (currentPositionMs.toFloat() / durationMs.toFloat()) >= 0.92f
+        val isCompleted = allowComplete && if (durationMs > 0) {
+            (currentPositionMs.toFloat() / durationMs.toFloat()) >= 0.90f
         } else {
             false
         }
@@ -460,10 +470,10 @@ class LibraryRepository(
         seasonNumber: Int? = null,
         episodeNumber: Int? = null
     ): PlaybackHistoryEntity? {
-        val direct = playbackHistoryDao.getProgress(id)
-        if (direct != null) return direct
-
         val profileId = currentProfileId()
+        val direct = playbackHistoryDao.getProgress(id)
+        if (direct != null && direct.profileId == profileId) return direct
+
         if (mediaId != null) {
             val scopedId = PlaybackHistoryEntity.buildId(provider, mediaId, seasonNumber, episodeNumber, profileId)
             val scoped = playbackHistoryDao.getProgress(scopedId)
@@ -480,11 +490,23 @@ class LibraryRepository(
         return null
     }
 
-    suspend fun dismissFromContinueWatching(id: String) {
+    suspend fun dismissFromContinueWatching(id: String): List<String> {
+        val profileId = currentProfileId()
         val now = System.currentTimeMillis()
-        val row = playbackHistoryDao.getRawById(id)
-        playbackHistoryDao.dismissFromContinueWatching(id, now)
-        row?.let { notifyProgressDismissed(it) }
+        val target = playbackHistoryDao.getRawById(id)
+        val affectedIds = if (target != null && target.profileId == profileId) {
+            playbackHistoryDao.getActiveContinueWatchingIdsForMedia(target.mediaId, profileId)
+                .ifEmpty { listOf(id) }
+        } else {
+            listOf(id)
+        }
+        if (target != null && target.profileId == profileId) {
+            playbackHistoryDao.dismissMediaFromContinueWatching(target.mediaId, profileId, now)
+        } else {
+            playbackHistoryDao.dismissFromContinueWatching(id, now)
+        }
+        target?.let { notifyProgressDismissed(it) }
+        return affectedIds
     }
 
     suspend fun dismissBatchFromContinueWatching(ids: List<String>) {
@@ -503,9 +525,18 @@ class LibraryRepository(
         manager.notifyPlaybackCleared(row.mediaId, isTv, row.seasonNumber, row.episodeNumber)
     }
 
-    suspend fun clearContinueWatching(provider: String? = null) {
+    suspend fun clearContinueWatching(provider: String? = null): List<String> {
+        val profileId = currentProfileId()
         val now = System.currentTimeMillis()
-        playbackHistoryDao.clearContinueWatching(provider, currentProfileId(), now)
+        val affectedIds = playbackHistoryDao.getActiveContinueWatchingIds(provider, profileId)
+        playbackHistoryDao.clearContinueWatching(provider, profileId, now)
+        return affectedIds
+    }
+
+    suspend fun undismissContinueWatchingIds(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val now = System.currentTimeMillis()
+        playbackHistoryDao.undismissByIds(ids, now)
     }
 
     suspend fun removeFromHistory(id: String) {

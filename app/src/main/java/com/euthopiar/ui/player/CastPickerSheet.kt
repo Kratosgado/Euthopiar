@@ -78,7 +78,8 @@ fun CastPickerSheet(
     onDismiss: () -> Unit,
     handoffContext: TvHandoffPayload? = null,
     onPlaybackHandedOffToTv: (() -> Unit)? = null,
-    onOpenTvRemote: ((TvDevice?) -> Unit)? = null
+    onOpenTvRemote: ((TvDevice?) -> Unit)? = null,
+    isOverVideo: Boolean = true
 ) {
     val context = LocalContext.current
     val snackbarController = LocalSnackbarController.current
@@ -103,7 +104,10 @@ fun CastPickerSheet(
         tvManager.refreshDiscovery()
     }
 
-    PlayerGlassModalSheet(onDismissRequest = onDismiss) {
+    PlayerGlassModalSheet(
+        onDismissRequest = onDismiss,
+        isOverVideo = isOverVideo
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -551,195 +555,26 @@ fun CastPickerSheet(
             Spacer(modifier = Modifier.height(Dimens.spacing16))
 
             // Section 2: External Player Apps
-            Text(
-                text = stringResource(R.string.cast_external_player_header),
-                style = AppGlassTypography.sectionLabel,
-                modifier = Modifier.padding(bottom = Dimens.spacing8)
+            CastPickerExternalPlayersSection(
+                streamSource = streamSource,
+                mediaTitle = mediaTitle,
+                onDismiss = onDismiss,
             )
-
-            ExternalPlaybackHelper.POPULAR_PLAYERS.forEach { player ->
-                val playerPressState = rememberLiquidPressState()
-                val playerPressProgress = animateLiquidPressProgress(playerPressState.isPressed)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                        .padding(vertical = Dimens.spacing4)
-                        .playerPressable(
-                            pressState = playerPressState,
-                            role = Role.Button,
-                            onClickLabel = player.name,
-                            onClick = {
-                                if (streamSource != null) {
-                                    val launched = ExternalPlaybackHelper.launchExternalPlayer(
-                                        context = context,
-                                        streamSource = streamSource,
-                                        title = mediaTitle,
-                                        playerOption = player,
-                                        onError = { msg -> snackbarController.show(msg) }
-                                    )
-                                    if (launched) onDismiss()
-                                } else {
-                                    snackbarController.show("Video source not loaded yet")
-                                }
-                            }
-                        )
-                        .videoOverlayGlass(
-                            shape = PlayerTokens.RadiusMedium,
-                            pressState = playerPressState,
-                            pressProgress = playerPressProgress
-                        )
-                        .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)
-                    ) {
-                        Icon(
-                            imageVector = when (player.id) {
-                                "vlc" -> Icons.Outlined.PlayCircle
-                                "mx" -> Icons.Outlined.SmartDisplay
-                                "system" -> Icons.Outlined.Share
-                                else -> Icons.Outlined.PlayArrow
-                            },
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(Dimens.iconM)
-                        )
-                        Spacer(modifier = Modifier.width(Dimens.spacing12))
-                        Text(
-                            text = player.name,
-                            style = PlayerTokens.RowTitle.copy(fontSize = 14.sp),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.OpenInNew,
-                        contentDescription = null,
-                        tint = EuthopiarColors.TextWhite54,
-                        modifier = Modifier.size(Dimens.iconS)
-                    )
-                }
-            }
 
             Spacer(modifier = Modifier.height(Dimens.spacing16))
 
             // Section 3: Discovered Smart TVs (DLNA / UPnP)
-            Text(
-                text = stringResource(R.string.cast_network_header),
-                style = AppGlassTypography.sectionLabel,
-                modifier = Modifier.padding(bottom = Dimens.spacing8)
+            CastPickerDlnaSection(
+                discoveredDevices = discoveredDevices,
+                isScanning = isScanning,
+                scanError = scanError,
+                isSendingToTv = isSendingToTv,
+                onSendingChange = { isSendingToTv = it },
+                streamSource = streamSource,
+                mediaTitle = mediaTitle,
+                onPlaybackHandedOffToTv = onPlaybackHandedOffToTv,
+                onDismiss = onDismiss,
             )
-
-            if (discoveredDevices.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = Dimens.spacing8)
-                        .videoOverlayGlass(shape = PlayerTokens.RadiusMedium)
-                        .padding(Dimens.spacing16),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = scanError ?: if (isScanning) {
-                            stringResource(R.string.cast_searching_devices)
-                        } else {
-                            stringResource(R.string.cast_no_devices_found)
-                        },
-                        style = PlayerTokens.SheetSubtitle,
-                        color = EuthopiarColors.TextWhite72
-                    )
-                }
-            } else {
-                discoveredDevices.forEach { device ->
-                    val devicePressState = rememberLiquidPressState()
-                    val devicePressProgress = animateLiquidPressProgress(devicePressState.isPressed, enabled = !isSendingToTv)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                            .padding(vertical = Dimens.spacing4)
-                            .playerPressable(
-                                enabled = !isSendingToTv,
-                                pressState = devicePressState,
-                                role = Role.Button,
-                                onClickLabel = device.name,
-                                onClick = {
-                                    if (streamSource == null) {
-                                        snackbarController.show("Video source not loaded yet")
-                                        return@playerPressable
-                                    }
-                                    coroutineScope.launch {
-                                        isSendingToTv = true
-                                        val res = CastController.castToDlnaDevice(
-                                            device = device,
-                                            streamUrl = streamSource.url,
-                                            title = mediaTitle
-                                        )
-                                        isSendingToTv = false
-                                        res.fold(
-                                            onSuccess = {
-                                                onPlaybackHandedOffToTv?.invoke()
-                                                snackbarController.show("Casting to ${device.name}")
-                                                onDismiss()
-                                            },
-                                            onFailure = { err ->
-                                                snackbarController.show(err.message ?: "Failed to cast to ${device.name}")
-                                            }
-                                        )
-                                    }
-                                }
-                            )
-                            .videoOverlayGlass(
-                                shape = PlayerTokens.RadiusMedium,
-                                pressState = devicePressState,
-                                pressProgress = devicePressProgress
-                            )
-                            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Tv,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(Dimens.iconM)
-                            )
-                            Spacer(modifier = Modifier.width(Dimens.spacing12))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = device.name,
-                                    style = PlayerTokens.RowTitle.copy(fontSize = 14.sp),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${device.deviceType} (${device.ipAddress})",
-                                    style = PlayerTokens.SheetSubtitle.tabularNumbers(),
-                                    color = EuthopiarColors.TextWhite54,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = LucideIcons.Cast,
-                            contentDescription = null,
-                            tint = EuthopiarColors.TextWhite54,
-                            modifier = Modifier.size(Dimens.iconS)
-                        )
-                    }
-                }
-            }
 
             Spacer(modifier = Modifier.height(Dimens.spacing12))
 
@@ -792,6 +627,219 @@ fun CastPickerSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastPickerExternalPlayersSection(
+    streamSource: StreamSource?,
+    mediaTitle: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val snackbarController = LocalSnackbarController.current
+
+    Text(
+        text = stringResource(R.string.cast_external_player_header),
+        style = AppGlassTypography.sectionLabel,
+        modifier = Modifier.padding(bottom = Dimens.spacing8)
+    )
+
+    ExternalPlaybackHelper.POPULAR_PLAYERS.forEach { player ->
+        val playerPressState = rememberLiquidPressState()
+        val playerPressProgress = animateLiquidPressProgress(playerPressState.isPressed)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                .padding(vertical = Dimens.spacing4)
+                .playerPressable(
+                    pressState = playerPressState,
+                    role = Role.Button,
+                    onClickLabel = player.name,
+                    onClick = {
+                        if (streamSource != null) {
+                            val launched = ExternalPlaybackHelper.launchExternalPlayer(
+                                context = context,
+                                streamSource = streamSource,
+                                title = mediaTitle,
+                                playerOption = player,
+                                onError = { msg -> snackbarController.show(msg) }
+                            )
+                            if (launched) onDismiss()
+                        } else {
+                            snackbarController.show("Video source not loaded yet")
+                        }
+                    }
+                )
+                .videoOverlayGlass(
+                    shape = PlayerTokens.RadiusMedium,
+                    pressState = playerPressState,
+                    pressProgress = playerPressProgress
+                )
+                .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)
+            ) {
+                Icon(
+                    imageVector = when (player.id) {
+                        "vlc" -> Icons.Outlined.PlayCircle
+                        "mx" -> Icons.Outlined.SmartDisplay
+                        "system" -> Icons.Outlined.Share
+                        else -> Icons.Outlined.PlayArrow
+                    },
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(Dimens.iconM)
+                )
+                Spacer(modifier = Modifier.width(Dimens.spacing12))
+                Text(
+                    text = player.name,
+                    style = PlayerTokens.RowTitle.copy(fontSize = 14.sp),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Outlined.OpenInNew,
+                contentDescription = null,
+                tint = EuthopiarColors.TextWhite54,
+                modifier = Modifier.size(Dimens.iconS)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CastPickerDlnaSection(
+    discoveredDevices: List<CastDevice>,
+    isScanning: Boolean,
+    scanError: String?,
+    isSendingToTv: Boolean,
+    onSendingChange: (Boolean) -> Unit,
+    streamSource: StreamSource?,
+    mediaTitle: String,
+    onPlaybackHandedOffToTv: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val snackbarController = LocalSnackbarController.current
+    val coroutineScope = rememberCoroutineScope()
+
+    Text(
+        text = stringResource(R.string.cast_network_header),
+        style = AppGlassTypography.sectionLabel,
+        modifier = Modifier.padding(bottom = Dimens.spacing8)
+    )
+
+    if (discoveredDevices.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = Dimens.spacing8)
+                .videoOverlayGlass(shape = PlayerTokens.RadiusMedium)
+                .padding(Dimens.spacing16),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = scanError ?: if (isScanning) {
+                    stringResource(R.string.cast_searching_devices)
+                } else {
+                    stringResource(R.string.cast_no_devices_found)
+                },
+                style = PlayerTokens.SheetSubtitle,
+                color = EuthopiarColors.TextWhite72
+            )
+        }
+    } else {
+        discoveredDevices.forEach { device ->
+            val devicePressState = rememberLiquidPressState()
+            val devicePressProgress = animateLiquidPressProgress(devicePressState.isPressed, enabled = !isSendingToTv)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                    .padding(vertical = Dimens.spacing4)
+                    .playerPressable(
+                        enabled = !isSendingToTv,
+                        pressState = devicePressState,
+                        role = Role.Button,
+                        onClickLabel = device.name,
+                        onClick = {
+                            if (streamSource == null) {
+                                snackbarController.show("Video source not loaded yet")
+                                return@playerPressable
+                            }
+                            coroutineScope.launch {
+                                onSendingChange(true)
+                                val res = CastController.castToDlnaDevice(
+                                    device = device,
+                                    streamUrl = streamSource.url,
+                                    title = mediaTitle
+                                )
+                                onSendingChange(false)
+                                res.fold(
+                                    onSuccess = {
+                                        onPlaybackHandedOffToTv?.invoke()
+                                        snackbarController.show("Casting to ${device.name}")
+                                        onDismiss()
+                                    },
+                                    onFailure = { err ->
+                                        snackbarController.show(err.message ?: "Failed to cast to ${device.name}")
+                                    }
+                                )
+                            }
+                        }
+                    )
+                    .videoOverlayGlass(
+                        shape = PlayerTokens.RadiusMedium,
+                        pressState = devicePressState,
+                        pressProgress = devicePressProgress
+                    )
+                    .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Tv,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(Dimens.iconM)
+                    )
+                    Spacer(modifier = Modifier.width(Dimens.spacing12))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = device.name,
+                            style = PlayerTokens.RowTitle.copy(fontSize = 14.sp),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${device.deviceType} (${device.ipAddress})",
+                            style = PlayerTokens.SheetSubtitle.tabularNumbers(),
+                            color = EuthopiarColors.TextWhite54,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = LucideIcons.Cast,
+                    contentDescription = null,
+                    tint = EuthopiarColors.TextWhite54,
+                    modifier = Modifier.size(Dimens.iconS)
+                )
             }
         }
     }

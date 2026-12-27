@@ -36,10 +36,12 @@ class DynamicClusterSeekMap(
         if (totalBytes <= 0 || durationUs <= 0) {
             val latest = index.findFloorCluster(maxIndexedTimeUs)
             if (latest != null && (latest.timeUs > 0L || latest.position > 0L)) {
+                session.notifySeekClamped(latest.timeUs, "Duration or content length unavailable")
                 return SeekMap.SeekPoints(latest)
             }
             session.pendingTargetTimeUs = timeUs
             val fallbackPos = session.highWaterMark.coerceAtLeast(1L)
+            session.notifySeekClamped(maxIndexedTimeUs.coerceAtLeast(0L), "Stream length unknown")
             return SeekMap.SeekPoints(SeekPoint(timeUs, fallbackPos))
         }
 
@@ -49,6 +51,7 @@ class DynamicClusterSeekMap(
         if (!session.isOffsetAvailable(estimatedTargetOffset)) {
             val latest = index.findFloorCluster(maxIndexedTimeUs)
             if (latest != null && (latest.timeUs > 0L || latest.position > 0L)) {
+                session.notifySeekClamped(latest.timeUs, "Server does not allow seeking past buffered data")
                 return SeekMap.SeekPoints(latest)
             }
             val fallbackOffset = session.highWaterMark.coerceAtLeast(1L)
@@ -58,10 +61,12 @@ class DynamicClusterSeekMap(
                 timeUs
             }
             session.pendingTargetTimeUs = fallbackTimeUs
+            session.notifySeekClamped(fallbackTimeUs, "Server does not support HTTP Range seeking")
             return SeekMap.SeekPoints(SeekPoint(fallbackTimeUs, fallbackOffset))
         }
 
         // Bridge to [timeUs]
+        session.clearSeekClamped()
         session.pendingTargetTimeUs = timeUs
         return SeekMap.SeekPoints(SeekPoint(timeUs, estimatedTargetOffset))
     }

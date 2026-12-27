@@ -5,7 +5,8 @@ import com.euthopiar.core.model.ContentRegionPreset
 import com.euthopiar.core.model.MediaDetail
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.model.MediaType
-import com.euthopiar.core.repository.normalizeSearchTitle
+import com.euthopiar.core.util.RecommendationMatcher
+import com.euthopiar.core.util.TmdbBridge
 import java.net.URLEncoder
 import java.util.Collections
 import java.util.Locale
@@ -35,7 +36,8 @@ object CatalogMetadataMediator {
 
     private const val NUVIO_HOST = "catalog.nuvio.tv"
     private const val NUVIO_BASE_URL = "https://catalog.nuvio.tv"
-    private const val PRIMARY_TIMEOUT_MS = 3_800L
+    private const val PRIMARY_SEARCH_TIMEOUT_MS = 5_800L
+    private const val PRIMARY_META_TIMEOUT_MS = 6_500L
     private const val PRIMARY_BACKOFF_MS = 3L * 60L * 1000L
     private const val META_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
     private const val MAX_META_CACHE_ENTRIES = 140
@@ -44,13 +46,6 @@ object CatalogMetadataMediator {
     private data class CachedMetaEntry(
         val timestampMs: Long,
         val detail: MediaDetail
-    )
-
-    private data class ScoredRelatedCandidate(
-        val item: MediaItem,
-        val genreOverlap: Int,
-        val ratingValue: Double,
-        val yearValue: Int
     )
 
     @Volatile
@@ -185,8 +180,8 @@ object CatalogMetadataMediator {
         val seriesUrl = "$baseUrl/catalog/series/${seriesCatId.encodeAddonPathSegment()}/search=$encodedQuery.json"
 
         val (movieOutcome, seriesOutcome) = coroutineScope {
-            val movieDeferred = async(Dispatchers.IO) { safeHttpGet(movieUrl, httpGet) }
-            val seriesDeferred = async(Dispatchers.IO) { safeHttpGet(seriesUrl, httpGet) }
+            val movieDeferred = async(Dispatchers.IO) { safeHttpGet(movieUrl, httpGet, PRIMARY_SEARCH_TIMEOUT_MS) }
+            val seriesDeferred = async(Dispatchers.IO) { safeHttpGet(seriesUrl, httpGet, PRIMARY_SEARCH_TIMEOUT_MS) }
             movieDeferred.await() to seriesDeferred.await()
         }
 
@@ -248,7 +243,7 @@ object CatalogMetadataMediator {
         val addonName = resolvePrimaryAddonMetaDescriptor(enabledAddons, baseUrl).first
         val metaUrl = "$baseUrl/meta/$typeSegment/${metaId.encodeAddonPathSegment()}.json"
 
-        val response = safeHttpGet(metaUrl, httpGet)
+        val response = safeHttpGet(metaUrl, httpGet, PRIMARY_META_TIMEOUT_MS)
         recordSingleOutcome(response.statusCode)
 
         if (response.statusCode !in 200..299 || response.body.isBlank()) return null
@@ -272,16 +267,10 @@ object CatalogMetadataMediator {
             parsed.id.ifBlank { cleanBaseId }
         }
 
-        var detail = parsed.copy(
+        val detail = parsed.copy(
             id = preservedId,
             imdbId = resolvedImdbId
         )
-
-        if (detail.recommendations.isEmpty()) {
-            detail = detail.copy(
-                recommendations = buildLocalRelatedItems(detail, limit = 12)
-            )
-        }
 
         synchronized(metaCacheLock) {
             metaCache[cacheKey] = CachedMetaEntry(
@@ -289,6 +278,12 @@ object CatalogMetadataMediator {
                 detail = detail
             )
         }
+        if (cleanBaseId.all { it.isDigit() } && !resolvedImdbId.isNullOrBlank()) {
+            runCatching {
+                com.euthopiar.core.util.TmdbBridge.recordIdMapping(cleanBaseId, resolvedImdbId, isTv = isTv)
+            }
+        }
+
         val detailLogo = detail.logoUrl
         if (!detailLogo.isNullOrBlank()) {
             recordLogoUrl(cleanBaseId, detailLogo)
@@ -337,57 +332,51 @@ object CatalogMetadataMediator {
         }
         if (snapshot.isEmpty()) return emptyList()
 
-        val cleanDetailId = detail.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").lowercase(Locale.US)
-        val cleanImdb = detail.imdbId?.trim()?.lowercase(Locale.US)
-        val normDetailTitle = normalizeSearchTitle(detail.title)
-        val detailGenres = detail.genres
-            .map { it.trim().lowercase(Locale.US) }
-            .filter { it.isNotBlank() }
-            .toSet()
-
-        val seenTitleYears = HashSet<String>(limit * 2)
-        val candidates = ArrayList<ScoredRelatedCandidate>(64)
-
-        for (item in snapshot) {
-            if (!isCompatibleMediaType(detail.type, item.type)) continue
-
-            val normItemId = item.id.trim().removePrefix("tmdb:").removePrefix("tmdb/").lowercase(Locale.US)
-            if (normItemId == cleanDetailId) continue
-            if (cleanImdb != null && normItemId == cleanImdb) continue
-
-            val normTitle = normalizeSearchTitle(item.title)
-            if (normTitle.isBlank() || normTitle == normDetailTitle) continue
-
-            val dedupKey = "${item.type.name}|$normTitle|${item.year ?: 0}"
-            if (!seenTitleYears.add(dedupKey)) continue
-
-            val itemGenres = item.genres.map { it.trim().lowercase(Locale.US) }.filter { it.isNotBlank() }
-            val overlap = if (detailGenres.isEmpty() || itemGenres.isEmpty()) {
-                0
-            } else {
-                itemGenres.count { it in detailGenres }
+        val normDetailId = RecommendationMatcher.normalizeComparableId(detail.id)
+        val normImdbId = detail.imdbId?.let { RecommendationMatcher.normalizeComparableId(it) }?.takeIf { it.isNotBlank() }
+        val extraSourceIds = buildSet {
+            if (normDetailId.startsWith("tt")) {
+                runCatching { TmdbBridge.getCachedTmdbIdByImdb(normDetailId) }.getOrNull()
+                    ?.let { RecommendationMatcher.normalizeComparableId(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { add(it) }
             }
-            val ratingNum = item.rating?.toDoubleOrNull() ?: 0.0
-            val yearNum = item.year ?: 0
-
-            candidates.add(
-                ScoredRelatedCandidate(
-                    item = item,
-                    genreOverlap = overlap,
-                    ratingValue = ratingNum,
-                    yearValue = yearNum
-                )
-            )
+            if (normImdbId != null && normImdbId.startsWith("tt")) {
+                runCatching { TmdbBridge.getCachedTmdbIdByImdb(normImdbId) }.getOrNull()
+                    ?.let { RecommendationMatcher.normalizeComparableId(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { add(it) }
+            }
         }
 
-        return candidates
-            .sortedWith(
-                compareByDescending<ScoredRelatedCandidate> { it.genreOverlap }
-                    .thenByDescending { it.ratingValue }
-                    .thenByDescending { it.yearValue }
-            )
-            .take(limit)
-            .map { it.item }
+        return RecommendationMatcher.rankCandidates(
+            sourceId = detail.id,
+            sourceImdbId = detail.imdbId,
+            sourceTitle = detail.title,
+            sourceType = detail.type,
+            sourceGenres = detail.genres,
+            sourceYear = detail.year,
+            sourceOriginalLanguage = detail.originalLanguage,
+            sourceOriginCountry = detail.originCountry,
+            candidates = snapshot.mapIndexed { index, item ->
+                RecommendationMatcher.RankedCandidate(item = item, originalIndex = index)
+            },
+            limit = limit,
+            allowZeroOverlapWhenSourceEmpty = false,
+            extraSourceIds = extraSourceIds,
+            extraCandidateIdsProvider = { item ->
+                val normItemId = RecommendationMatcher.normalizeComparableId(item.id)
+                if (normItemId.startsWith("tt")) {
+                    runCatching { TmdbBridge.getCachedTmdbIdByImdb(normItemId) }.getOrNull()
+                        ?.let { RecommendationMatcher.normalizeComparableId(it) }
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { setOf(it) }
+                        ?: emptySet()
+                } else {
+                    emptySet()
+                }
+            }
+        )
     }
 
     fun resetStateForTesting() {
@@ -459,10 +448,11 @@ object CatalogMetadataMediator {
 
     private suspend fun safeHttpGet(
         url: String,
-        httpGet: suspend (String) -> AddonHttpResult
+        httpGet: suspend (String) -> AddonHttpResult,
+        timeoutMs: Long = PRIMARY_META_TIMEOUT_MS
     ): AddonHttpResult {
         return try {
-            withTimeoutOrNull(PRIMARY_TIMEOUT_MS) {
+            withTimeoutOrNull(timeoutMs) {
                 httpGet(url)
             } ?: AddonHttpResult(statusCode = 0, body = "")
         } catch (e: Exception) {
@@ -482,7 +472,7 @@ object CatalogMetadataMediator {
             }
             statusCode == 404 -> Unit
             else -> {
-                if (consecutiveFailures.incrementAndGet() >= 2) {
+                if (consecutiveFailures.incrementAndGet() >= 3) {
                     primaryBackoffUntilMs.set(System.currentTimeMillis() + PRIMARY_BACKOFF_MS)
                 }
             }
@@ -504,7 +494,7 @@ object CatalogMetadataMediator {
             }
             movieStatus == 404 && seriesStatus == 404 -> Unit
             else -> {
-                if (consecutiveFailures.incrementAndGet() >= 2) {
+                if (consecutiveFailures.incrementAndGet() >= 3) {
                     primaryBackoffUntilMs.set(System.currentTimeMillis() + PRIMARY_BACKOFF_MS)
                 }
             }
@@ -549,14 +539,6 @@ object CatalogMetadataMediator {
         }
         return merged
     }
-
-    private fun isCompatibleMediaType(targetType: MediaType, candidateType: MediaType): Boolean =
-        when (targetType) {
-            MediaType.MOVIE -> candidateType == MediaType.MOVIE
-            MediaType.TV_SERIES, MediaType.ANIME ->
-                candidateType == MediaType.TV_SERIES || candidateType == MediaType.ANIME
-            MediaType.LIVE_TV -> candidateType == MediaType.LIVE_TV
-        }
 
     private fun mapAppLanguageToNuvioTag(rawTag: String): String {
         val clean = rawTag.trim().replace('_', '-').lowercase(Locale.US)

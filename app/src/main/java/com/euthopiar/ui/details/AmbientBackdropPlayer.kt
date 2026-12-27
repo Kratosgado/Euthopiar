@@ -2,14 +2,18 @@ package com.euthopiar.ui.details
 
 import android.content.Context
 import android.graphics.Matrix
+import android.os.SystemClock
 import android.view.TextureView
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import com.euthopiar.ui.theme.Motion
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -136,17 +140,21 @@ private fun AmbientBackdropPlayerSurface(
     }
 
     val reduceMotion = com.euthopiar.ui.theme.LocalReduceMotion.current
-    var letterboxZoom by remember(exoPlayer) { mutableFloatStateOf(1f) }
-    val letterboxZoomState = animateFloatAsState(
-        targetValue = letterboxZoom,
-        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 360),
-        label = "ambientLetterboxZoom",
-    )
+    val cachedZoom = remember(trailerUrl) { TrailerLetterboxCache.get(trailerUrl) }
+    var isZoomReady by remember(exoPlayer, trailerUrl) { mutableStateOf(cachedZoom != null) }
+    var hasDetectedZoom by remember(exoPlayer, trailerUrl) { mutableStateOf(cachedZoom != null) }
+    val letterboxZoomAnim = remember(exoPlayer, trailerUrl) { Animatable(cachedZoom ?: 1f) }
+    val latestIsZoomReady = rememberUpdatedState(isZoomReady)
 
-    // Smooth Fade-In without Layout Shift: 0f until first frame renders AND canPlay == true
+    // Stay hidden behind the backdrop artwork until zoom is resolved so the first visible frame is already framed
+    val isPlayerVisible = hasRenderedFirstFrame && canPlay && isZoomReady
     val playerAlpha by animateFloatAsState(
-        targetValue = if (hasRenderedFirstFrame && canPlay) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 500),
+        targetValue = if (isPlayerVisible) 1f else 0f,
+        animationSpec = when {
+            reduceMotion -> snap()
+            isPlayerVisible -> tween(durationMillis = 500)
+            else -> tween(durationMillis = 150, easing = Motion.EaseOutQuint)
+        },
         label = "ambientPlayerAlpha",
     )
 
@@ -162,13 +170,15 @@ private fun AmbientBackdropPlayerSurface(
 
             override fun onRenderedFirstFrame() {
                 hasRenderedFirstFrame = true
-                if (exoPlayer.isPlaying && latestCanPlay.value) {
+                if (exoPlayer.isPlaying && latestCanPlay.value && latestIsZoomReady.value) {
                     latestOnPlaybackActive.value(true)
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                latestOnPlaybackActive.value(isPlaying && hasRenderedFirstFrame && latestCanPlay.value)
+                latestOnPlaybackActive.value(
+                    isPlaying && hasRenderedFirstFrame && latestCanPlay.value && latestIsZoomReady.value
+                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -183,6 +193,7 @@ private fun AmbientBackdropPlayerSurface(
             override fun onPlayerError(error: PlaybackException) {
                 detachVideoSurface()
                 TrailerPlaybackResolver.invalidateCache(trailerUrl)
+                TrailerLetterboxCache.remove(trailerUrl)
                 latestOnPlaybackActive.value(false)
                 latestOnPlaybackError.value()
             }
@@ -223,8 +234,11 @@ private fun AmbientBackdropPlayerSurface(
         exoPlayer.playWhenReady = canPlay
         if (canPlay) {
             playerContainer?.attachPlayer(exoPlayer)
+            if (exoPlayer.playbackState == Player.STATE_IDLE) {
+                exoPlayer.prepare()
+            }
             exoPlayer.play()
-            if (hasRenderedFirstFrame && exoPlayer.isPlaying) {
+            if (hasRenderedFirstFrame && isZoomReady) {
                 latestOnPlaybackActive.value(true)
             }
         } else {
@@ -233,24 +247,69 @@ private fun AmbientBackdropPlayerSurface(
         }
     }
 
-    LaunchedEffect(exoPlayer, isMuted) {
-        exoPlayer.volume = if (isMuted) 0f else 1f
+    LaunchedEffect(exoPlayer, isMuted, reduceMotion) {
+        val target = if (isMuted) 0f else 1f
+        if (reduceMotion) {
+            exoPlayer.volume = target
+            return@LaunchedEffect
+        }
+        val start = exoPlayer.volume.coerceIn(0f, 1f)
+        if (abs(start - target) < 0.001f) {
+            exoPlayer.volume = target
+            return@LaunchedEffect
+        }
+        val ramp = Animatable(start)
+        ramp.animateTo(
+            targetValue = target,
+            animationSpec = tween(durationMillis = 100, easing = Motion.EaseOutQuint)
+        ) {
+            exoPlayer.volume = value.coerceIn(0f, 1f)
+        }
     }
 
-    LaunchedEffect(exoPlayer, hasRenderedFirstFrame, lifecycleOwner) {
-        letterboxZoom = 1f
-        if (!hasRenderedFirstFrame) return@LaunchedEffect
+    LaunchedEffect(exoPlayer, hasRenderedFirstFrame, lifecycleOwner, trailerUrl) {
+        if (!hasRenderedFirstFrame || hasDetectedZoom) return@LaunchedEffect
         val tracker = LetterboxTracker()
         val sampler = LetterboxSampler()
+        val preRevealStartMs = SystemClock.elapsedRealtime()
         try {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
-                    delay(LetterboxDetector.SAMPLE_INTERVAL_MS)
-                    if (LetterboxDetector.isSampleWindowOver(exoPlayer.currentPosition, exoPlayer.duration)) break
+                    val waitMs = if (!isZoomReady) 120L else LetterboxDetector.SAMPLE_INTERVAL_MS
+                    delay(waitMs)
+                    if (!isZoomReady && SystemClock.elapsedRealtime() - preRevealStartMs >= 1_600L) {
+                        isZoomReady = true
+                        if (exoPlayer.isPlaying && latestCanPlay.value) {
+                            latestOnPlaybackActive.value(true)
+                        }
+                    }
+                    if (LetterboxDetector.isSampleWindowOver(exoPlayer.currentPosition, exoPlayer.duration)) {
+                        if (!isZoomReady) {
+                            isZoomReady = true
+                            if (exoPlayer.isPlaying && latestCanPlay.value) {
+                                latestOnPlaybackActive.value(true)
+                            }
+                        }
+                        break
+                    }
                     if (!exoPlayer.isPlaying) continue
                     val textureView = playerContainer?.textureView ?: continue
                     val bar = sampler.sample(textureView) ?: continue
-                    letterboxZoom = tracker.onSample(bar) ?: continue
+                    val resolvedZoom = tracker.resolveSample(bar) ?: continue
+                    TrailerLetterboxCache.put(trailerUrl, resolvedZoom)
+                    hasDetectedZoom = true
+                    if (!isZoomReady || reduceMotion) {
+                        letterboxZoomAnim.snapTo(resolvedZoom)
+                        isZoomReady = true
+                        if (exoPlayer.isPlaying && latestCanPlay.value) {
+                            latestOnPlaybackActive.value(true)
+                        }
+                    } else {
+                        letterboxZoomAnim.animateTo(
+                            targetValue = resolvedZoom,
+                            animationSpec = tween(durationMillis = 260, easing = Motion.EaseOutQuint)
+                        )
+                    }
                     break
                 }
             }
@@ -265,8 +324,8 @@ private fun AmbientBackdropPlayerSurface(
                 .fillMaxSize()
                 .clipToBounds()
                 .graphicsLayer {
-                    scaleX = letterboxZoomState.value
-                    scaleY = letterboxZoomState.value
+                    scaleX = letterboxZoomAnim.value
+                    scaleY = letterboxZoomAnim.value
                     alpha = playerAlpha
                 },
             factory = { viewContext ->
@@ -307,10 +366,14 @@ private class HeroTrailerTextureContainer(
     }
 
     fun attachPlayer(player: ExoPlayer) {
-        if (attachedPlayer === player) return
+        if (attachedPlayer === player) {
+            updateTextureTransform()
+            return
+        }
         attachedPlayer?.clearVideoTextureView(textureView)
         attachedPlayer = player
         player.setVideoTextureView(textureView)
+        updateTextureTransform()
     }
 
     fun detachPlayer(player: ExoPlayer) {

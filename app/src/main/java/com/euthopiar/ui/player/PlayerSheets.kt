@@ -43,10 +43,12 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -54,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +86,7 @@ import com.euthopiar.ui.theme.ApplyWindowBlurEffect
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
+import com.euthopiar.ui.theme.EuthopiarSlideUpTokens
 import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.HairlineWidth
 import com.euthopiar.ui.theme.LocalAmoledMode
@@ -487,72 +491,130 @@ fun StreamBadgePill(
 fun SourceSortDropdown(
     selectedSort: SourceSortOption,
     onSelectSort: (SourceSortOption) -> Unit,
+    compactIconOnly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var isExpanded by remember { mutableStateOf(false) }
+    var keepPopupMounted by remember { mutableStateOf(false) }
+    var popupRevealed by remember { mutableStateOf(false) }
     val reduceMotion = LocalReduceMotion.current
+
+    LaunchedEffect(isExpanded) {
+        if (isExpanded) {
+            keepPopupMounted = true
+            popupRevealed = true
+        } else {
+            popupRevealed = false
+            if (keepPopupMounted) {
+                kotlinx.coroutines.delay(if (reduceMotion) 100L else com.euthopiar.ui.theme.Motion.DurationPopoverExit.toLong())
+                keepPopupMounted = false
+            }
+        }
+    }
+
     val chevronAngle by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(180, easing = PlayerTokens.EaseOut),
+        animationSpec = if (reduceMotion) snap() else tween(com.euthopiar.ui.theme.Motion.DurationPopoverEnter, easing = com.euthopiar.ui.theme.Motion.EaseOutQuint),
         label = "sortChevronAngle"
     )
+    val isNonDefaultSort = selectedSort != SourceSortOption.BEST_MATCH
 
     Box(modifier = modifier.wrapContentSize()) {
-        Box(
-            modifier = Modifier
-                .wrapContentWidth()
-                .heightIn(min = Dimens.minTouchTarget)
-                .tvFocusable(shape = PlayerTokens.RadiusSmall)
-                .playerPressable(
-                    role = Role.DropdownList,
-                    onClickLabel = "Sort sources: ${selectedSort.label}",
-                    onClick = { isExpanded = !isExpanded }
-                ),
-            contentAlignment = Alignment.CenterStart
-        ) {
+        if (compactIconOnly) {
+            Box(
+                modifier = Modifier
+                    .size(Dimens.minTouchTarget)
+                    .playerPressable(
+                        role = Role.DropdownList,
+                        onClickLabel = "Sort sources: ${selectedSort.label}",
+                        onClick = { isExpanded = !isExpanded }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(PlayerTokens.RadiusSmall)
+                        .background(if (isExpanded) EuthopiarColors.SurfacePressed else EuthopiarColors.SurfaceSubtle)
+                        .border(HairlineWidth, EuthopiarColors.HairlineBorder, PlayerTokens.RadiusSmall)
+                        .tvFocusable(shape = PlayerTokens.RadiusSmall),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.SwapVert,
+                        contentDescription = "Sort: ${selectedSort.label}",
+                        tint = if (isNonDefaultSort || isExpanded) Color.White else EuthopiarColors.TextWhite82,
+                        modifier = Modifier.size(Dimens.iconS)
+                    )
+                    if (isNonDefaultSort) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+        } else {
             Box(
                 modifier = Modifier
                     .wrapContentWidth()
-                    .height(Dimens.chipHeight)
-                    .sheetGlass(shape = PlayerTokens.RadiusSmall)
-                    .padding(horizontal = Dimens.spacing12),
+                    .heightIn(min = Dimens.minTouchTarget)
+                    .tvFocusable(shape = PlayerTokens.RadiusSmall)
+                    .playerPressable(
+                        role = Role.DropdownList,
+                        onClickLabel = "Sort sources: ${selectedSort.label}",
+                        onClick = { isExpanded = !isExpanded }
+                    ),
                 contentAlignment = Alignment.CenterStart
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
-                    modifier = Modifier.wrapContentWidth()
+                Box(
+                    modifier = Modifier
+                        .wrapContentWidth()
+                        .height(Dimens.chipHeight)
+                        .sheetGlass(shape = PlayerTokens.RadiusSmall)
+                        .padding(horizontal = Dimens.spacing12),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Text(
-                        text = "Sort: ${selectedSort.label}",
-                        color = Color.White,
-                        style = PlayerTokens.PillText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = EuthopiarColors.TextWhite72,
-                        modifier = Modifier
-                            .size(Dimens.iconS)
-                            .graphicsLayer { rotationZ = chevronAngle }
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
+                        modifier = Modifier.wrapContentWidth()
+                    ) {
+                        Text(
+                            text = "Sort: ${selectedSort.label}",
+                            color = Color.White,
+                            style = PlayerTokens.PillText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = EuthopiarColors.TextWhite72,
+                            modifier = Modifier
+                                .size(Dimens.iconS)
+                                .graphicsLayer { rotationZ = chevronAngle }
+                        )
+                    }
                 }
             }
         }
 
-        if (isExpanded) {
+        if (keepPopupMounted) {
             val density = LocalDensity.current
             Popup(
                 alignment = Alignment.TopEnd,
-                offset = IntOffset(0, with(density) { Dimens.spacing48.roundToPx() }),
+                offset = IntOffset(0, with(density) { 44.dp.roundToPx() }),
                 onDismissRequest = { isExpanded = false },
                 properties = PopupProperties(focusable = true)
             ) {
                 Box(
                     modifier = Modifier
-                        .originPopoverReveal(visible = true, pivotFractionX = 1f, pivotFractionY = 0f)
+                        .originPopoverReveal(visible = popupRevealed, pivotFractionX = 1f, pivotFractionY = 0f)
                         .widthIn(min = 176.dp, max = 232.dp)
                         .sheetGlass(PlayerTokens.RadiusMedium)
                         .padding(Dimens.spacing4)
@@ -760,45 +822,74 @@ private fun StreamSourceBadgeGroup(
     resolutionBorderAlpha: Float,
     maxAddons: Int
 ) {
+    val covered = server.badgeCoveredSlots
+    val hasMatchedBadges = server.matchedBadges.isNotEmpty()
+    val hasResBadge = com.euthopiar.core.streams.StreamBadgeSlot.RESOLUTION in covered
+    val hasQualityBadge = com.euthopiar.core.streams.StreamBadgeSlot.QUALITY in covered
+    val hasHdrBadge = com.euthopiar.core.streams.StreamBadgeSlot.HDR in covered
+    val hasCodecBadge = com.euthopiar.core.streams.StreamBadgeSlot.CODEC in covered
+    val hasAudioBadge = com.euthopiar.core.streams.StreamBadgeSlot.AUDIO in covered ||
+        com.euthopiar.core.streams.StreamBadgeSlot.CHANNELS in covered
+    val hasLangBadge = com.euthopiar.core.streams.StreamBadgeSlot.LANGUAGE in covered
+
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
         modifier = Modifier.fillMaxWidth()
     ) {
-        formatResolutionBadge(server)?.let { res ->
-            StreamBadgePill(
-                text = res,
-                textColor = Color.White,
-                backgroundColor = Color.White.copy(alpha = resolutionAlpha),
-                borderColor = Color.White.copy(alpha = resolutionBorderAlpha)
-            )
+        if (hasMatchedBadges) {
+            server.matchedBadges.forEach { badge ->
+                com.euthopiar.ui.badges.StreamBadgeItem(
+                    badge = badge,
+                    height = 18.dp,
+                )
+            }
         }
+        if (!hasResBadge) {
+            formatResolutionBadge(server)?.let { res ->
+                StreamBadgePill(
+                    text = res,
+                    textColor = Color.White,
+                    backgroundColor = Color.White.copy(alpha = resolutionAlpha),
+                    borderColor = Color.White.copy(alpha = resolutionBorderAlpha)
+                )
+            }
+        }
+        // Keep essential Euthopiar stream type tag (Cloud / Direct / HLS) always visible
         server.streamTypeBadge?.takeIf { it.isNotBlank() }?.let { st ->
             StreamBadgePill(text = st)
         }
-        server.languageBadge?.takeIf { it.isNotBlank() }?.let { lang ->
-            StreamBadgePill(text = lang)
+        if (!hasLangBadge) {
+            server.languageBadge?.takeIf { it.isNotBlank() }?.let { lang ->
+                StreamBadgePill(text = lang)
+            }
         }
-        server.sourceType?.takeIf { it.isNotBlank() }?.let { srcType ->
-            StreamBadgePill(text = srcType)
+        if (!hasQualityBadge) {
+            server.sourceType?.takeIf { it.isNotBlank() }?.let { srcType ->
+                StreamBadgePill(text = srcType)
+            }
         }
-        if (!server.hdrType.isNullOrBlank()) {
+        if (!hasHdrBadge && !server.hdrType.isNullOrBlank()) {
             StreamBadgePill(
                 text = server.hdrType,
                 textColor = GoldAccent,
                 borderColor = GoldAccent.copy(alpha = 0.35f)
             )
         }
-        if (!server.codec.isNullOrBlank()) {
+        if (!hasCodecBadge && !server.codec.isNullOrBlank()) {
             StreamBadgePill(text = server.codec)
         }
-        val audioText = server.audioFormat?.takeIf { it.isNotBlank() }
-            ?: if (server.languageBadge.isNullOrBlank()) server.audioBadge else null
-        if (!audioText.isNullOrBlank()) {
-            StreamBadgePill(text = audioText)
+        if (!hasAudioBadge) {
+            val audioText = server.audioFormat?.takeIf { it.isNotBlank() }
+                ?: if (server.languageBadge.isNullOrBlank()) server.audioBadge else null
+            if (!audioText.isNullOrBlank()) {
+                StreamBadgePill(text = audioText)
+            }
         }
-        server.technicalTags.take(2).forEach { tag ->
-            StreamBadgePill(text = tag)
+        if (!hasMatchedBadges) {
+            server.technicalTags.take(2).forEach { tag ->
+                StreamBadgePill(text = tag)
+            }
         }
         if (!server.size.isNullOrBlank()) {
             StreamBadgePill(text = server.size)
@@ -966,6 +1057,57 @@ fun SourceItemRow(
     }
 }
 
+/** Looks for audio-only sources to pair with the current video. */
+@Composable
+internal fun AudioSourceSearchButton(
+    isSearchingAudioSources: Boolean,
+    audioSourceSearchMessage: String?,
+    onSearchAudioSources: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(PlayerTokens.RadiusSmall)
+                .background(PlayerTokens.VideoOverlayGlassBase)
+                .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusSmall)
+                .playerPressable(
+                    role = Role.Button,
+                    onClickLabel = "Search audio-only sources",
+                    enabled = !isSearchingAudioSources,
+                    onClick = { onSearchAudioSources() }
+                )
+                .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+        ) {
+            Icon(
+                imageVector = com.euthopiar.ui.icons.LucideIcons.Search,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(Dimens.iconM)
+            )
+            Text(
+                text = if (isSearchingAudioSources) "Searching audio-only sources…" else "Search audio-only sources",
+                style = PlayerTokens.RowTitle,
+                color = Color.White
+            )
+        }
+        audioSourceSearchMessage?.let { message ->
+            Text(
+                text = message,
+                style = PlayerTokens.SheetSubtitle,
+                color = EuthopiarColors.TextWhite72,
+                modifier = Modifier.padding(start = Dimens.spacing16, top = Dimens.spacing8)
+            )
+        }
+    }
+}
+
 /** Small download action shown on each source row in the player. */
 @Composable
 private fun SourceDownloadButton(
@@ -1066,60 +1208,21 @@ fun SourcesListContent(
     }
 
     val reduceMotion = LocalReduceMotion.current
+    val sourcesListState = rememberLazyListState()
 
     LazyColumn(
+        state = sourcesListState,
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing4)
     ) {
         if (onSearchAudioSources != null) {
             item(key = "audio_source_search") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing8)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(PlayerTokens.RadiusSmall)
-                            .background(PlayerTokens.VideoOverlayGlassBase)
-                            .border(HairlineWidth, PlayerTokens.VideoOverlayGlassBorder, PlayerTokens.RadiusSmall)
-                            .playerPressable(
-                                role = Role.Button,
-                                onClickLabel = "Search audio-only sources",
-                                enabled = !isSearchingAudioSources,
-                                onClick = { onSearchAudioSources() }
-                            )
-                            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
-                    ) {
-                        Icon(
-                            imageVector = com.euthopiar.ui.icons.LucideIcons.Search,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(Dimens.iconM)
-                        )
-                        Text(
-                            text = if (isSearchingAudioSources) "Searching audio-only sources…" else "Search audio-only sources",
-                            style = PlayerTokens.RowTitle,
-                            color = Color.White
-                        )
-                    }
-                    audioSourceSearchMessage?.let { message ->
-                        Text(
-                            text = message,
-                            style = PlayerTokens.SheetSubtitle,
-                            color = EuthopiarColors.TextWhite72,
-                            modifier = Modifier.padding(start = Dimens.spacing16, top = Dimens.spacing8)
-                        )
-                    }
-                }
+                AudioSourceSearchButton(isSearchingAudioSources, audioSourceSearchMessage, onSearchAudioSources)
             }
         }
 
         // Category Pills (All, Debrid, P2P, 4K, 1080p, 720p) with live counts
-        item(key = "category_filter_row") {
+        item(key = "category_filter_row", contentType = "category_filter_row") {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1162,7 +1265,7 @@ fun SourcesListContent(
         }
 
         // Header with count & Sort Dropdown
-        item(key = "sort_header_row") {
+        item(key = "sort_header_row", contentType = "sort_header_row") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1189,7 +1292,7 @@ fun SourcesListContent(
 
         // Empty state
         if (sortedServers.isEmpty()) {
-            item(key = "empty_sources_state") {
+            item(key = "empty_sources_state", contentType = "empty_sources_state") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1206,7 +1309,7 @@ fun SourcesListContent(
         } else {
             // Hero / Recommended Stream Card at top
             if (heroServer != null) {
-                item(key = "hero_stream_${heroServer.id}") {
+                item(key = "hero_stream_${heroServer.id}", contentType = "hero_stream") {
                     val isSelected = heroServer.id == selectedServer?.id
                     Box(modifier = Modifier.padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4)) {
                         StreamHeroCard(
@@ -1225,7 +1328,7 @@ fun SourcesListContent(
             }
 
             // Remaining Streams
-            items(remainingServers, key = { it.id }) { server ->
+            items(remainingServers, key = { it.id }, contentType = { "regular_stream" }) { server ->
                 val isSelected = server.id == selectedServer?.id
                 SourceItemRow(
                     server = server,
@@ -1237,7 +1340,7 @@ fun SourcesListContent(
         }
 
         // STILL SEARCHING Footer
-        item(key = "searching_footer") {
+        item(key = "searching_footer", contentType = "searching_footer") {
             AnimatedVisibility(
                 visible = isSearching,
                 enter = fadeIn(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeInMs else 150)),
@@ -1333,18 +1436,23 @@ fun SearchingFooter(count: Int) {
 internal fun PlayerGlassModalSheet(
     onDismissRequest: () -> Unit,
     sheetState: androidx.compose.material3.SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    isOverVideo: Boolean = false,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
 ) {
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
-    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassStyle = LocalGlassStyle.current
+    val isLiquidGlass = glassStyle == GlassStyle.LIQUID
     val isLowEnd = LocalContext.current.isLowEndHardware()
-    val effectiveBlur = uiBlurEnabled && !isLowEnd
+    val effectiveBlur = uiBlurEnabled && !isLowEnd && !isOverVideo
     val containerBg = EuthopiarGlassTokens.resolveSheetContainerColor(
         isLiquidGlass = isLiquidGlass,
         isAmoled = isAmoled,
-        blurEnabled = effectiveBlur
+        blurEnabled = effectiveBlur,
+        isOverVideo = isOverVideo
     )
+    val scrimColor = EuthopiarSlideUpTokens.scrimTint(glassStyle)
+        .copy(alpha = EuthopiarSlideUpTokens.scrimAlpha(glassStyle, blurEnabled = effectiveBlur && !isOverVideo))
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -1353,11 +1461,12 @@ internal fun PlayerGlassModalSheet(
         shape = PlayerTokens.RadiusBottomSheet,
         containerColor = containerBg,
         tonalElevation = 0.dp,
-        scrimColor = if (isLiquidGlass) Color.Black.copy(alpha = 0.42f) else PlayerTokens.SheetScrim,
+        scrimColor = scrimColor,
         dragHandle = {
             com.euthopiar.ui.components.EuthopiarSheetDragHandle(
                 isLiquidGlass = isLiquidGlass,
-                isAmoled = isAmoled
+                isAmoled = isAmoled,
+                drawTopRim = true
             )
         }
     ) {
@@ -1366,7 +1475,11 @@ internal fun PlayerGlassModalSheet(
         ) {
             com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
                 val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(sheetState)
-                ApplyWindowBlurEffect(enabled = effectiveBlur, dismissing = isDismissingSheet)
+                ApplyWindowBlurEffect(
+                    enabled = effectiveBlur,
+                    dismissing = isDismissingSheet,
+                    adjustResizeOnLegacy = true
+                )
                 content()
             }
         }

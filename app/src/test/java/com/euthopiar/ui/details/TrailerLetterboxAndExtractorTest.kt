@@ -47,4 +47,31 @@ class TrailerLetterboxAndExtractorTest {
         TrailerPlaybackResolver.invalidateCache("")
         TrailerPlaybackResolver.clearCache()
     }
+
+    @Test
+    fun testLetterboxTrackerResolveSampleHandlesFullFrameAndBars() {
+        val fullFrame = LetterboxTracker()
+        assertNull(fullFrame.resolveSample(0f))
+        assertNull(fullFrame.resolveSample(0f))
+        assertEquals(1.0f, fullFrame.resolveSample(0f)!!, 0.001f)
+
+        val boxed = LetterboxTracker()
+        assertNull(boxed.resolveSample(0.12f))
+        assertNull(boxed.resolveSample(0.12f))
+        val zoom = boxed.resolveSample(0.12f)
+        assertNotNull("After 3 stable samples, pre-reveal zoom must resolve", zoom)
+        assertTrue("Expected zoom > 1.2 for 12% bars", zoom!! > 1.2f)
+    }
+
+    @Test
+    fun testTrailerLetterboxCacheStoresAndClears() {
+        TrailerLetterboxCache.clear()
+        assertNull(TrailerLetterboxCache.get("https://youtu.be/abc"))
+        TrailerLetterboxCache.put("https://youtu.be/abc", 1.33f)
+        assertEquals(1.33f, TrailerLetterboxCache.get("https://youtu.be/abc")!!, 0.001f)
+        TrailerLetterboxCache.put("https://youtu.be/bad", 0.5f)
+        assertNull(TrailerLetterboxCache.get("https://youtu.be/bad"))
+        TrailerLetterboxCache.remove("https://youtu.be/abc")
+        assertNull(TrailerLetterboxCache.get("https://youtu.be/abc"))
+    }
 }

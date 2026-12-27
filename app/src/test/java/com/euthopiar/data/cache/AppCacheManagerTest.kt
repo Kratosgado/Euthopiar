@@ -209,6 +209,31 @@ class AppCacheManagerTest {
         assertEquals(5120L, breakdownAfter.metadataAndTempBytes)
     }
 
+    @Test
+    fun checkSymbolicLinkLegacy_handlesNormalFilesDirectoriesAndSymlinksSafely() {
+        val root = tempFolder.newFolder("symlink_legacy_test")
+        val subDir = File(root, "sub").apply { mkdirs() }
+        val normalFile = createSizedFile(subDir, "item.bin", 128, 1_750_000_000_000L)
+
+        // Plain JVM unit test has Build.VERSION.SDK_INT == 0, exercising the pre-API-26 path directly
+        assertEquals(false, AppCacheManager.checkSymbolicLink(subDir))
+        assertEquals(false, AppCacheManager.checkSymbolicLink(normalFile))
+        assertEquals(false, AppCacheManager.checkSymbolicLinkLegacy(normalFile))
+
+        val targetDir = tempFolder.newFolder("outside_target")
+        createSizedFile(targetDir, "big.mkv", 4096, 1_750_000_000_000L)
+        val linkDir = File(root, "link_to_target")
+        val created = try {
+            java.nio.file.Files.createSymbolicLink(linkDir.toPath(), targetDir.toPath())
+            true
+        } catch (_: Exception) {
+            false
+        }
+        if (created) {
+            assertEquals(true, AppCacheManager.checkSymbolicLinkLegacy(linkDir))
+        }
+    }
+
     private fun createSizedFile(parent: File, name: String, bytes: Int, lastModifiedMs: Long): File {
         return File(parent, name).apply {
             writeBytes(ByteArray(bytes) { 1 })

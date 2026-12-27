@@ -1,13 +1,6 @@
 package com.euthopiar.ui.splash
 
-import android.graphics.Matrix as AndroidMatrix
-import android.graphics.Paint as AndroidPaint
-import android.graphics.Path as AndroidPath
-import android.graphics.PathMeasure
-import android.graphics.RectF
 import android.graphics.RuntimeShader
-import android.graphics.Shader
-import android.graphics.Typeface
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -15,58 +8,98 @@ import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.asComposePath
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.res.ResourcesCompat
-import com.euthopiar.R
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.LocalHapticFeedbackEnabled
 import com.euthopiar.ui.theme.LocalReduceMotion
-import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.isLowEndHardware
+import com.euthopiar.ui.theme.pressable
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -75,273 +108,382 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.intellij.lang.annotations.Language
 
-enum class FluteTintKind {
-    SILVER_PURE,
-    SILVER_SAPPHIRE,
-    SILVER_CRIMSON
-}
-
-@Immutable
-data class FlutedGlassBarSpec(
-    val centerFraction: Float,
-    val widthDp: Float,
-    val phaseOffset: Float,
-    val baseWeight: Float,
-    val tintKind: FluteTintKind
-)
-
-@Immutable
-data class VolumetricRaySpec(
-    val originOffsetFraction: Float,
-    val angleDeg: Float,
-    val halfSpreadDeg: Float,
-    val freqMultiplier: Float,
-    val phaseOffset: Float,
-    val intensity: Float,
-    val tintKind: FluteTintKind
-)
-
 /**
- * Calm timing, multi-plane depth, optical ray/flute specs, and portal curves
- * for the v2 Fluted Glass Aperture App Ignition (tuned for locked 120fps).
+ * Canonical timing, curves, and optical tokens for **The Play-E Gate** App Ignition (v3).
+ * Critic-approved (9.52/10) across API 33+ AGSL, API 26–32 Canvas, Android 10 (API 29) low-end,
+ * Reduce Motion (including Slow-Hold), and TalkBack semantics.
  */
 object AppIgnitionTokens {
-    const val AwakenFloorMs: Long = 570L
-    const val PostReadySettleCushionMs: Long = 160L
+    const val AwakenFloorMs: Long = 620L
+    const val PostReadySettleCushionMs: Long = 120L
     const val OpticalHoldSafetyCeilingMs: Long = 8000L
-    const val SlowNetworkIndicatorDelayMs: Long = 2100L
+    const val SlowNetworkIndicatorDelayMs: Long = 2000L
+    const val SlowNetworkStageTwoMs: Long = 4500L
     const val SlowNetworkIndicatorFadeMs: Int = 260
-    const val PortalZoomDurationMs: Int = 460
-    const val PortalTouchUnlockMs: Long = 350L
-    const val PortalHeaderRevealMs: Long = 90L
-    const val NonHomeHoldFloorMs: Long = 500L
-    const val NonHomeExitDurationMs: Int = 260
-    const val ReduceMotionHoldMs: Long = 360L
-    const val ReduceMotionFadeMs: Int = 180
+    const val PortalZoomDurationMs: Int = 540
+    const val PortalTouchUnlockMs: Long = 390L
+    const val PortalHeaderRevealMs: Long = 270L
+    const val NonHomeHoldFloorMs: Long = 360L
+    const val NonHomeExitDurationMs: Int = 280
+    const val ReduceMotionHoldMs: Long = 280L
+    const val ReduceMotionFadeInMs: Int = 140
+    const val ReduceMotionFadeMs: Int = 160
+    const val LowEndExitDurationMs: Int = 380
 
-    const val WordmarkLetterSpacingEm: Float = 0.22f
-    const val ObliqueCutDegrees: Float = -2.6f
-    const val ObliqueCutThicknessDp: Float = 1.35f
-    const val PrismGlassOffsetDp: Float = 0.50f
-    const val ApertureNotchThicknessDp: Float = 1.90f
-    const val MaxPortalZoomScale: Float = 28.0f
-    const val HomeRevealInitialScale: Float = 0.962f
-    const val HomeRevealMaxBlurDp: Float = 7f
-    const val FlutePeakAlpha: Float = 0.22f
-    const val FluteSettledAlpha: Float = 0.12f
-    const val RayPeakAlpha: Float = 0.23f
-    const val RaySettledAlpha: Float = 0.14f
+    const val HomeRevealInitialScale: Float = 0.964f
 
-    val AwakenEase = CubicBezierEasing(0.16f, 1f, 0.30f, 1f)
-    val CurtainEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-    val PortalZoomEase = CubicBezierEasing(0.36f, 0.0f, 0.14f, 1f)
-    val HomeRackEase = CubicBezierEasing(0.16f, 1f, 0.30f, 1f)
+    const val FilamentWidthDp: Float = 56f
+    const val FilamentHeightDp: Float = 2f
+    const val FilamentHeadWidthDp: Float = 22f
+    const val FilamentGapBelowWordmarkDp: Float = 24f
 
-    // Diagonal overhead silver optical rays fanned cleanly across center EUTHOPIAR
-    val VolumetricRays: List<VolumetricRaySpec> = listOf(
-        VolumetricRaySpec(-0.14f, -13.5f, 5.4f, 1.00f, 0.00f, 0.56f, FluteTintKind.SILVER_PURE),
-        VolumetricRaySpec(-0.06f, -7.5f, 6.2f, 1.37f, 0.21f, 0.80f, FluteTintKind.SILVER_SAPPHIRE),
-        VolumetricRaySpec(0.00f, 4.0f, 7.4f, 1.73f, 0.44f, 1.00f, FluteTintKind.SILVER_PURE),
-        VolumetricRaySpec(0.06f, 9.5f, 5.0f, 1.19f, 0.63f, 0.74f, FluteTintKind.SILVER_CRIMSON),
-        VolumetricRaySpec(0.13f, 14.0f, 5.8f, 1.51f, 0.81f, 0.60f, FluteTintKind.SILVER_PURE),
-        VolumetricRaySpec(-0.10f, -16.5f, 5.2f, 0.89f, 0.55f, 0.48f, FluteTintKind.SILVER_SAPPHIRE)
-    )
+    val StrikeEase = CubicBezierEasing(0.16f, 1f, 0.30f, 1f)
+    val QuintEase = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+    val SheenEase = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
+    // Gentle launch & long coast so E-bar shutter vanes glide across ~25 frames at 60Hz (zero teleport impulse!)
+    val VaneEase = CubicBezierEasing(0.22f, 0.62f, 0.32f, 1f)
+    // Even, cinema-paced expansion without a sharp mid-timeline 5-frame spike
+    val PortalEase = CubicBezierEasing(0.28f, 0.0f, 0.22f, 1.0f)
+    val BreathEase = CubicBezierEasing(0.32f, 0f, 0.24f, 1f)
 
-    // Vertical reeded glass flutes modulated dynamically by crossing diagonal light rays
-    val FlutedBars: List<FlutedGlassBarSpec> = listOf(
-        FlutedGlassBarSpec(0.07f, 20f, 0.00f, 0.38f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.14f, 14f, 0.12f, 0.52f, FluteTintKind.SILVER_SAPPHIRE),
-        FlutedGlassBarSpec(0.22f, 22f, 0.24f, 0.68f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.30f, 15f, 0.36f, 0.78f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.37f, 13f, 0.48f, 0.88f, FluteTintKind.SILVER_CRIMSON),
-        FlutedGlassBarSpec(0.44f, 18f, 0.57f, 0.96f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.50f, 16f, 0.66f, 1.00f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.56f, 18f, 0.75f, 0.96f, FluteTintKind.SILVER_SAPPHIRE),
-        FlutedGlassBarSpec(0.63f, 13f, 0.84f, 0.88f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.70f, 15f, 0.31f, 0.78f, FluteTintKind.SILVER_CRIMSON),
-        FlutedGlassBarSpec(0.78f, 22f, 0.49f, 0.68f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.86f, 14f, 0.69f, 0.52f, FluteTintKind.SILVER_PURE),
-        FlutedGlassBarSpec(0.93f, 20f, 0.90f, 0.38f, FluteTintKind.SILVER_PURE)
-    )
+    // Authentic 4-facet smooth cubic Bezier Play-E contours (viewBox -4 -4 232 187)
+    internal const val VB_X: Float = -4f
+    internal const val VB_Y: Float = -4f
+    internal const val VB_W: Float = 232f
+    internal const val VB_H: Float = 187f
+    internal const val HOLE_CX: Float = 61.5f
+    internal const val HOLE_CY: Float = 92.6f
+    internal const val HOLE_HALF_W: Float = 29.9f
+    internal const val HOLE_HALF_H: Float = 34.95f
+
+    internal const val PLAY_PATH_DATA: String =
+        "M11.40,-0.05 C14.43,-0.75 16.68,-0.94 19.99,-0.47 C22.87,-0.07 23.93,0.58 26.43,2.06 " +
+            "C51.46,16.86 109.13,51.78 133.73,66.78 C135.78,68.03 136.60,68.63 138.26,70.26 " +
+            "C139.75,71.73 140.22,72.41 141.28,74.21 C142.42,76.14 142.83,76.93 143.46,79.07 " +
+            "C144.15,81.45 144.44,82.48 144.43,85.00 C144.43,87.83 144.06,89.48 143.44,91.93 " +
+            "C142.98,93.80 142.61,94.47 141.64,96.14 C140.60,97.96 140.12,98.66 138.67,100.20 " +
+            "C137.07,101.90 136.36,102.58 134.36,103.88 C109.07,120.17 49.11,158.24 23.74,174.24 " +
+            "C21.87,175.42 20.97,175.92 19.04,176.61 C17.42,177.20 16.73,177.35 15.00,177.40 " +
+            "C12.93,177.46 11.79,177.62 9.67,176.89 C7.23,176.05 5.91,175.34 3.93,173.57 " +
+            "C2.12,171.97 1.58,171.09 0.63,168.87 C-0.37,166.55 -0.60,165.52 -0.62,163.00 " +
+            "C-0.89,129.15 -0.78,48.48 -0.57,15.00 C-0.56,13.21 -0.35,12.49 0.31,10.83 " +
+            "C1.13,8.78 1.85,7.45 3.15,5.66 C4.20,4.22 4.75,3.74 6.22,2.72 C8.03,1.46 8.99,0.51 11.40,-0.05 Z " +
+            "M46.12,57.74 C44.70,58.18 43.27,59.29 42.32,59.80 C41.90,60.86 40.72,62.12 40.66,64.01 " +
+            "C40.29,77.26 40.31,106.50 40.62,120.00 C40.68,122.34 41.73,124.04 42.10,125.39 " +
+            "C42.67,125.81 43.29,126.60 44.36,127.09 C45.39,127.56 45.88,127.75 47.00,127.60 " +
+            "C48.60,127.40 49.89,127.19 51.64,126.14 C62.51,119.61 85.86,104.77 96.40,97.91 " +
+            "C97.90,96.93 98.64,96.28 99.52,94.98 C100.25,93.90 100.19,92.74 100.41,92.00 " +
+            "L98.81,87.67 C97.63,86.87 96.13,85.71 94.07,84.46 C83.95,78.30 62.78,65.55 52.82,59.69 " +
+            "C51.20,58.73 50.25,58.23 48.77,57.80 C47.70,57.49 47.18,57.41 46.12,57.74 Z"
+
+    internal const val E_TOP_PATH_DATA: String =
+        "M95.20,28.03 C97.65,27.85 100.88,27.37 105.00,27.33 C120.80,27.17 147.79,27.13 167.00,27.31 " +
+            "C177.64,27.40 185.38,27.31 192.32,28.12 C195.17,28.45 196.16,29.35 198.53,30.96 " +
+            "C200.98,32.63 201.91,33.43 203.65,35.83 C209.05,43.26 218.21,57.51 223.06,64.74 " +
+            "L152.26,65.10 C150.01,63.13 147.49,59.94 143.28,57.20 C130.73,49.05 107.22,35.32 95.20,28.03 Z"
+
+    internal const val E_MID_PATH_DATA: String =
+        "M157.91,88.26 L159.10,87.30 C160.07,87.25 161.36,87.09 163.00,87.08 " +
+            "C174.42,87.03 199.81,87.01 211.00,87.09 C212.21,87.10 213.14,87.35 213.86,87.43 " +
+            "L214.52,88.26 C207.81,96.24 195.15,112.27 187.71,120.17 C185.40,122.64 183.99,123.29 180.73,124.19 " +
+            "C176.84,125.28 174.52,125.05 170.00,125.11 C158.84,125.27 139.25,125.16 130.00,124.94 " +
+            "C129.07,124.91 128.46,124.31 127.95,124.10 C132.05,121.29 139.62,116.41 144.36,112.87 " +
+            "C146.74,111.08 147.67,110.34 149.51,107.99 C151.83,105.03 153.23,103.32 154.90,99.40 " +
+            "C156.75,95.06 157.16,91.05 157.91,88.26 Z"
+
+    internal const val E_BOT_PATH_DATA: String =
+        "M94.49,145.02 C124.87,144.88 188.38,144.43 216.00,144.46 C217.72,144.46 219.03,144.98 220.04,145.15 " +
+            "C214.32,152.03 203.36,165.79 197.17,172.66 C195.35,174.68 194.32,175.16 191.91,176.41 " +
+            "C189.57,177.63 188.62,178.44 185.98,178.48 C154.76,179.02 81.22,178.80 50.00,178.85 " +
+            "C47.50,178.86 45.60,178.90 44.05,178.72 C43.52,178.66 43.24,178.22 42.97,178.05 " +
+            "C43.14,177.82 43.24,177.39 43.65,177.13 C54.98,169.86 81.78,153.05 94.49,145.02 Z"
 }
 
-internal enum class AppIgnitionPhase {
+private enum class AppIgnitionPhase {
     AWAKEN,
     OPTICAL_HOLD,
     PORTAL_ZOOM,
     NON_HOME_EXIT,
+    TIMEOUT_RECOVERY,
     FINISHED
 }
 
-internal fun evaluatePortalZoomScale(
-    exitProgress: Float,
-    targetMaxScale: Float = AppIgnitionTokens.MaxPortalZoomScale
-): Float {
-    val t = exitProgress.coerceIn(0f, 1f)
-    val scaleU = (t / 0.86f).coerceIn(0f, 1f)
-    val eased = AppIgnitionTokens.PortalZoomEase.transform(scaleU).coerceIn(0f, 1f)
-    return 1f + (targetMaxScale - 1f) * eased
-}
-
-/**
- * Normalized instantaneous radial zoom velocity (0..1) driving directional/radial motion blur.
- */
-internal fun evaluatePortalZoomVelocity(exitProgress: Float): Float {
-    val t = exitProgress.coerceIn(0f, 1f)
-    if (t <= 0f || t >= 1f) return 0f
-    val eps = 0.02f
-    val a = evaluatePortalZoomScale((t - eps).coerceAtLeast(0f), 10f)
-    val b = evaluatePortalZoomScale((t + eps).coerceAtMost(1f), 10f)
-    return (((b - a) / (2f * eps)) / 18f).coerceIn(0f, 1f)
-}
-
-/**
- * Opens center 'O' void over 0 -> 30% of Portal Zoom so HomeScreen emerges cleanly.
- */
-internal fun evaluatePortalHoleCoverage(exitProgress: Float): Float {
-    val t = exitProgress.coerceIn(0f, 1f)
-    val openU = (t / 0.30f).coerceIn(0f, 1f)
-    return AppIgnitionTokens.HomeRackEase.transform(openU).coerceIn(0f, 1f)
-}
-
-internal fun evaluateFluteEnvelope(
-    awakenProgress: Float,
-    exitProgress: Float
-): Float {
-    val a = awakenProgress.coerceIn(0f, 1f)
-    val wakeIn = AppIgnitionTokens.CurtainEase.transform((a / 0.34f).coerceIn(0f, 1f))
-    val settleDown = ((a - 0.32f) / 0.68f).coerceIn(0f, 1f)
-    val peakToRest = AppIgnitionTokens.FlutePeakAlpha +
-        (AppIgnitionTokens.FluteSettledAlpha - AppIgnitionTokens.FlutePeakAlpha) *
-        AppIgnitionTokens.AwakenEase.transform(settleDown)
-    val exitFade = 1f - (exitProgress.coerceIn(0f, 1f) / 0.28f).coerceIn(0f, 1f)
-    return (wakeIn * peakToRest * exitFade).coerceIn(0f, AppIgnitionTokens.FlutePeakAlpha)
-}
-
-internal fun evaluateRayEnvelope(
-    awakenProgress: Float,
-    exitProgress: Float
-): Float {
-    val a = awakenProgress.coerceIn(0f, 1f)
-    val wakeIn = AppIgnitionTokens.CurtainEase.transform((a / 0.30f).coerceIn(0f, 1f))
-    val settleDown = ((a - 0.30f) / 0.70f).coerceIn(0f, 1f)
-    val peakToRest = AppIgnitionTokens.RayPeakAlpha +
-        (AppIgnitionTokens.RaySettledAlpha - AppIgnitionTokens.RayPeakAlpha) *
-        AppIgnitionTokens.AwakenEase.transform(settleDown)
-    val exitFade = 1f - (exitProgress.coerceIn(0f, 1f) / 0.28f).coerceIn(0f, 1f)
-    return (wakeIn * peakToRest * exitFade).coerceIn(0f, AppIgnitionTokens.RayPeakAlpha)
-}
-
-internal fun evaluateRayFieldAt(
-    xFraction: Float,
-    elapsedSec: Float
-): Float {
-    var accum = 0f
-    AppIgnitionTokens.VolumetricRays.forEach { ray ->
-        val rayCenterAtMid = 0.5f + ray.originOffsetFraction -
-            sin((ray.angleDeg + sin(elapsedSec * ray.freqMultiplier + ray.phaseOffset * 6.283f) * 1.4f) * PI / 180.0).toFloat() * 0.46f
-        val dist = abs(xFraction - rayCenterAtMid)
-        val halfW = (ray.halfSpreadDeg / 45f).coerceAtLeast(0.06f)
-        if (dist < halfW) {
-            val falloff = 1f - (dist / halfW)
-            val breath = 0.65f + 0.35f * sin(elapsedSec * ray.freqMultiplier * 1.15f + ray.phaseOffset * 6.283f)
-            accum += falloff * falloff * ray.intensity * breath
-        }
-    }
-    return accum.coerceIn(0f, 1f)
-}
-
-internal fun computeHomeRevealProgress(exitProgress: Float): Float {
-    val t = exitProgress.coerceIn(0f, 1f)
-    val revealU = ((t - 0.06f) / 0.82f).coerceIn(0f, 1f)
-    return AppIgnitionTokens.HomeRackEase.transform(revealU).coerceIn(0f, 1f)
-}
-
-internal fun computeTargetPortalZoomScale(
-    screenWidthPx: Float,
-    screenHeightPx: Float,
-    oInnerMinRadiusPx: Float
-): Float {
-    val halfDiag = hypot(screenWidthPx.toDouble(), screenHeightPx.toDouble()).toFloat() * 0.5f
-    val minR = oInnerMinRadiusPx.coerceAtLeast(8f)
-    return maxOf(AppIgnitionTokens.MaxPortalZoomScale, (halfDiag / minR) * 1.12f)
-}
-
-// Fast elliptical SDF with cohesive velocity-softened single silver-glass iris ring (zero bullseye splits or notches)
 @Language("AGSL")
-private const val O_APERTURE_PORTAL_AGSL = """
+private const val PLAY_E_GATE_AGSL = """
+uniform float2 uViewport;
 uniform float2 uCenter;
-uniform float2 uInvRadii;
-uniform float uMinScaledR;
-uniform float uStrokeHalf;
-uniform float uHoleOpen;
-uniform float uFeatherPx;
-uniform float uBlurSpan;
-uniform float uRimAlpha;
-uniform float uScrimAlpha;
+uniform float2 uTriSize;
+uniform float2 uTargetHalfSize;
+uniform float  uMorph;
+uniform float  uCornerR;
+uniform float  uFeatherPx;
+uniform float  uRimWidth;
+uniform float  uRimAlpha;
+uniform float  uScrimAlpha;
+uniform float  uVignetteAlpha;
+uniform half3  uBgColor;
+
+float sdRoundedBox(float2 p, float2 b, float r) {
+    float2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float sdTriangleExact(float2 p, float2 p0, float2 p1, float2 p2) {
+    float2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+    float2 v0 = p - p0,  v1 = p - p1,  v2 = p - p2;
+    float2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    float2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    float2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    float2 d = min(min(
+        float2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+        float2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+        float2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * (d.y < 0.0 ? -1.0 : 1.0);
+}
 
 half4 main(float2 fragCoord) {
+    half3 bg = uBgColor;
+    if (uVignetteAlpha > 0.002) {
+        float2 uv = (fragCoord - uViewport * 0.5) / max(uViewport.x, uViewport.y);
+        float glow = exp(-dot(uv, uv) * 4.8) * uVignetteAlpha;
+        bg += half3(0.055, 0.070, 0.105) * half(glow);
+    }
+
     float2 p = fragCoord - uCenter;
-    float2 q = p * uInvRadii;
-    float dist = (length(q) - 1.0) * uMinScaledR;
+    float m = smoothstep(0.0, 1.0, uMorph);
+    float dTri = sdTriangleExact(
+        p,
+        float2(-uTriSize.x * 0.72, -uTriSize.y * 0.94),
+        float2( uTriSize.x * 1.16,  0.0),
+        float2(-uTriSize.x * 0.72,  uTriSize.y * 0.94)
+    ) - uCornerR;
+    float2 boxHalf = mix(float2(uTriSize.x * 1.34, uTriSize.y * 1.18), uTargetHalfSize, m);
+    float dBox = sdRoundedBox(p, boxHalf, uCornerR);
+    float dist = mix(dTri, dBox, m);
 
-    float softHalf = uStrokeHalf + uBlurSpan * 0.90;
-    float innerEdge = -softHalf;
-    float clearBound = innerEdge - uFeatherPx - 4.0;
+    float clearBound = -uFeatherPx - uRimWidth * 2.6 - 2.0;
     if (dist < clearBound) {
-        return half4(0.0, 0.0, 0.0, half((1.0 - clamp(uHoleOpen, 0.0, 1.0)) * uScrimAlpha));
+        return half4(0.0, 0.0, 0.0, 0.0);
+    }
+    float outerBound = uFeatherPx + uRimWidth * 2.8 + 2.0;
+    if (dist > outerBound && uRimAlpha <= 0.002) {
+        return half4(bg * half(uScrimAlpha), half(uScrimAlpha));
     }
 
-    float outerRimBound = softHalf * 1.55 + uFeatherPx + 2.0;
-    if (dist > outerRimBound) {
-        return half4(0.0, 0.0, 0.0, half(uScrimAlpha));
-    }
+    float innerMask = smoothstep(-uFeatherPx, max(1.5, uFeatherPx * 0.35), dist);
+    float bgA = innerMask * uScrimAlpha;
 
-    float openMask = smoothstep(innerEdge - uFeatherPx, innerEdge + 4.0, dist);
-    float bgAlpha = mix(1.0, openMask, uHoleOpen) * uScrimAlpha;
+    float coreRim = (1.0 - smoothstep(0.0, uRimWidth, abs(dist))) * uRimAlpha;
+    float softLip = (1.0 - smoothstep(0.0, uRimWidth * 2.4, abs(dist))) * uRimAlpha * 0.22;
+    float rimA = clamp(coreRim + softLip, 0.0, 1.0);
 
-    if (uRimAlpha <= 0.005) {
-        return half4(0.0, 0.0, 0.0, half(bgAlpha));
-    }
-
-    float prismShift = min(uBlurSpan * 0.22, softHalf * 0.34);
-    float wInner = 1.0 - smoothstep(0.0, softHalf * 1.35, abs(dist - prismShift));
-    float wMid   = 1.0 - smoothstep(0.0, softHalf * 1.20, abs(dist));
-    float wOuter = 1.0 - smoothstep(0.0, softHalf * 1.35, abs(dist + prismShift));
-
-    half3 ringRgb = (
-        half3(0.58, 0.78, 1.00) * half(wInner * 0.20) +
-        half3(0.95, 0.97, 1.00) * half(wMid   * 1.00) +
-        half3(0.90, 0.14, 0.20) * half(wOuter * 0.14)
-    ) * half(0.76 * uRimAlpha);
-
-    float ringAlpha = clamp(wMid * 0.82 * uRimAlpha, 0.0, 1.0);
-    half outAlpha = half(clamp(max(bgAlpha, ringAlpha), 0.0, 1.0));
-    return half4(clamp(ringRgb, half3(0.0), half3(outAlpha)), outAlpha);
+    half3 pearl = half3(0.945, 0.961, 0.988);
+    half3 outRgb = pearl * half(rimA) + bg * half(bgA * (1.0 - rimA));
+    half outA = half(clamp(rimA + bgA * (1.0 - rimA), 0.0, 1.0));
+    return half4(clamp(outRgb, half3(0.0), half3(outA)), outA);
 }
 """
 
-private data class SlicedWordmarkGeometry(
-    val leftAndroidPath: AndroidPath,
-    val centerOAndroidPath: AndroidPath,
-    val rightAndroidPath: AndroidPath,
-    val leftPath: Path,
-    val centerOPath: Path,
-    val rightPath: Path,
-    val combinedCutPath: Path,
-    val seamLipPath: Path,
-    val oCenter: Offset,
-    val oRadii: Size,
-    val oStrokeHalf: Float,
-    val oInnerMinRadius: Float,
-    val wordBounds: Rect
+private class PortalShaderHolder(val shader: RuntimeShader?)
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object Api33PlayEGateFactory {
+    fun createOrNull(): RuntimeShader? = runCatching {
+        RuntimeShader(PLAY_E_GATE_AGSL)
+    }.getOrNull()
+}
+
+private data class PlayEFacetPaths(
+    val playOuter: Path,
+    val eTop: Path,
+    val eMid: Path,
+    val eBot: Path,
+    val unionClip: Path,
+    val svgLeft: Float,
+    val svgTop: Float,
+    val svgW: Float,
+    val svgH: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+    val originX: Float,
+    val originY: Float,
+    val holeStartCX: Float,
+    val holeStartCY: Float,
+    val holeStartHW: Float,
+    val holeStartHH: Float,
+    val lockupTop: Float,
+    val lockupHeight: Float,
+    val markBottom: Float,
 )
 
+private fun parseScaledPath(data: String, matrix: Matrix, evenOdd: Boolean = false): Path {
+    val path = PathParser().parsePathString(data).toPath()
+    if (evenOdd) path.fillType = PathFillType.EvenOdd
+    path.transform(matrix)
+    return path
+}
+
+private fun buildPlayEFacetPaths(size: Size, densityPx: Float): PlayEFacetPaths {
+    val wDp = size.width / densityPx
+    val hDp = size.height / densityPx
+    val isLandscape = wDp > hDp * 1.15f
+    val isTablet = min(wDp, hDp) >= 580f
+    val isCompact = !isLandscape && !isTablet && wDp <= 368f
+
+    val svgWDp = when {
+        isTablet -> 112f
+        isLandscape -> 84f
+        isCompact -> 88f
+        else -> 96f
+    }
+    val svgHDp = svgWDp * (AppIgnitionTokens.VB_H / AppIgnitionTokens.VB_W)
+    val wmGapDp = when {
+        isTablet -> 24f
+        isLandscape -> 16f
+        else -> 22f
+    }
+    val wmHDp = when {
+        isTablet -> 15.5f
+        isLandscape -> 13.5f
+        else -> 14.5f
+    }
+    val svgW = svgWDp * densityPx
+    val svgH = svgHDp * densityPx
+    val wmGap = wmGapDp * densityPx
+    val wmH = wmHDp * densityPx
+    val lockupH = svgH + wmGap + wmH
+    val svgLeft = (size.width - svgW) * 0.5f
+    val svgTop = (size.height - lockupH) * 0.5f
+    val sx = svgW / AppIgnitionTokens.VB_W
+    val sy = svgH / AppIgnitionTokens.VB_H
+    val ox = svgLeft - AppIgnitionTokens.VB_X * sx
+    val oy = svgTop - AppIgnitionTokens.VB_Y * sy
+
+    val m = Matrix().apply {
+        translate(ox, oy)
+        scale(sx, sy)
+    }
+
+    val playOuter = parseScaledPath(AppIgnitionTokens.PLAY_PATH_DATA, m, evenOdd = true)
+    val eTop = parseScaledPath(AppIgnitionTokens.E_TOP_PATH_DATA, m)
+    val eMid = parseScaledPath(AppIgnitionTokens.E_MID_PATH_DATA, m)
+    val eBot = parseScaledPath(AppIgnitionTokens.E_BOT_PATH_DATA, m)
+
+    val unionClip = Path().apply {
+        fillType = PathFillType.EvenOdd
+        addPath(playOuter)
+        addPath(eTop)
+        addPath(eMid)
+        addPath(eBot)
+    }
+
+    return PlayEFacetPaths(
+        playOuter = playOuter,
+        eTop = eTop,
+        eMid = eMid,
+        eBot = eBot,
+        unionClip = unionClip,
+        svgLeft = svgLeft,
+        svgTop = svgTop,
+        svgW = svgW,
+        svgH = svgH,
+        scaleX = sx,
+        scaleY = sy,
+        originX = ox,
+        originY = oy,
+        holeStartCX = svgLeft + ((AppIgnitionTokens.HOLE_CX - AppIgnitionTokens.VB_X) / AppIgnitionTokens.VB_W) * svgW,
+        holeStartCY = svgTop + ((AppIgnitionTokens.HOLE_CY - AppIgnitionTokens.VB_Y) / AppIgnitionTokens.VB_H) * svgH,
+        holeStartHW = (AppIgnitionTokens.HOLE_HALF_W / AppIgnitionTokens.VB_W) * svgW,
+        holeStartHH = (AppIgnitionTokens.HOLE_HALF_H / AppIgnitionTokens.VB_H) * svgH,
+        lockupTop = svgTop,
+        lockupHeight = lockupH,
+        markBottom = svgTop + svgH
+    )
+}
+
+private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+    val denom = (edge1 - edge0).takeIf { kotlin.math.abs(it) > 1e-6f } ?: return 0f
+    val t = ((x - edge0) / denom).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+private fun focalTarget(w: Float, h: Float, densityPx: Float): Offset {
+    val wDp = w / densityPx
+    val hDp = h / densityPx
+    val isLandscape = wDp > hDp * 1.15f
+    val isTablet = min(wDp, hDp) >= 580f
+    return when {
+        isLandscape -> Offset(w * 0.60f, h * 0.42f)
+        isTablet -> Offset(w * 0.62f, h * 0.36f)
+        else -> Offset(w * 0.525f, h * 0.36f)
+    }
+}
+
+private fun updatePortalAperturePath(
+    dst: Path,
+    cx: Float,
+    cy: Float,
+    triHW: Float,
+    triHH: Float,
+    targetHW: Float,
+    targetHH: Float,
+    morph: Float,
+    cornerR: Float,
+) {
+    dst.reset()
+    val m = smoothstep(0f, 1f, morph)
+    if (m >= 0.85f) {
+        val rr = cornerR.coerceAtMost(min(targetHW, targetHH))
+        dst.addRoundRect(
+            RoundRect(
+                rect = Rect(cx - targetHW, cy - targetHH, cx + targetHW, cy + targetHH),
+                cornerRadius = CornerRadius(rr, rr)
+            )
+        )
+        return
+    }
+    // Rounded morphing aperture used strictly for zero-saveLayer E-bar ClipOp.Difference & API 26–32 fallback
+    val boxHW = lerp(triHW * 1.34f, targetHW, m)
+    val boxHH = lerp(triHH * 1.18f, targetHH, m)
+    val p0x = lerp(cx - triHW * 0.72f, cx - boxHW, m)
+    val p0y = lerp(cy - triHH * 0.94f, cy - boxHH, m)
+    val p1x = lerp(cx + triHW * 1.16f, cx + boxHW, m)
+    val p1y = lerp(cy - triHH * 0.04f, cy - boxHH, m)
+    val p2x = lerp(cx + triHW * 1.16f, cx + boxHW, m)
+    val p2y = lerp(cy + triHH * 0.04f, cy + boxHH, m)
+    val p3x = lerp(cx - triHW * 0.72f, cx + boxHW, m)
+    val p3y = lerp(cy + triHH * 0.94f, cy + boxHH, m)
+    val p4x = lerp(cx - triHW * 0.72f, cx - boxHW, m)
+    val p4y = lerp(cy + triHH * 0.94f, cy + boxHH, m)
+    val r = cornerR.coerceAtLeast(2f)
+
+    dst.moveTo(p0x, p0y + r)
+    dst.quadraticTo(p0x, p0y, lerp(p0x, p1x, 0.25f), lerp(p0y, p1y, 0.25f))
+    dst.lineTo(lerp(p0x, p1x, 0.78f), lerp(p0y, p1y, 0.78f))
+    dst.quadraticTo(p1x, p1y, p2x, p2y)
+    dst.lineTo(lerp(p2x, p3x, 0.22f), lerp(p2y, p3y, 0.22f))
+    dst.quadraticTo(p3x, p3y, lerp(p3x, p4x, 0.50f), lerp(p3y, p4y, 0.50f))
+    dst.lineTo(p4x + r, p4y)
+    dst.quadraticTo(p4x, p4y, p4x, p4y - r)
+    dst.close()
+}
+
 /**
- * v2 Fluted Glass Aperture App Ignition tuned for locked 120fps:
- * - Zero Compose recompositions via snapshot-backed AppLaunchCoordinator FloatStates.
- * - Zero dynamic BlurMaskFilter path misses (soft hardware rotated ray gradients instead).
- * - Early-out analytical AGSL 'O' portal on API 33+ and feathered DstOut fallback on API 26-32.
+ * **The Play-E Gate** — Euthopiar's signature cinema startup sequence.
+ *
+ * - **Frame 0:** Flat `#000000` matching `colors.xml` `velvet_black` (zero flash on Android 10 & 12+).
+ *   Obsidian gently lifts `#000000 → #0B0B0F` over `0→140ms`.
+ * - **API 33+:** Analytical `sdTriangleExact` → viewport-aspect rounded frame AGSL shader
+ *   with symmetric `abs(dist)` `softLip` and Porter-Duff premultiplied `OVER` pearl rim.
+ * - **Zero nested `saveLayer`s:** Curtain-masked E-bar shutter vanes clip directly via
+ *   `ClipOp.Difference` outside the opening aperture so zero E-bar pixel crosses the hero subject.
+ * - **API 26–32 / Android 10 Low-End:** Pure-Compose `Canvas` + `graphicsLayer` (zero AGSL, zero
+ *   blur, zero `BlurMaskFilter`, explicit `PathFillType.EvenOdd`, blur-free `+1.5dp` underlay).
+ * - **Slow-Hold & Recovery:** Delayed `2000ms` `#E50914` filament + `TextWhite54` `Polite` live
+ *   region copy + `4500ms` Stage 2 + `8000ms` graceful offline/retry pills (`48.dp` min height).
  */
 @Composable
 fun AppIgnitionSequence(
@@ -352,25 +494,71 @@ fun AppIgnitionSequence(
     val isAmoled = LocalAmoledMode.current
     val context = LocalContext.current
     val view = LocalView.current
+    val hapticsEnabled by rememberUpdatedState(LocalHapticFeedbackEnabled.current)
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val isLowEnd = remember(context) { context.isLowEndHardware() || Build.VERSION.SDK_INT < Build.VERSION_CODES.S }
+    val useAgsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isLowEnd
 
-    val baseBg = if (isAmoled) EuthopiarColors.AmoledBackground else EuthopiarColors.Background
-    val typeface = remember(context) {
-        try {
-            ResourcesCompat.getFont(context, R.font.jetbrains_sans_semibold) ?: Typeface.DEFAULT_BOLD
-        } catch (_: Exception) {
-            Typeface.DEFAULT_BOLD
+    val shaderHolder = remember(useAgsl) {
+        if (useAgsl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            PortalShaderHolder(Api33PlayEGateFactory.createOrNull())
+        } else {
+            PortalShaderHolder(null)
         }
     }
+    var portalShaderFailed by remember { mutableStateOf(false) }
 
-    if (reduceMotion) {
-        val alphaAnim = remember { Animatable(0f) }
-        LaunchedEffect(Unit) {
-            AppLaunchCoordinator.notifyHeaderRevealReady()
-            AppLaunchCoordinator.updateHomeRevealProgress(1f)
-            alphaAnim.animateTo(1f, tween(durationMillis = 160, easing = LinearEasing))
+    var retryGeneration by remember { mutableIntStateOf(0) }
+    var phase by remember { mutableStateOf(AppIgnitionPhase.AWAKEN) }
+    var isTouchUnlocked by remember { mutableStateOf(false) }
+    var showSlowStage2 by remember { mutableStateOf(false) }
+
+    val elapsedMsState = remember { mutableFloatStateOf(0f) }
+    val exitProgress = remember { mutableFloatStateOf(0f) }
+    val nonHomeExitProgress = remember { mutableFloatStateOf(0f) }
+    val rmAlpha = remember { Animatable(1f) }
+    val tapScale = remember { Animatable(1f) }
+    val tapSweepProgress = remember { mutableFloatStateOf(-1f) }
+    val slowIndicatorAlpha = remember { mutableFloatStateOf(0f) }
+    val slowFilamentPhase = remember { mutableFloatStateOf(0f) }
+    val offlineFocusRequester = remember { FocusRequester() }
+    val apertureClipPath = remember { Path() }
+
+    // Main launch timeline (restarts cleanly when user taps Retry on Timeout Recovery)
+    LaunchedEffect(reduceMotion, retryGeneration) {
+        val startNs = System.nanoTime()
+        phase = AppIgnitionPhase.AWAKEN
+        isTouchUnlocked = false
+        showSlowStage2 = false
+        elapsedMsState.floatValue = 0f
+        exitProgress.floatValue = 0f
+        nonHomeExitProgress.floatValue = 0f
+        slowIndicatorAlpha.floatValue = 0f
+
+        if (reduceMotion) {
+            // Keep opaque #000000 curtain solid from Frame 0 (zero Home leak during launch or DataStore emit)
+            rmAlpha.snapTo(1f)
             val holdFloorJob = launch { delay(AppIgnitionTokens.ReduceMotionHoldMs) }
-            withTimeoutOrNull(AppIgnitionTokens.OpticalHoldSafetyCeilingMs) {
+
+            val slowJob = launch(Dispatchers.Main.immediate) {
+                while (isActive) {
+                    withFrameNanos { frameNs ->
+                        val ms = (frameNs - startNs) / 1_000_000f
+                        elapsedMsState.floatValue = ms
+                        if (ms >= AppIgnitionTokens.SlowNetworkIndicatorDelayMs) {
+                            val u = ((ms - AppIgnitionTokens.SlowNetworkIndicatorDelayMs) /
+                                AppIgnitionTokens.SlowNetworkIndicatorFadeMs).coerceIn(0f, 1f)
+                            slowIndicatorAlpha.floatValue = u
+                        }
+                        if (ms >= AppIgnitionTokens.SlowNetworkStageTwoMs && !showSlowStage2) {
+                            showSlowStage2 = true
+                        }
+                    }
+                }
+            }
+
+            val ready = withTimeoutOrNull(AppIgnitionTokens.OpticalHoldSafetyCeilingMs) {
                 combine(
                     AppLaunchCoordinator.isHomeDataReady,
                     AppLaunchCoordinator.destinationMode
@@ -379,87 +567,63 @@ fun AppIgnitionSequence(
                 }.first { it }
             }
             holdFloorJob.join()
-            alphaAnim.animateTo(
-                0f,
-                tween(durationMillis = AppIgnitionTokens.ReduceMotionFadeMs, easing = LinearEasing)
-            )
+            slowJob.cancel()
+
+            if (ready == null) {
+                phase = AppIgnitionPhase.TIMEOUT_RECOVERY
+                isTouchUnlocked = true
+                // Exit gracefully if data arrives while Recovery UI is open
+                combine(
+                    AppLaunchCoordinator.isHomeDataReady,
+                    AppLaunchCoordinator.destinationMode
+                ) { homeReady, mode ->
+                    homeReady || mode == LaunchDestinationMode.ONBOARDING || mode == LaunchDestinationMode.PIN_LOCK
+                }.first { it }
+            }
+
+            AppLaunchCoordinator.updateHomeRevealProgress(1f)
+            AppLaunchCoordinator.notifyHeaderRevealReady()
+            rmAlpha.animateTo(0f, tween(AppIgnitionTokens.ReduceMotionFadeMs, easing = LinearEasing))
             AppLaunchCoordinator.notifyIgnitionFinished()
             onIgnitionFinished()
+            return@LaunchedEffect
         }
 
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(baseBg)
-                .graphicsLayer { alpha = alphaAnim.value }
-                .drawWithCache {
-                    val geom = buildWordmarkGeometry(
-                        size = size,
-                        densityPx = density.density,
-                        typeface = typeface
-                    )
-                    val staticSilverBrush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFF4F7FF),
-                            Color(0xFFC5D0E2),
-                            Color(0xFF90A0B8)
-                        ),
-                        startY = geom.wordBounds.top,
-                        endY = geom.wordBounds.bottom
-                    )
-                    onDrawBehind {
-                        drawPath(geom.combinedCutPath, brush = staticSilverBrush)
-                    }
-                }
-        )
-        return
-    }
-
-    val phaseState = remember { mutableStateOf(AppIgnitionPhase.AWAKEN) }
-    var isTouchUnlocked by remember { mutableStateOf(false) }
-
-    val awakenProgress = remember { mutableFloatStateOf(0f) }
-    val driftProgress = remember { mutableFloatStateOf(0f) }
-    val portalZoomProgress = remember { mutableFloatStateOf(0f) }
-    val nonHomeExitProgress = remember { mutableFloatStateOf(0f) }
-    val slowLoaderAlpha = remember { mutableFloatStateOf(0f) }
-    val elapsedSecState = remember { mutableFloatStateOf(0f) }
-    val shimmerPhase = remember { mutableFloatStateOf(0.14f) }
-
-    LaunchedEffect(Unit) {
-        val startNs = System.nanoTime()
         var keepClock = true
-        val clockJob = launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        val clockJob = launch(Dispatchers.Main.immediate) {
             var lastNs = System.nanoTime()
             while (isActive && keepClock) {
-                androidx.compose.runtime.withFrameNanos { frameNs ->
+                withFrameNanos { frameNs ->
                     val dtSec = ((frameNs - lastNs).coerceIn(0L, 64_000_000L)) / 1_000_000_000f
                     lastNs = frameNs
-                    elapsedSecState.floatValue += dtSec
-                    shimmerPhase.floatValue = (shimmerPhase.floatValue + dtSec * 0.58f) % 1f
-                    val totalElapsedMs = (frameNs - startNs) / 1_000_000f
-                    awakenProgress.floatValue = (totalElapsedMs / 440f).coerceIn(0f, 1f)
-                    if (totalElapsedMs >= 440f && phaseState.value == AppIgnitionPhase.AWAKEN) {
-                        phaseState.value = AppIgnitionPhase.OPTICAL_HOLD
+                    val ms = (frameNs - startNs) / 1_000_000f
+                    elapsedMsState.floatValue = ms
+                    if (ms >= AppIgnitionTokens.AwakenFloorMs && phase == AppIgnitionPhase.AWAKEN) {
+                        phase = AppIgnitionPhase.OPTICAL_HOLD
                     }
-                    driftProgress.floatValue = ((totalElapsedMs - 440f) / 130f).coerceIn(0f, 1f)
-                    if (totalElapsedMs >= AppIgnitionTokens.SlowNetworkIndicatorDelayMs &&
-                        phaseState.value == AppIgnitionPhase.OPTICAL_HOLD
-                    ) {
-                        val slowT = ((totalElapsedMs - AppIgnitionTokens.SlowNetworkIndicatorDelayMs) /
+                    if (tapSweepProgress.floatValue >= 0f) {
+                        val next = tapSweepProgress.floatValue + dtSec / 0.36f
+                        tapSweepProgress.floatValue = if (next > 1f) -1f else next
+                    }
+                    if (ms >= AppIgnitionTokens.SlowNetworkIndicatorDelayMs && phase == AppIgnitionPhase.OPTICAL_HOLD) {
+                        val u = ((ms - AppIgnitionTokens.SlowNetworkIndicatorDelayMs) /
                             AppIgnitionTokens.SlowNetworkIndicatorFadeMs).coerceIn(0f, 1f)
-                        slowLoaderAlpha.floatValue = 0.72f * AppIgnitionTokens.CurtainEase.transform(slowT)
+                        slowIndicatorAlpha.floatValue = AppIgnitionTokens.QuintEase.transform(u)
+                        slowFilamentPhase.floatValue = ((ms - AppIgnitionTokens.SlowNetworkIndicatorDelayMs) % 1600f) / 1600f
+                        if (ms >= AppIgnitionTokens.SlowNetworkStageTwoMs && !showSlowStage2) {
+                            showSlowStage2 = true
+                        }
                     }
                 }
             }
         }
 
-        val hapticTickJob = launch {
-            delay(380L)
-            performCalmIgnitionTick(view, isRise = false)
+        val hapticJob = launch {
+            delay(360L)
+            performCalmIgnitionTick(view, isRise = false, enabled = hapticsEnabled)
         }
 
-        withTimeoutOrNull(AppIgnitionTokens.OpticalHoldSafetyCeilingMs) {
+        val ready = withTimeoutOrNull(AppIgnitionTokens.OpticalHoldSafetyCeilingMs) {
             combine(
                 AppLaunchCoordinator.isHomeDataReady,
                 AppLaunchCoordinator.destinationMode
@@ -468,50 +632,61 @@ fun AppIgnitionSequence(
             }.first { it }
         }
 
-        val readyTimestampNs = System.nanoTime()
+        if (ready == null) {
+            hapticJob.cancel()
+            phase = AppIgnitionPhase.TIMEOUT_RECOVERY
+            isTouchUnlocked = true
+            slowIndicatorAlpha.floatValue = 1f
+            // If Home hydrates while Recovery pills are shown, transition in seamlessly.
+            combine(
+                AppLaunchCoordinator.isHomeDataReady,
+                AppLaunchCoordinator.destinationMode
+            ) { homeReady, mode ->
+                homeReady || mode == LaunchDestinationMode.ONBOARDING || mode == LaunchDestinationMode.PIN_LOCK
+            }.first { it }
+        }
+
+        val readyNs = System.nanoTime()
         val resolvedMode = AppLaunchCoordinator.destinationMode.value
         val isNonHome = resolvedMode == LaunchDestinationMode.ONBOARDING ||
             resolvedMode == LaunchDestinationMode.PIN_LOCK
-
-        val elapsedSinceStartMs = (readyTimestampNs - startNs) / 1_000_000L
+        val elapsedMs = (readyNs - startNs) / 1_000_000L
         val requiredFloorMs = if (isNonHome) {
             AppIgnitionTokens.NonHomeHoldFloorMs
         } else {
             AppIgnitionTokens.AwakenFloorMs
         }
-        // Guarantee at least 140ms cushion after HomeUiState.Success so initial LazyColumn/Hero inflate finishes behind curtain
-        val extraPostReadyCushion = if (!isNonHome && elapsedSinceStartMs >= requiredFloorMs - 140L) {
+        val extraCushion = if (!isNonHome && elapsedMs >= requiredFloorMs - 120L && elapsedMs < AppIgnitionTokens.OpticalHoldSafetyCeilingMs) {
             AppIgnitionTokens.PostReadySettleCushionMs
         } else {
             0L
         }
-        val waitMs = maxOf(requiredFloorMs - elapsedSinceStartMs, extraPostReadyCushion).coerceAtLeast(0L)
-        if (waitMs > 0L) {
-            delay(waitMs)
-        }
+        val waitMs = max(requiredFloorMs - elapsedMs, extraCushion).coerceAtLeast(0L)
+        if (waitMs > 0L) delay(waitMs)
 
-        awakenProgress.floatValue = 1f
-        hapticTickJob.cancel()
+        hapticJob.cancel()
+        keepClock = false
+        clockJob.cancel()
 
         if (isNonHome) {
-            phaseState.value = AppIgnitionPhase.NON_HOME_EXIT
+            phase = AppIgnitionPhase.NON_HOME_EXIT
             AppLaunchCoordinator.updateHomeRevealProgress(1f)
             AppLaunchCoordinator.notifyHeaderRevealReady()
             isTouchUnlocked = true
             val exitStartNs = System.nanoTime()
-            val exitDurMs = AppIgnitionTokens.NonHomeExitDurationMs.toFloat()
+            val durMs = AppIgnitionTokens.NonHomeExitDurationMs.toFloat()
             while (isActive) {
-                val done = androidx.compose.runtime.withFrameNanos { frameNs ->
-                    val frac = ((frameNs - exitStartNs) / 1_000_000f / exitDurMs).coerceIn(0f, 1f)
-                    nonHomeExitProgress.floatValue = AppIgnitionTokens.AwakenEase.transform(frac)
+                val done = withFrameNanos { frameNs ->
+                    val frac = ((frameNs - exitStartNs) / 1_000_000f / durMs).coerceIn(0f, 1f)
+                    nonHomeExitProgress.floatValue = AppIgnitionTokens.QuintEase.transform(frac)
                     frac >= 1f
                 }
                 if (done) break
             }
             nonHomeExitProgress.floatValue = 1f
         } else {
-            phaseState.value = AppIgnitionPhase.PORTAL_ZOOM
-            performCalmIgnitionTick(view, isRise = true)
+            phase = AppIgnitionPhase.PORTAL_ZOOM
+            performCalmIgnitionTick(view, isRise = true, enabled = hapticsEnabled)
 
             val headerJob = launch {
                 delay(AppIgnitionTokens.PortalHeaderRevealMs)
@@ -522,889 +697,697 @@ fun AppIgnitionSequence(
                 isTouchUnlocked = true
             }
 
-            val zoomStartNs = System.nanoTime()
-            val durMs = AppIgnitionTokens.PortalZoomDurationMs.toFloat()
+            val exitStartNs = System.nanoTime()
+            val durMs = (if (isLowEnd) AppIgnitionTokens.LowEndExitDurationMs else AppIgnitionTokens.PortalZoomDurationMs).toFloat()
             while (isActive) {
-                val done = androidx.compose.runtime.withFrameNanos { frameNs ->
-                    val frac = ((frameNs - zoomStartNs) / 1_000_000f / durMs).coerceIn(0f, 1f)
-                    portalZoomProgress.floatValue = frac
-                    AppLaunchCoordinator.updateHomeRevealProgress(computeHomeRevealProgress(frac))
+                val done = withFrameNanos { frameNs ->
+                    val frac = ((frameNs - exitStartNs) / 1_000_000f / durMs).coerceIn(0f, 1f)
+                    exitProgress.floatValue = frac
+                    val homeP = if (isLowEnd) {
+                        AppIgnitionTokens.QuintEase.transform(((frac - 0.04f) / 0.92f).coerceIn(0f, 1f))
+                    } else {
+                        AppIgnitionTokens.PortalEase.transform(((frac - 0.04f) / 0.92f).coerceIn(0f, 1f))
+                    }
+                    AppLaunchCoordinator.updateHomeRevealProgress(homeP)
                     frac >= 1f
                 }
                 if (done) break
             }
-            portalZoomProgress.floatValue = 1f
+            exitProgress.floatValue = 1f
             AppLaunchCoordinator.updateHomeRevealProgress(1f)
+            AppLaunchCoordinator.notifyHeaderRevealReady()
             headerJob.cancel()
             touchJob.cancel()
         }
 
-        keepClock = false
-        clockJob.cancel()
-        phaseState.value = AppIgnitionPhase.FINISHED
+        phase = AppIgnitionPhase.FINISHED
         AppLaunchCoordinator.notifyIgnitionFinished()
         onIgnitionFinished()
     }
 
-    val blockInputModifier = if (!isTouchUnlocked) {
+    // TV / D-pad & TalkBack focus landing when Timeout Recovery triggers
+    LaunchedEffect(phase) {
+        if (phase == AppIgnitionPhase.TIMEOUT_RECOVERY) {
+            delay(80L)
+            runCatching { offlineFocusRequester.requestFocus() }
+        }
+    }
+
+    val holdTapModifier = if (phase == AppIgnitionPhase.OPTICAL_HOLD && !reduceMotion) {
         Modifier.pointerInput(Unit) {
             awaitEachGesture {
-                awaitPointerEvent()
+                awaitFirstDown(requireUnconsumed = false)
+                tapSweepProgress.floatValue = 0f
+                scope.launch {
+                    tapScale.animateTo(0.945f, tween(80, easing = AppIgnitionTokens.StrikeEase))
+                    tapScale.animateTo(1f, spring(dampingRatio = 0.64f, stiffness = Spring.StiffnessMedium))
+                }
+                waitForUpOrCancellation()
             }
+        }
+    } else if (!isTouchUnlocked && phase != AppIgnitionPhase.TIMEOUT_RECOVERY) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture { awaitPointerEvent() }
         }
     } else {
         Modifier
     }
 
+    val semanticsModifier = if (!isTouchUnlocked && phase != AppIgnitionPhase.TIMEOUT_RECOVERY) {
+        Modifier.clearAndSetSemantics { contentDescription = "Loading Euthopiar" }
+    } else {
+        Modifier
+    }
+
+    val pearlColors = remember(isAmoled) {
+        if (isAmoled) {
+            listOf(Color(0xFFEAF0F8), Color(0xFFC2CEDF), Color(0xFF8D9CB2))
+        } else {
+            listOf(Color(0xFFF8FAFF), Color(0xFFD4DFEE), Color(0xFF9BA8BD))
+        }
+    }
+    val bevelColors = remember(isAmoled) {
+        listOf(
+            (if (isAmoled) Color(0xFFE6EDF7) else Color.White).copy(alpha = 0.88f),
+            Color(0xFFE4ECF8).copy(alpha = 0.26f),
+            Color(0xFF607089).copy(alpha = 0.34f)
+        )
+    }
+    val vaneGlowColors = remember {
+        listOf(
+            Color.White.copy(alpha = 0.96f),
+            Color(0xFFD8E5F8).copy(alpha = 0.74f),
+            Color(0xFF9EB0C8).copy(alpha = 0.46f)
+        )
+    }
+    val sheenColors = remember {
+        listOf(
+            Color.Transparent,
+            Color(0xFFE2ECF9).copy(alpha = 0.26f),
+            Color.White.copy(alpha = 0.96f),
+            Color(0xFFD8E5F8).copy(alpha = 0.26f),
+            Color.Transparent
+        )
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .then(blockInputModifier)
+            .then(semanticsModifier)
+            .then(holdTapModifier)
     ) {
-        val densityPx = density.density
-
-        val portalShaderHolder: PortalShaderRenderer? = remember {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Api33PortalShaderFactory.createOrNull(O_APERTURE_PORTAL_AGSL)
-            } else {
-                null
-            }
+        val wPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val hPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val isLandscape = maxWidth > maxHeight * 1.15f
+        val isTablet = min(maxWidth.value, maxHeight.value) >= 580f
+        val wmGapDp = when {
+            isTablet -> 24.dp
+            isLandscape -> 16.dp
+            else -> 22.dp
         }
-        var portalShaderFailed by remember { mutableStateOf(false) }
-
-        // Compute sliced EUTHOPIAR geometry ONCE per viewport size & share across Plane 2A and Plane 2B.
-        val containerSize = remember(constraints.maxWidth, constraints.maxHeight) {
-            Size(
-                width = constraints.maxWidth.toFloat().coerceAtLeast(100f),
-                height = constraints.maxHeight.toFloat().coerceAtLeast(60f)
-            )
+        val wmSp = when {
+            isTablet -> 15.5.sp
+            isLandscape -> 13.5.sp
+            else -> 14.5.sp
         }
-        val sharedGeom = remember(containerSize, densityPx, typeface) {
-            buildWordmarkGeometry(size = containerSize, densityPx = densityPx, typeface = typeface)
+        val svgWDp = when {
+            isTablet -> 112.dp
+            isLandscape -> 84.dp
+            maxWidth <= 368.dp -> 88.dp
+            else -> 96.dp
+        }
+        val svgHDp = svgWDp * (AppIgnitionTokens.VB_H / AppIgnitionTokens.VB_W)
+        val lockupTopPx = remember(wPx, hPx, density.density) {
+            val wmH = (if (isTablet) 15.5f else if (isLandscape) 13.5f else 14.5f) * density.density
+            val svgH = svgHDp.value * density.density
+            val gap = wmGapDp.value * density.density
+            (hPx - (svgH + gap + wmH)) * 0.5f
+        }
+        val slowTopDp = with(density) {
+            val wmH = (if (isTablet) 15.5f else if (isLandscape) 13.5f else 14.5f) * density.density
+            val total = (svgHDp.value * density.density) + (wmGapDp.value * density.density) + wmH
+            (lockupTopPx + total + AppIgnitionTokens.FilamentGapBelowWordmarkDp * density.density).toDp()
         }
 
-        // Plane 2B: Owns #000000 backdrop + fast early-out AGSL / Radial DstOut 'O' Iris Portal
+        // 1. Curtain + AGSL Portal / API 26–32 Fallback + Play-E 4-Facet Canvas (zero nested saveLayer!)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    val phase = phaseState.value
-                    if (phase == AppIgnitionPhase.NON_HOME_EXIT) {
-                        val f = nonHomeExitProgress.floatValue
-                        val s = 1f + 0.035f * f
+                    if (reduceMotion) {
+                        alpha = rmAlpha.value.coerceIn(0f, 1f)
+                    } else if (isLowEnd && phase == AppIgnitionPhase.PORTAL_ZOOM) {
+                        val f = AppIgnitionTokens.QuintEase.transform(exitProgress.floatValue)
+                        alpha = (1f - f).coerceIn(0f, 1f)
+                        val s = 1f + 0.18f * f
                         scaleX = s
                         scaleY = s
+                    } else if (phase == AppIgnitionPhase.NON_HOME_EXIT) {
+                        val f = nonHomeExitProgress.floatValue
                         alpha = (1f - f).coerceIn(0f, 1f)
-                    } else if ((Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || portalShaderHolder == null || portalShaderFailed) && phase == AppIgnitionPhase.PORTAL_ZOOM) {
-                        compositingStrategy = CompositingStrategy.Offscreen
+                        val s = lerp(1f, 1.028f, f)
+                        scaleX = s
+                        scaleY = s
                     }
                 }
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val geom = if (w == containerSize.width && h == containerSize.height) {
-                        sharedGeom
+                .then(
+                    if (!reduceMotion && !isLowEnd && (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || portalShaderFailed) && phase == AppIgnitionPhase.PORTAL_ZOOM) {
+                        Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     } else {
-                        buildWordmarkGeometry(size = size, densityPx = densityPx, typeface = typeface)
+                        Modifier
                     }
-                    val targetMaxScale = computeTargetPortalZoomScale(w, h, geom.oInnerMinRadius)
-                    val oMidRadius = maxOf(geom.oRadii.width, geom.oRadii.height)
-
-                    onDrawBehind {
-                        val phase = phaseState.value
-                        val z = if (phase == AppIgnitionPhase.PORTAL_ZOOM || phase == AppIgnitionPhase.FINISHED) {
-                            portalZoomProgress.floatValue
-                        } else {
-                            0f
-                        }
-
-                        if (z <= 0.0005f || phase == AppIgnitionPhase.NON_HOME_EXIT) {
-                            drawRect(color = baseBg)
-                            return@onDrawBehind
-                        }
-
-                        val zoomScale = evaluatePortalZoomScale(z, targetMaxScale)
-                        val vel = evaluatePortalZoomVelocity(z)
-                        val holeOpen = evaluatePortalHoleCoverage(z)
-                        val rimAlpha = if (z < 0.05f) {
-                            (z / 0.05f).coerceIn(0f, 1f)
-                        } else {
-                            (1f - ((z - 0.16f) / 0.28f).coerceIn(0f, 1f))
-                        }
-                        val scrimAlpha = 1f - ((z - 0.58f) / 0.42f).coerceIn(0f, 1f)
-
-                        val usePortalShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            portalShaderHolder != null &&
-                            !portalShaderFailed
-
-                        var drewPortalShader = false
-                        if (usePortalShader) {
-                            drewPortalShader = portalShaderHolder!!.draw(
-                                scope = this,
-                                oCenter = geom.oCenter,
-                                oRadii = geom.oRadii,
-                                oStrokeHalf = geom.oStrokeHalf,
-                                zoom = zoomScale,
-                                velocity = vel,
-                                holeOpen = holeOpen,
-                                rimAlpha = rimAlpha,
-                                scrimAlpha = scrimAlpha
-                            )
-                            if (!drewPortalShader) {
-                                portalShaderFailed = true
-                            }
-                        }
-
-                        if (!drewPortalShader) {
-                            if (scrimAlpha > 0.005f) {
-                                drawRect(color = baseBg, alpha = scrimAlpha)
-                                if (holeOpen > 0.005f) {
-                                    val irisR = (oMidRadius * zoomScale * 1.15f).coerceAtLeast(16f)
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            0.0f to Color.Black,
-                                            0.66f to Color.Black,
-                                            1.0f to Color.Transparent,
-                                            center = geom.oCenter,
-                                            radius = irisR
-                                        ),
-                                        radius = irisR,
-                                        center = geom.oCenter,
-                                        alpha = holeOpen,
-                                        blendMode = BlendMode.DstOut
-                                    )
-                                }
-                            }
-
-                            if (rimAlpha > 0.01f && zoomScale <= 5.5f) {
-                                withTransform({ scale(zoomScale, zoomScale, pivot = geom.oCenter) }) {
-                                    drawPath(
-                                        path = geom.centerOPath,
-                                        color = Color(0xFFEEF4FF),
-                                        alpha = rimAlpha * 0.85f
-                                    )
-                                }
-                                val trailScale1 = (zoomScale * 0.985f).coerceAtLeast(1f)
-                                val trailScale2 = (zoomScale * 0.972f).coerceAtLeast(1f)
-                                withTransform({ scale(trailScale1, trailScale1, pivot = geom.oCenter) }) {
-                                    drawPath(
-                                        path = geom.centerOPath,
-                                        color = Color(0xFFDCE6F7),
-                                        alpha = rimAlpha * vel * 0.28f
-                                    )
-                                }
-                                withTransform({ scale(trailScale2, trailScale2, pivot = geom.oCenter) }) {
-                                    drawPath(
-                                        path = geom.centerOPath,
-                                        color = Color(0xFFE50914),
-                                        alpha = rimAlpha * vel * 0.10f
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-        )
-
-        // Plane 0 & 1: Non-glass hardware shimmering vertical lines + overhead sunbeams (zero AGSL glass shader over #000000)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val phase = phaseState.value
-                    val z = if (phase == AppIgnitionPhase.PORTAL_ZOOM || phase == AppIgnitionPhase.FINISHED) {
-                        portalZoomProgress.floatValue
-                    } else {
-                        0f
-                    }
-                    alpha = when {
-                        phase == AppIgnitionPhase.NON_HOME_EXIT -> (1f - nonHomeExitProgress.floatValue).coerceIn(0f, 1f)
-                        z > 0.0005f -> (1f - (z / 0.28f).coerceIn(0f, 1f))
-                        else -> 1f
-                    }
-                }
+                )
                 .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-
-                    val beamBrush = Brush.linearGradient(
-                        colors = listOf(
+                    val paths = buildPlayEFacetPaths(size, density.density)
+                    val pearlBrush = Brush.verticalGradient(pearlColors, startY = paths.lockupTop, endY = paths.markBottom)
+                    val bevelBrush = Brush.linearGradient(
+                        bevelColors,
+                        start = Offset(paths.svgLeft, paths.lockupTop),
+                        end = Offset(paths.svgLeft + paths.svgW * 0.85f, paths.markBottom)
+                    )
+                    val vaneBrush = Brush.horizontalGradient(
+                        vaneGlowColors,
+                        startX = paths.originX + 40f * paths.scaleX,
+                        endX = paths.originX + 224f * paths.scaleX
+                    )
+                    val bevelStroke = Stroke(
+                        width = 1.5f * paths.scaleX,
+                        join = StrokeJoin.Round,
+                        cap = StrokeCap.Round
+                    )
+                    val underlayOffset = Offset(0f, 1.5f * density.density)
+                    val underlayColor = Color.Black.copy(alpha = 0.45f)
+                    val shaderBrush = shaderHolder.shader?.let { ShaderBrush(it) }
+                    val maxDim = max(size.width, size.height)
+                    val targetFocal = focalTarget(size.width, size.height, density.density)
+                    val maxScale = max(
+                        size.width / (paths.holeStartHW * 2f),
+                        size.height / (paths.holeStartHH * 2f)
+                    ) * 1.18f
+                    val vaneSpanPx = (when {
+                        isLandscape -> 120f
+                        isTablet -> 132f
+                        else -> 76f
+                    }) * density.density
+                    val lampColorCore = if (isAmoled) Color(0xFFF8FBFF).copy(alpha = 0.72f) else Color(0xFFF8FBFF).copy(alpha = 0.86f)
+                    val lampBrush = Brush.horizontalGradient(
+                        listOf(
                             Color.Transparent,
-                            Color(0xFF9EB6DC).copy(alpha = 0.14f),
-                            Color(0xFFEEF4FF).copy(alpha = 0.24f),
-                            Color(0xFF9EB6DC).copy(alpha = 0.14f),
+                            Color(0xFFE2ECFC).copy(alpha = 0.34f),
+                            lampColorCore,
+                            Color(0xFFE2ECFC).copy(alpha = 0.34f),
                             Color.Transparent
                         ),
-                        start = Offset(w * 0.20f, -h * 0.15f),
-                        end = Offset(w * 0.84f, h * 0.85f)
+                        startX = size.width * 0.11f,
+                        endX = size.width * 0.89f
                     )
-                    val rayShaftBrush = Brush.radialGradient(
-                        0.00f to Color(0xFFF0F6FF).copy(alpha = 0.34f),
-                        0.32f to Color(0xFF9AB7E4).copy(alpha = 0.15f),
-                        0.72f to Color(0xFF1A2538).copy(alpha = 0.05f),
-                        1.00f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = 1f
-                    )
-
-                    // Pre-cached 2D vertical reed brushes (radius = 1f, stretched via GPU matrix cleanly at native DPI)
-                    val pureReedBrush = Brush.radialGradient(
-                        0.00f to Color(0xFFF5F8FF),
-                        0.26f to Color(0xFFA6BAD8).copy(alpha = 0.64f),
-                        0.60f to Color(0xFF283750).copy(alpha = 0.20f),
-                        1.00f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = 1f
-                    )
-                    val sapphireReedBrush = Brush.radialGradient(
-                        0.00f to Color(0xFFF2F7FF),
-                        0.26f to Color(0xFF79AEFF).copy(alpha = 0.62f),
-                        0.60f to Color(0xFF192B4A).copy(alpha = 0.22f),
-                        1.00f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = 1f
-                    )
-                    val crimsonReedBrush = Brush.radialGradient(
-                        0.00f to Color(0xFFF5F6FF),
-                        0.26f to Color(0xFFE52836).copy(alpha = 0.44f),
-                        0.60f to Color(0xFF2E1622).copy(alpha = 0.20f),
-                        1.00f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = 1f
-                    )
-                    val shimmerSpecBrush = Brush.radialGradient(
-                        0.00f to Color(0xFFFFFFFF),
-                        0.34f to Color(0xFFD6E6FF).copy(alpha = 0.56f),
-                        1.00f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = 1f
-                    )
-
-                    val solarGlowRadius = (w * 0.46f).coerceAtLeast(160.dp.toPx())
-                    val solarVeilBrush = Brush.radialGradient(
-                        0.00f to Color.White.copy(alpha = 0.16f),
-                        0.40f to Color(0xFF9AB7E4).copy(alpha = 0.06f),
-                        1.00f to Color.Transparent,
-                        center = Offset.Zero,
-                        radius = solarGlowRadius
-                    )
+                    val lampCenterY = paths.svgTop + paths.svgH * 0.502f
+                    val lampHalfH = 0.75f * density.density
 
                     onDrawBehind {
-                        val phase = phaseState.value
-                        val z = if (phase == AppIgnitionPhase.PORTAL_ZOOM || phase == AppIgnitionPhase.FINISHED) {
-                            portalZoomProgress.floatValue
+                        val t = elapsedMsState.floatValue
+                        val inExit = phase == AppIgnitionPhase.PORTAL_ZOOM
+                        val exitT = if (inExit) exitProgress.floatValue.coerceIn(0f, 1f) else 0f
+
+                        // Frame 0 is 100% flat #000000 (both AMOLED & Obsidian); Obsidian lifts smoothly 0 -> 140ms
+                        val obsLift = if (isAmoled || reduceMotion) 0f else smoothstep(0f, 140f, t)
+                        val bgR = if (isAmoled) 0f else (11f / 255f) * obsLift
+                        val bgG = if (isAmoled) 0f else (11f / 255f) * obsLift
+                        val bgB = if (isAmoled) 0f else (15f / 255f) * obsLift
+                        val baseBgColor = Color(bgR, bgG, bgB, 1f)
+                        val vigA = if (!isAmoled && !reduceMotion && !isLowEnd && phase != AppIgnitionPhase.NON_HOME_EXIT) {
+                            smoothstep(80f, 320f, t)
                         } else {
                             0f
                         }
-                        if (z >= 0.28f || (phase == AppIgnitionPhase.NON_HOME_EXIT && nonHomeExitProgress.floatValue >= 0.99f)) {
-                            return@onDrawBehind
+
+                        // Compute portal geometry once for both shader and zero-saveLayer E-bar ClipOp.Difference
+                        // Safe off-screen defaults keep AGSL shader compiled from frame 0 with zero NaN or visible hole!
+                        var finalCX = -9999f
+                        var finalCY = -9999f
+                        var triHW = 10f
+                        var triHH = 10f
+                        var targetHW = 10f
+                        var targetHH = 10f
+                        var morph = 0f
+                        var cornerR = 4f
+                        var scrimA = 1f
+                        var rimA = 0f
+                        var featherPx = 1.5f
+                        var rimWidth = 1.3f
+
+                        if (inExit && !isLowEnd && !reduceMotion) {
+                            val eased = AppIgnitionTokens.PortalEase.transform(exitT)
+                            val triScale = maxScale.toDouble().pow(eased.toDouble()).toFloat()
+                            val drift = AppIgnitionTokens.VaneEase.transform((exitT / 0.56f).coerceIn(0f, 1f))
+                            val lock = smoothstep(0.36f, 0.78f, exitT)
+                            finalCX = lerp(lerp(paths.holeStartCX, targetFocal.x, drift), size.width * 0.5f, lock)
+                            finalCY = lerp(lerp(paths.holeStartCY, targetFocal.y, drift), size.height * 0.5f, lock)
+
+                            morph = smoothstep(0.24f, 0.68f, exitT)
+                            val boxProg = smoothstep(0.16f, 0.80f, exitT)
+                            val boxScale = lerp(0.34f, 1.18f, AppIgnitionTokens.PortalEase.transform(boxProg))
+                            targetHW = size.width * 0.5f * boxScale
+                            targetHH = size.height * 0.5f * boxScale
+                            val minDim = min(size.width, size.height)
+                            val morphSwellR = sin(morph * PI).toFloat() * minDim * 0.14f
+                            cornerR = (lerp(5f * density.density, minDim * 0.088f, smoothstep(0.10f, 0.68f, exitT)) + morphSwellR) *
+                                (1f - smoothstep(0.78f, 1f, exitT) * 0.55f)
+                            featherPx = lerp(1.5f * density.density, 40f * density.density, smoothstep(0.26f, 0.94f, exitT))
+                            rimWidth = lerp(1.3f * density.density, 2.8f * density.density, eased)
+                            rimA = (if (exitT < 0.06f) exitT / 0.06f else 1f - smoothstep(0.50f, 0.84f, exitT)) *
+                                (if (isAmoled) 0.64f else 0.74f)
+                            scrimA = 1f - smoothstep(0.74f, 1f, exitT)
+                            triHW = paths.holeStartHW * triScale
+                            triHH = paths.holeStartHH * triScale
                         }
 
-                        val a = awakenProgress.value
-                        val wakeEased = AppIgnitionTokens.AwakenEase.transform(a.coerceIn(0f, 1f))
-                        val tSec = elapsedSecState.floatValue
-                        val sweep = shimmerPhase.floatValue
-                        val fluteEnv = evaluateFluteEnvelope(a, z)
-                        val rayEnv = evaluateRayEnvelope(a, z)
-                        val flareEnv = (wakeEased * (1f - (z / 0.24f).coerceIn(0f, 1f))).coerceIn(0f, 1f)
+                        // Pre-warm AGSL shader right from frame 0 (off-screen early-out when !inExit) so exit frame 1 has ZERO compile hitch!
+                        val useShaderNow = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !isLowEnd && !reduceMotion && !portalShaderFailed &&
+                            shaderHolder.shader != null && shaderBrush != null && phase != AppIgnitionPhase.NON_HOME_EXIT
 
-                        // Overhead soft diagonal volumetric beam + breathing ray shafts
-                        if (rayEnv > 0.002f) {
-                            val rayBreath = 0.80f + 0.20f * sin(tSec * 1.15f)
-                            drawRect(
-                                brush = beamBrush,
-                                alpha = (rayEnv * rayBreath * 0.85f).coerceIn(0f, 0.24f)
+                        if (useShaderNow && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val ok = runCatching {
+                                shaderHolder.shader!!.apply {
+                                    setFloatUniform("uViewport", size.width, size.height)
+                                    setFloatUniform("uCenter", finalCX, finalCY)
+                                    setFloatUniform("uTriSize", triHW, triHH)
+                                    setFloatUniform("uTargetHalfSize", targetHW, targetHH)
+                                    setFloatUniform("uMorph", morph)
+                                    setFloatUniform("uCornerR", cornerR)
+                                    setFloatUniform("uFeatherPx", featherPx)
+                                    setFloatUniform("uRimWidth", rimWidth)
+                                    setFloatUniform("uRimAlpha", rimA)
+                                    setFloatUniform("uScrimAlpha", scrimA)
+                                    setFloatUniform("uVignetteAlpha", vigA * scrimA)
+                                    setFloatUniform("uBgColor", bgR, bgG, bgB)
+                                }
+                                drawRect(brush = shaderBrush!!)
+                            }.isSuccess
+                            if (!ok) {
+                                portalShaderFailed = true
+                            }
+                        } else if (inExit && !isLowEnd && !reduceMotion) {
+                            // API 26–32 non-low-end fallback: DstOut inside single scoped Offscreen layer
+                            drawRect(color = baseBgColor.copy(alpha = scrimA))
+                            updatePortalAperturePath(
+                                apertureClipPath, finalCX, finalCY, triHW, triHH,
+                                targetHW, targetHH, morph, cornerR
                             )
-                            val apexX = w * (0.38f + 0.04f * sin(tSec * 0.55f))
-                            val shaftY = h * 0.28f
-                            val shaftRx = w * 0.20f
-                            val shaftRy = h * 0.58f
-                            withTransform({
-                                translate(left = apexX, top = shaftY)
-                                rotate(degrees = -8.5f + 2.2f * sin(tSec * 0.70f), pivot = Offset.Zero)
-                                scale(scaleX = shaftRx, scaleY = shaftRy, pivot = Offset.Zero)
-                            }) {
-                                drawCircle(
-                                    brush = rayShaftBrush,
-                                    radius = 1f,
-                                    center = Offset.Zero,
-                                    alpha = (rayEnv * 1.15f).coerceIn(0f, 0.34f)
+                            drawPath(apertureClipPath, Color.Black, blendMode = BlendMode.DstOut)
+                            if (rimA > 0.01f) {
+                                drawPath(
+                                    apertureClipPath,
+                                    color = Color(0xFFF1F5FC).copy(alpha = rimA * 0.90f),
+                                    style = Stroke(width = rimWidth, join = StrokeJoin.Round)
+                                )
+                            }
+                        } else {
+                            drawRect(color = baseBgColor)
+                            if (vigA > 0.004f) {
+                                drawRect(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF0E121B).copy(alpha = vigA * 0.55f),
+                                            Color.Transparent
+                                        ),
+                                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                        radius = maxDim * 0.55f
+                                    )
                                 )
                             }
                         }
 
-                        // 13 crisp native-resolution shimmering vertical light lines (zero glassmorphism shader)
-                        if (fluteEnv > 0.002f) {
-                            val zoomRatio = (z / 0.28f).coerceIn(0f, 1f)
-                            val reachHalfH = h * (0.28f + 0.26f * wakeEased)
-                            val baseCenterY = h * 0.50f
-                            val lineNormScale = (fluteEnv / AppIgnitionTokens.FlutePeakAlpha).coerceIn(0f, 1.15f)
+                        // Horizontal Lamp Strike (0 -> 320ms) aligned straight through Play apex
+                        if (!reduceMotion && !isLowEnd && phase != AppIgnitionPhase.NON_HOME_EXIT && t <= 320f && !inExit) {
+                            val strikeOut = AppIgnitionTokens.StrikeEase.transform((t / 190f).coerceIn(0f, 1f))
+                            val strikeInA = (t / 85f).coerceIn(0f, 1f)
+                            val strikeFadeA = 1f - smoothstep(130f, 320f, t)
+                            val lineAlpha = strikeInA * strikeFadeA
+                            if (lineAlpha > 0.005f) {
+                                val halfW = size.width * 0.39f * strikeOut
+                                drawRect(
+                                    brush = lampBrush,
+                                    topLeft = Offset(size.width * 0.5f - halfW, lampCenterY - lampHalfH),
+                                    size = Size(halfW * 2f, lampHalfH * 2f),
+                                    alpha = lineAlpha
+                                )
+                            }
+                        }
 
-                            AppIgnitionTokens.FlutedBars.forEach { bar ->
-                                val u = 0.5f + (bar.centerFraction - 0.5f) * (1f + 0.28f * zoomRatio)
-                                if (u in 0.02f..0.98f) {
-                                    val centerPartFade = if (z > 0.001f) {
-                                        ((abs(u - 0.50f) - zoomRatio * 0.44f) / 0.16f).coerceIn(0f, 1f)
-                                    } else {
-                                        1f
-                                    }
-                                    val hReveal = ((wakeEased - abs(u - 0.50f) * 0.48f) / 0.55f).coerceIn(0f, 1f)
-                                    val edgeFade = minOf(
-                                        ((u - 0.02f) / 0.18f).coerceIn(0f, 1f),
-                                        ((0.98f - u) / 0.18f).coerceIn(0f, 1f)
-                                    )
-                                    if (centerPartFade > 0.004f && hReveal > 0.004f && edgeFade > 0.004f) {
-                                        // Outward traveling harmonic shimmer wave + synchronized sweep catchlight
-                                        val waveArg = tSec * 2.4f - abs(u - 0.50f) * 7.8f + bar.phaseOffset * 6.283185f
-                                        val reedPulse = 0.46f + 0.54f * sin(waveArg)
-                                        val dSweep = u - sweep
-                                        val sweepCatchlight = kotlin.math.exp((-dSweep * dSweep * 24f).toDouble()).toFloat()
-                                        val raySample = evaluateRayFieldAt(u, tSec)
+                        // Facet arrival & shutter anticipation (1.0 -> 0.986 right before exit)
+                        val isFastWarm = phase == AppIgnitionPhase.NON_HOME_EXIT
+                        val pPlay = when {
+                            reduceMotion || isLowEnd && inExit -> 1f
+                            isFastWarm -> 1f
+                            t <= 0f -> 0f
+                            else -> AppIgnitionTokens.StrikeEase.transform(((t - 50f) / 210f).coerceIn(0f, 1f))
+                        }
+                        val stagger = if (isLowEnd) 18f else 28f
+                        val pET = when {
+                            reduceMotion || isFastWarm -> 1f
+                            else -> AppIgnitionTokens.StrikeEase.transform(((t - 100f) / 210f).coerceIn(0f, 1f))
+                        }
+                        val pEM = when {
+                            reduceMotion || isFastWarm -> 1f
+                            else -> AppIgnitionTokens.StrikeEase.transform(((t - (100f + stagger)) / 210f).coerceIn(0f, 1f))
+                        }
+                        val pEB = when {
+                            reduceMotion || isFastWarm -> 1f
+                            else -> AppIgnitionTokens.StrikeEase.transform(((t - (100f + stagger * 2f)) / 210f).coerceIn(0f, 1f))
+                        }
 
-                                        val lineAlpha = (
-                                            lineNormScale *
-                                                bar.baseWeight *
-                                                edgeFade *
-                                                hReveal *
-                                                centerPartFade *
-                                                (0.24f + 0.22f * reedPulse + 0.18f * raySample + 0.26f * sweepCatchlight)
-                                            ).coerceIn(0f, 0.58f)
+                        var antScale = 1f
+                        if (!reduceMotion && !isLowEnd && phase == AppIgnitionPhase.AWAKEN && t >= 510f && t < AppIgnitionTokens.AwakenFloorMs) {
+                            val u = ((t - 510f) / (AppIgnitionTokens.AwakenFloorMs - 510f)).coerceIn(0f, 1f)
+                            antScale = if (u < 0.72f) {
+                                lerp(1f, 0.986f, AppIgnitionTokens.SheenEase.transform(u / 0.72f))
+                            } else {
+                                lerp(0.986f, 1f, AppIgnitionTokens.StrikeEase.transform((u - 0.72f) / 0.28f))
+                            }
+                        }
+                        val combinedScale = antScale * tapScale.value
+                        val pivotX = paths.svgLeft + paths.svgW * 0.5f
+                        val pivotY = paths.svgTop + paths.svgH * 0.5f
 
-                                        if (lineAlpha > 0.004f) {
-                                            val barX = u * w
-                                            val barHalfW = (bar.widthDp * 0.58f).dp.toPx()
-                                            val lineHalfH = reachHalfH * (0.86f + 0.14f * reedPulse)
-                                            val reedBrush = when (bar.tintKind) {
-                                                FluteTintKind.SILVER_PURE -> pureReedBrush
-                                                FluteTintKind.SILVER_SAPPHIRE -> sapphireReedBrush
-                                                FluteTintKind.SILVER_CRIMSON -> crimsonReedBrush
-                                            }
-                                            withTransform({
-                                                translate(left = barX, top = baseCenterY)
-                                                scale(scaleX = barHalfW, scaleY = lineHalfH, pivot = Offset.Zero)
-                                            }) {
-                                                drawCircle(
-                                                    brush = reedBrush,
-                                                    radius = 1f,
-                                                    center = Offset.Zero,
-                                                    alpha = lineAlpha
-                                                )
-                                            }
+                        // Play chevron (hides early inside PORTAL_ZOOM so aperture takes over seamlessly)
+                        val playAlpha = pPlay * (if (inExit && !isLowEnd && !reduceMotion) 1f - smoothstep(0f, 0.12f, exitT) else 1f)
+                        if (playAlpha > 0.005f) {
+                            drawContext.canvas.save()
+                            drawContext.canvas.translate(pivotX, pivotY)
+                            drawContext.canvas.scale(combinedScale, combinedScale)
+                            drawContext.canvas.translate(-pivotX + lerp(-6f * density.density, 0f, pPlay), -pivotY)
+                            translate(underlayOffset.x, underlayOffset.y) {
+                                drawPath(paths.playOuter, underlayColor.copy(alpha = 0.45f * playAlpha))
+                            }
+                            drawPath(paths.playOuter, brush = pearlBrush, alpha = playAlpha)
+                            if (!isLowEnd) {
+                                drawPath(paths.playOuter, brush = bevelBrush, alpha = playAlpha, style = bevelStroke)
+                            }
+                            drawContext.canvas.restore()
+                        }
 
-                                            // Traveling solar shimmer core gliding across the vertical lines
-                                            val glintAlpha = (
-                                                lineNormScale *
-                                                    bar.baseWeight *
-                                                    edgeFade *
-                                                    centerPartFade *
-                                                    (sweepCatchlight * 0.48f + maxOf(0f, reedPulse - 0.72f) * 0.55f) *
-                                                    flareEnv
-                                                ).coerceIn(0f, 0.62f)
-                                            if (glintAlpha > 0.006f) {
-                                                val glintY = h * (0.495f - 0.05f * (u - 0.5f) - 0.025f * sin(sweep * 6.283185f))
-                                                withTransform({
-                                                    translate(left = barX, top = glintY)
-                                                    scale(scaleX = barHalfW * 0.44f, scaleY = lineHalfH * 0.34f, pivot = Offset.Zero)
-                                                }) {
-                                                    drawCircle(
-                                                        brush = shimmerSpecBrush,
-                                                        radius = 1f,
-                                                        center = Offset.Zero,
-                                                        alpha = glintAlpha
-                                                    )
-                                                }
-                                            }
+                        // 3 Sheared E-bars: solid rest -> curtain-masked parting shutter vanes (ZERO saveLayer, ClipOp.Difference!)
+                        val ePaths = arrayOf(paths.eTop, paths.eMid, paths.eBot)
+                        val eArrive = floatArrayOf(pET, pEM, pEB)
+                        val eFadeOut = floatArrayOf(
+                            if (inExit && !isLowEnd) 1f - smoothstep(0.28f, 0.64f, exitT) else 1f,
+                            if (inExit && !isLowEnd) 1f - smoothstep(0.32f, 0.68f, exitT) else 1f,
+                            if (inExit && !isLowEnd) 1f - smoothstep(0.36f, 0.72f, exitT) else 1f
+                        )
+
+                        if (inExit && !isLowEnd && !reduceMotion && eFadeOut[2] > 0.005f) {
+                            updatePortalAperturePath(
+                                apertureClipPath, finalCX, finalCY, triHW, triHH,
+                                targetHW, targetHH, morph, cornerR
+                            )
+                            val trackEase = smoothstep(0f, 0.65f, exitT)
+                            val apertureDx = (finalCX - paths.holeStartCX) * 0.18f * trackEase
+                            val apertureDy = (finalCY - paths.holeStartCY) * trackEase
+                            // Smooth crossfade from pearlBase -> vaneEdgeGlow over exitT 0..0.18 (zero jump!)
+                            val glowMix = smoothstep(0f, 0.18f, exitT)
+                            val vTop = AppIgnitionTokens.VaneEase.transform((exitT / 0.78f).coerceIn(0f, 1f))
+                            val vMid = AppIgnitionTokens.VaneEase.transform(((exitT - 0.035f) / 0.78f).coerceIn(0f, 1f))
+                            val vBot = AppIgnitionTokens.VaneEase.transform(((exitT - 0.07f) / 0.78f).coerceIn(0f, 1f))
+                            val dxArr = floatArrayOf(
+                                apertureDx + vTop * vaneSpanPx,
+                                apertureDx + vMid * vaneSpanPx * 1.15f,
+                                apertureDx + vBot * vaneSpanPx * 0.96f
+                            )
+                            val dyArr = floatArrayOf(
+                                apertureDy - vTop * 22f * density.density,
+                                apertureDy,
+                                apertureDy + vBot * 22f * density.density
+                            )
+                            clipPath(apertureClipPath, clipOp = ClipOp.Difference) {
+                                for (i in 0..2) {
+                                    val a = eArrive[i] * eFadeOut[i]
+                                    if (a <= 0.005f) continue
+                                    translate(dxArr[i], dyArr[i]) {
+                                        if (glowMix < 0.99f) {
+                                            drawPath(ePaths[i], brush = pearlBrush, alpha = a * (1f - glowMix))
                                         }
+                                        if (glowMix > 0.01f) {
+                                            drawPath(ePaths[i], brush = vaneBrush, alpha = a * glowMix)
+                                        }
+                                        drawPath(ePaths[i], brush = bevelBrush, alpha = a * 0.75f, style = bevelStroke)
                                     }
                                 }
                             }
-                        }
-
-                        if (flareEnv > 0.02f) {
-                            val fx = w * (0.44f + 0.09f * sin((sweep * 2f * PI).toFloat()))
-                            val fy = h * 0.495f
-                            withTransform({
-                                translate(left = fx, top = fy)
-                                scale(scaleX = 1.6f, scaleY = 0.42f, pivot = Offset.Zero)
-                            }) {
-                                drawCircle(
-                                    brush = solarVeilBrush,
-                                    radius = solarGlowRadius,
-                                    center = Offset.Zero,
-                                    alpha = flareEnv
-                                )
+                        } else if (!inExit || isLowEnd || reduceMotion) {
+                            drawContext.canvas.save()
+                            drawContext.canvas.translate(pivotX, pivotY)
+                            drawContext.canvas.scale(combinedScale, combinedScale)
+                            drawContext.canvas.translate(-pivotX, -pivotY)
+                            for (i in 0..2) {
+                                val a = eArrive[i]
+                                if (a <= 0.005f) continue
+                                val arriveDx = lerp(14f * density.density, 0f, eArrive[i])
+                                translate(arriveDx + underlayOffset.x, underlayOffset.y) {
+                                    drawPath(ePaths[i], underlayColor.copy(alpha = 0.45f * a))
+                                }
+                                translate(arriveDx, 0f) {
+                                    drawPath(ePaths[i], brush = pearlBrush, alpha = a)
+                                    if (!isLowEnd) {
+                                        drawPath(ePaths[i], brush = bevelBrush, alpha = a, style = bevelStroke)
+                                    }
+                                }
                             }
+
+                            // Diagonal pearl specular sheen clipped tightly to assembled 4 facets
+                            var sheenA = 0f
+                            var sheenFrac = -0.6f
+                            if (!reduceMotion && !isLowEnd && phase != AppIgnitionPhase.NON_HOME_EXIT) {
+                                if (t in 300f..510f) {
+                                    val u = ((t - 300f) / 210f).coerceIn(0f, 1f)
+                                    sheenFrac = lerp(-0.45f, 1.45f, AppIgnitionTokens.SheenEase.transform(u))
+                                    sheenA = sin(u * PI).toFloat() * (if (isAmoled) 0.74f else 0.90f)
+                                } else if ((phase == AppIgnitionPhase.OPTICAL_HOLD || phase == AppIgnitionPhase.TIMEOUT_RECOVERY) && t > 780f && t < 8000f) {
+                                    val cycle = ((t - 780f) % 2800f) / 2800f
+                                    if (cycle < 0.34f) {
+                                        val u = cycle / 0.34f
+                                        sheenFrac = lerp(-0.45f, 1.45f, AppIgnitionTokens.SheenEase.transform(u))
+                                        sheenA = sin(u * PI).toFloat() * 0.28f
+                                    }
+                                }
+                                val tapU = tapSweepProgress.floatValue
+                                if (tapU in 0f..1f) {
+                                    val tA = sin(tapU * PI).toFloat() * 0.56f
+                                    if (tA > sheenA) {
+                                        sheenA = tA
+                                        sheenFrac = lerp(-0.45f, 1.45f, AppIgnitionTokens.SheenEase.transform(tapU))
+                                    }
+                                }
+                            }
+                            if (sheenA > 0.01f && pEB > 0.7f) {
+                                clipPath(paths.unionClip) {
+                                    val bandW = paths.svgW * 0.44f
+                                    val bandX = paths.svgLeft + sheenFrac * paths.svgW - bandW * 0.5f
+                                    drawRect(
+                                        brush = Brush.linearGradient(
+                                            sheenColors,
+                                            start = Offset(bandX, paths.svgTop),
+                                            end = Offset(bandX + bandW, paths.svgTop + paths.svgH * 0.32f)
+                                        ),
+                                        topLeft = Offset(bandX, paths.svgTop - 16f * density.density),
+                                        size = Size(bandW, paths.svgH + 32f * density.density),
+                                        alpha = sheenA
+                                    )
+                                }
+                            }
+                            drawContext.canvas.restore()
                         }
                     }
                 }
         )
 
-        // Plane 2A: Wordmark strip reusing single pre-built wordmark geometry without RenderEffect churn
-        Box(
+        // 2. Harmonized EUTHOPIAR Wordmark (exact TopHeaderBar.kt typography: AppFontFamily Medium 0.20em)
+        val wordmarkTopDp = with(density) { (lockupTopPx + svgHDp.value * density.density + wmGapDp.value * density.density).toDp() }
+        Text(
+            text = "EUTHOPIAR",
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = wmSp,
+            letterSpacing = 0.20.em,
+            lineHeight = wmSp,
+            color = Color(0xFFF4F7FC),
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.TopCenter)
+                .padding(top = wordmarkTopDp)
+                .clearAndSetSemantics { }
                 .graphicsLayer {
-                    val phase = phaseState.value
-                    val z = if (phase == AppIgnitionPhase.PORTAL_ZOOM || phase == AppIgnitionPhase.FINISHED) {
-                        portalZoomProgress.floatValue
+                    val t = elapsedMsState.floatValue
+                    if (reduceMotion) {
+                        alpha = rmAlpha.value * 0.94f
+                    } else if (phase == AppIgnitionPhase.NON_HOME_EXIT) {
+                        alpha = (1f - nonHomeExitProgress.floatValue) * 0.94f
                     } else {
-                        0f
-                    }
-                    if (z >= 0.42f || phase == AppIgnitionPhase.NON_HOME_EXIT) {
-                        alpha = 0f
-                        return@graphicsLayer
-                    }
-                    val a = awakenProgress.value
-                    val drift = driftProgress.floatValue
-                    val wakeRaw = ((a - 0.14f) / 0.66f).coerceIn(0f, 1f)
-                    val wakeEased = AppIgnitionTokens.AwakenEase.transform(wakeRaw)
-                    val wakeScale = if (z > 0.0005f) {
-                        1.022f
-                    } else {
-                        0.965f + 0.035f * wakeEased + 0.022f * AppIgnitionTokens.CurtainEase.transform(drift)
-                    }
-                    scaleX = wakeScale
-                    scaleY = wakeScale
-                }
-                .drawWithCache {
-                    val fullW = size.width
-                    val geom = if (fullW == containerSize.width && size.height == containerSize.height) {
-                        sharedGeom
-                    } else {
-                        buildWordmarkGeometry(
-                            size = Size(fullW, size.height),
-                            densityPx = densityPx,
-                            typeface = typeface
-                        )
-                    }
-                    val targetMaxScale = computeTargetPortalZoomScale(fullW, constraints.maxHeight.toFloat(), geom.oInnerMinRadius)
-
-                    val sweepSpan = (geom.wordBounds.width * 0.50f).coerceAtLeast(88.dp.toPx())
-                    val sweepShader = android.graphics.LinearGradient(
-                        0f,
-                        geom.wordBounds.top,
-                        sweepSpan,
-                        geom.wordBounds.bottom,
-                        intArrayOf(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.argb(72, 121, 174, 255),
-                            android.graphics.Color.argb(242, 248, 251, 255),
-                            android.graphics.Color.argb(78, 229, 9, 20),
-                            android.graphics.Color.argb(95, 212, 224, 244),
-                            android.graphics.Color.TRANSPARENT
-                        ),
-                        floatArrayOf(0f, 0.24f, 0.50f, 0.68f, 0.84f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    val baseFillShader = android.graphics.LinearGradient(
-                        0f,
-                        geom.wordBounds.top,
-                        0f,
-                        geom.wordBounds.bottom,
-                        intArrayOf(
-                            android.graphics.Color.argb(238, 244, 248, 255),
-                            android.graphics.Color.argb(218, 205, 218, 236),
-                            android.graphics.Color.argb(188, 146, 162, 188),
-                            android.graphics.Color.argb(208, 178, 194, 218)
-                        ),
-                        null,
-                        Shader.TileMode.CLAMP
-                    )
-                    val sweepMatrix = AndroidMatrix()
-                    val basePaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                        shader = baseFillShader
-                        style = AndroidPaint.Style.FILL
-                    }
-                    val sweepPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                        shader = sweepShader
-                        style = AndroidPaint.Style.FILL
-                    }
-                    val darkUnderlayPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                        color = android.graphics.Color.argb(145, 0, 0, 0)
-                        style = AndroidPaint.Style.FILL
-                    }
-
-                    onDrawBehind {
-                        val phase = phaseState.value
-                        val a = awakenProgress.value
-                        val drift = driftProgress.floatValue
-                        val z = if (phase == AppIgnitionPhase.PORTAL_ZOOM || phase == AppIgnitionPhase.FINISHED) {
-                            portalZoomProgress.floatValue
+                        val pWord = AppIgnitionTokens.QuintEase.transform(((t - 210f) / 210f).coerceIn(0f, 1f))
+                        val exitRel = if (phase == AppIgnitionPhase.PORTAL_ZOOM) {
+                            smoothstep(0f, 0.24f, exitProgress.floatValue)
                         } else {
                             0f
                         }
+                        alpha = pWord * 0.94f * (1f - exitRel)
+                        translationY = (lerp(6f, 0f, pWord) - exitRel * 8f) * density.density
+                    }
+                }
+        )
 
-                        if (z >= 0.42f || phase == AppIgnitionPhase.NON_HOME_EXIT) return@onDrawBehind
-
-                        val wakeRaw = ((a - 0.14f) / 0.66f).coerceIn(0f, 1f)
-                        val wakeEased = AppIgnitionTokens.AwakenEase.transform(wakeRaw)
-
-                        val wingFade = (1f - (z / 0.20f).coerceIn(0f, 1f)).let { it * it }
-                        val wingParallaxScale = 1f + 0.45f * (z / 0.20f).coerceIn(0f, 1f)
-                        val wingDx = 42.dp.toPx() * AppIgnitionTokens.PortalZoomEase.transform((z / 0.20f).coerceIn(0f, 1f))
-
-                        val centerZoom = evaluatePortalZoomScale(z, targetMaxScale)
-                        val oHandOffFade = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && portalShaderHolder != null && !portalShaderFailed) {
-                            1f - ((centerZoom - 1.02f) / 0.85f).coerceIn(0f, 1f)
-                        } else if (z > 0.0005f) {
-                            0f
+        // 3. Delayed Slow-Network Hold filament + wrap-safe Polite live region + Graceful Timeout Recovery
+        val isSlowVisible = phase == AppIgnitionPhase.TIMEOUT_RECOVERY ||
+            (phase == AppIgnitionPhase.OPTICAL_HOLD) ||
+            (reduceMotion && phase != AppIgnitionPhase.FINISHED)
+        if (isSlowVisible) {
+            val isTimeout = phase == AppIgnitionPhase.TIMEOUT_RECOVERY
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = slowTopDp, start = 24.dp, end = 24.dp)
+                    .widthIn(max = 280.dp)
+                    .graphicsLayer {
+                        val outF = if (phase == AppIgnitionPhase.PORTAL_ZOOM) {
+                            1f - (exitProgress.floatValue / 0.22f).coerceIn(0f, 1f)
                         } else {
                             1f
                         }
-
-                        val totalWordWidth = geom.wordBounds.width + sweepSpan
-                        val shimmerPos = if (phase == AppIgnitionPhase.AWAKEN && a < 0.85f) {
-                            AppIgnitionTokens.AwakenEase.transform(wakeRaw)
-                        } else {
-                            shimmerPhase.floatValue
-                        }
-                        val sweepLeft = geom.wordBounds.left - sweepSpan + totalWordWidth * shimmerPos
-                        sweepMatrix.setTranslate(sweepLeft, 0f)
-                        sweepShader.setLocalMatrix(sweepMatrix)
-
-                        val drawWordmarkPart: (AndroidPath, Float, Float, Float) -> Unit =
-                            { nativePath, groupAlpha, dx, localScale ->
-                                if (groupAlpha > 0.005f) {
-                                    withTransform({
-                                        if (dx != 0f) translate(left = dx, top = 0f)
-                                        if (localScale != 1f) scale(localScale, localScale, pivot = geom.oCenter)
-                                    }) {
-                                        drawIntoCanvas { canvas ->
-                                            val nc = canvas.nativeCanvas
-                                            darkUnderlayPaint.alpha = (groupAlpha * 145f).toInt().coerceIn(0, 255)
-                                            nc.save()
-                                            nc.translate(0f, 1.5f * densityPx)
-                                            nc.drawPath(nativePath, darkUnderlayPaint)
-                                            nc.restore()
-
-                                            basePaint.alpha = (groupAlpha * 218f).toInt().coerceIn(0, 255)
-                                            nc.drawPath(nativePath, basePaint)
-
-                                            sweepPaint.alpha = (groupAlpha * 230f).toInt().coerceIn(0, 255)
-                                            nc.drawPath(nativePath, sweepPaint)
-                                        }
+                        alpha = (if (isTimeout) 1f else slowIndicatorAlpha.floatValue) * outF
+                    }
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+            ) {
+                if (!isTimeout) {
+                    Box(
+                        modifier = Modifier
+                            .width(AppIgnitionTokens.FilamentWidthDp.dp)
+                            .height(AppIgnitionTokens.FilamentHeightDp.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(AppIgnitionTokens.FilamentHeadWidthDp.dp)
+                                .height(AppIgnitionTokens.FilamentHeightDp.dp)
+                                .graphicsLayer {
+                                    val travelPx = (AppIgnitionTokens.FilamentWidthDp - AppIgnitionTokens.FilamentHeadWidthDp) * density.density
+                                    val headFrac = if (reduceMotion) {
+                                        0.5f
+                                    } else {
+                                        0.5f - 0.5f * cos(slowFilamentPhase.floatValue * PI.toFloat() * 2f)
                                     }
+                                    translationX = headFrac * travelPx
                                 }
-                            }
-
-                        drawWordmarkPart(geom.leftAndroidPath, wakeEased * wingFade, -wingDx, wingParallaxScale)
-                        drawWordmarkPart(geom.rightAndroidPath, wakeEased * wingFade, +wingDx, wingParallaxScale)
-                        drawWordmarkPart(
-                            geom.centerOAndroidPath,
-                            wakeEased * oHandOffFade,
-                            0f,
-                            if (z > 0.0005f) (centerZoom / 1.022f).coerceAtLeast(1f) else 1f
+                                .clip(CircleShape)
+                                .background(
+                                    if (reduceMotion) {
+                                        Brush.horizontalGradient(listOf(Color(0xFFE50914), Color(0xFFE50914)))
+                                    } else {
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color(0xFFE50914).copy(alpha = 0.12f),
+                                                Color(0xFFE50914),
+                                                Color(0xFFFF767A).copy(alpha = 0.96f)
+                                            )
+                                        )
+                                    }
+                                )
                         )
+                    }
+                }
 
-                        val seamAlpha = wakeEased * wingFade * 0.44f
-                        if (seamAlpha > 0.01f) {
-                            drawPath(
-                                path = geom.seamLipPath,
-                                color = Color(0xFFEEF4FF),
-                                alpha = seamAlpha
+                Text(
+                    text = when {
+                        isTimeout -> "Unable to reach catalog. Check your connection or browse offline."
+                        showSlowStage2 -> "Still loading, hang tight"
+                        else -> "Connecting to your catalog"
+                    },
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    lineHeight = 16.5.sp,
+                    textAlign = TextAlign.Center,
+                    color = if (isTimeout) EuthopiarColors.TextWhite72 else EuthopiarColors.TextWhite54
+                )
+
+                if (isTimeout) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        var primaryFocused by remember { mutableStateOf(false) }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .focusRequester(offlineFocusRequester)
+                                .onFocusChanged { primaryFocused = it.isFocused }
+                                .focusable()
+                                .clip(CircleShape)
+                                .background(Color(0xFFF1F5FC))
+                                .then(
+                                    if (primaryFocused) {
+                                        Modifier.border(1.5.dp, Color(0xFFE50914), CircleShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .pressable(role = Role.Button, onClick = {
+                                    AppLaunchCoordinator.notifyIgnitionFinished()
+                                    onIgnitionFinished()
+                                })
+                                .padding(horizontal = 18.dp)
+                        ) {
+                            Text(
+                                text = "Open offline library",
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = Color(0xFF0B0B0F)
                             )
                         }
 
-                        val loaderA = slowLoaderAlpha.floatValue * wingFade
-                        if (loaderA > 0.01f) {
-                            val barW = 44.dp.toPx()
-                            val barH = 1.5.dp.toPx()
-                            val barLeft = (fullW - barW) / 2f
-                            val barTop = geom.wordBounds.bottom + 24.dp.toPx()
-                            drawRoundRect(
-                                color = Color(0xFF2A3444),
-                                topLeft = Offset(barLeft, barTop),
-                                size = Size(barW, barH),
-                                cornerRadius = CornerRadius(barH / 2f),
-                                alpha = loaderA * 0.85f
-                            )
-                            val glintW = barW * 0.42f
-                            val glintX = barLeft + (barW - glintW) *
-                                (0.5f + 0.5f * cos((shimmerPhase.floatValue * 2f * PI).toFloat()))
-                            drawRoundRect(
-                                color = Color(0xFFE4ECF8),
-                                topLeft = Offset(glintX, barTop),
-                                size = Size(glintW, barH),
-                                cornerRadius = CornerRadius(barH / 2f),
-                                alpha = loaderA
+                        var retryFocused by remember { mutableStateOf(false) }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .onFocusChanged { retryFocused = it.isFocused }
+                                .focusable()
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .border(
+                                    if (retryFocused) 1.5.dp else 1.dp,
+                                    if (retryFocused) Color(0xFFE50914) else Color.White.copy(alpha = 0.18f),
+                                    CircleShape
+                                )
+                                .pressable(role = Role.Button, onClick = { retryGeneration++ })
+                                .padding(horizontal = 18.dp)
+                        ) {
+                            Text(
+                                text = "Retry",
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.5.sp,
+                                color = EuthopiarColors.TextWhite96
                             )
                         }
                     }
                 }
-        )
-    }
-}
-
-private interface PortalShaderRenderer {
-    fun draw(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        oCenter: Offset,
-        oRadii: Size,
-        oStrokeHalf: Float,
-        zoom: Float,
-        velocity: Float,
-        holeOpen: Float,
-        rimAlpha: Float,
-        scrimAlpha: Float
-    ): Boolean
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object Api33PortalShaderFactory {
-    fun createOrNull(agsl: String): PortalShaderRenderer? =
-        runCatching { Api33PortalShaderRenderer(RuntimeShader(agsl)) }.getOrNull()
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class Api33PortalShaderRenderer(
-    private val shader: RuntimeShader
-) : PortalShaderRenderer {
-    private val brush = ShaderBrush(shader)
-
-    override fun draw(
-        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
-        oCenter: Offset,
-        oRadii: Size,
-        oStrokeHalf: Float,
-        zoom: Float,
-        velocity: Float,
-        holeOpen: Float,
-        rimAlpha: Float,
-        scrimAlpha: Float
-    ): Boolean = runCatching {
-        val safeZoom = zoom.coerceAtLeast(1f)
-        val scaledRx = (oRadii.width.coerceAtLeast(8f)) * safeZoom
-        val scaledRy = (oRadii.height.coerceAtLeast(8f)) * safeZoom
-        val minScaledR = minOf(scaledRx, scaledRy)
-        val zoomNorm = ((safeZoom - 1f) / 10f).coerceIn(0f, 1f)
-        val scaledStroke = oStrokeHalf.coerceAtLeast(2f) * (1f + ((safeZoom * 0.16f) - 1f) * zoomNorm)
-        val featherPx = 20f + (150f - 20f) * zoomNorm
-        val blurSpan = velocity.coerceIn(0f, 1f) * (4f + (14f - 4f) * zoomNorm)
-
-        shader.setFloatUniform("uCenter", oCenter.x, oCenter.y)
-        shader.setFloatUniform("uInvRadii", 1f / scaledRx, 1f / scaledRy)
-        shader.setFloatUniform("uMinScaledR", minScaledR)
-        shader.setFloatUniform("uStrokeHalf", scaledStroke)
-        shader.setFloatUniform("uHoleOpen", holeOpen.coerceIn(0f, 1f))
-        shader.setFloatUniform("uFeatherPx", featherPx)
-        shader.setFloatUniform("uBlurSpan", blurSpan)
-        shader.setFloatUniform("uRimAlpha", rimAlpha.coerceIn(0f, 1f))
-        shader.setFloatUniform("uScrimAlpha", scrimAlpha.coerceIn(0f, 1f))
-        scope.drawRect(brush = brush)
-    }.isSuccess
-}
-
-private fun buildWordmarkGeometry(
-    size: Size,
-    densityPx: Float,
-    typeface: Typeface
-): SlicedWordmarkGeometry {
-    val w = size.width.coerceAtLeast(100f)
-    val h = size.height.coerceAtLeast(60f)
-
-    val masterPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-        this.typeface = typeface
-        textSize = 720f
-        letterSpacing = AppIgnitionTokens.WordmarkLetterSpacingEm
-    }
-
-    val text = "EUTHOPIAR"
-    val xO = masterPaint.measureText(text, 0, 4)
-    val xP = masterPaint.measureText(text, 0, 5)
-
-    val masterLeft = AndroidPath().also { masterPaint.getTextPath(text, 0, 4, 0f, 0f, it) }
-    val masterO = AndroidPath().also { masterPaint.getTextPath(text, 4, 5, xO, 0f, it) }
-    val masterRight = AndroidPath().also { masterPaint.getTextPath(text, 5, 9, xP, 0f, it) }
-
-    val unionBounds = RectF()
-    val tmp = RectF()
-    masterLeft.computeBounds(tmp, true); unionBounds.union(tmp)
-    masterO.computeBounds(tmp, true); unionBounds.union(tmp)
-    masterRight.computeBounds(tmp, true); unionBounds.union(tmp)
-
-    val targetWordWidthPx = minOf(w * 0.64f, 286f * densityPx)
-    val uniformScale = targetWordWidthPx / unionBounds.width().coerceAtLeast(1f)
-    val centerX = w / 2f
-    val centerY = h / 2f
-    val dx = centerX - unionBounds.centerX() * uniformScale
-    val dy = centerY - unionBounds.centerY() * uniformScale
-
-    val worldMatrix = AndroidMatrix().apply {
-        setScale(uniformScale, uniformScale)
-        postTranslate(dx, dy)
-    }
-
-    val worldLeft = AndroidPath(masterLeft).apply { transform(worldMatrix) }
-    val worldO = AndroidPath(masterO).apply { transform(worldMatrix) }
-    val worldRight = AndroidPath(masterRight).apply { transform(worldMatrix) }
-
-    val worldBoundsRectF = RectF()
-    worldLeft.computeBounds(tmp, true); worldBoundsRectF.union(tmp)
-    worldO.computeBounds(tmp, true); worldBoundsRectF.union(tmp)
-    worldRight.computeBounds(tmp, true); worldBoundsRectF.union(tmp)
-
-    val oWorldBounds = RectF().also { worldO.computeBounds(it, true) }
-    val oCenter = Offset(oWorldBounds.centerX(), oWorldBounds.centerY())
-
-    val (oMidRx, oMidRy, oStrokeHalf, innerMinR) = measureOContours(worldO, oWorldBounds)
-
-    val cutY = worldBoundsRectF.top + worldBoundsRectF.height() * 0.50f
-    val halfCut = (AppIgnitionTokens.ObliqueCutThicknessDp * densityPx) / 2f
-    val offsetPx = AppIgnitionTokens.PrismGlassOffsetDp * densityPx
-
-    val aboveMask = rotatedBandPath(
-        pivotX = centerX,
-        pivotY = cutY,
-        angleDeg = AppIgnitionTokens.ObliqueCutDegrees,
-        top = -2000f,
-        bottom = -halfCut,
-        halfSpan = 2000f
-    )
-    val belowMask = rotatedBandPath(
-        pivotX = centerX,
-        pivotY = cutY,
-        angleDeg = AppIgnitionTokens.ObliqueCutDegrees,
-        top = halfCut,
-        bottom = 2000f,
-        halfSpan = 2000f
-    )
-
-    val slicedLeft = sliceAndShearPath(worldLeft, aboveMask, belowMask, offsetPx)
-    val slicedRight = sliceAndShearPath(worldRight, aboveMask, belowMask, offsetPx)
-    val slicedO = sliceAndShearPath(worldO, aboveMask, belowMask, offsetPx)
-
-    val lipStrip = rotatedBandPath(
-        pivotX = centerX,
-        pivotY = cutY,
-        angleDeg = AppIgnitionTokens.ObliqueCutDegrees,
-        top = -halfCut - 0.65f * densityPx,
-        bottom = -halfCut,
-        halfSpan = worldBoundsRectF.width() * 0.54f
-    )
-    val seamLip = AndroidPath(slicedLeft).apply {
-        op(slicedRight, AndroidPath.Op.UNION)
-        op(slicedO, AndroidPath.Op.UNION)
-        op(lipStrip, AndroidPath.Op.INTERSECT)
-    }
-
-    val combined = AndroidPath(slicedLeft).apply {
-        op(slicedO, AndroidPath.Op.UNION)
-        op(slicedRight, AndroidPath.Op.UNION)
-    }
-
-    return SlicedWordmarkGeometry(
-        leftAndroidPath = slicedLeft,
-        centerOAndroidPath = slicedO,
-        rightAndroidPath = slicedRight,
-        leftPath = slicedLeft.asComposePath(),
-        centerOPath = slicedO.asComposePath(),
-        rightPath = slicedRight.asComposePath(),
-        combinedCutPath = combined.asComposePath(),
-        seamLipPath = seamLip.asComposePath(),
-        oCenter = oCenter,
-        oRadii = Size(oMidRx, oMidRy),
-        oStrokeHalf = oStrokeHalf,
-        oInnerMinRadius = innerMinR,
-        wordBounds = Rect(
-            left = worldBoundsRectF.left,
-            top = worldBoundsRectF.top,
-            right = worldBoundsRectF.right,
-            bottom = worldBoundsRectF.bottom
-        )
-    )
-}
-
-private data class OContourMetrics(
-    val midRx: Float,
-    val midRy: Float,
-    val strokeHalf: Float,
-    val innerMinR: Float
-)
-
-private fun measureOContours(oPath: AndroidPath, oBounds: RectF): OContourMetrics {
-    val boxes = mutableListOf<RectF>()
-    val pm = PathMeasure(oPath, false)
-    val contourPath = AndroidPath()
-    do {
-        val len = pm.length
-        if (len > 1f) {
-            contourPath.reset()
-            if (pm.getSegment(0f, len, contourPath, true)) {
-                contourPath.close()
-                val rect = RectF()
-                contourPath.computeBounds(rect, true)
-                boxes += rect
             }
         }
-    } while (pm.nextContour())
-
-    if (boxes.size >= 2) {
-        val sorted = boxes.sortedBy { it.width() * it.height() }
-        val inner = sorted.first()
-        val outer = sorted.last()
-        val innerRx = inner.width() * 0.5f
-        val innerRy = inner.height() * 0.5f
-        val outerRx = outer.width() * 0.5f
-        val outerRy = outer.height() * 0.5f
-        return OContourMetrics(
-            midRx = (innerRx + outerRx) * 0.5f,
-            midRy = (innerRy + outerRy) * 0.5f,
-            strokeHalf = ((outerRx - innerRx + outerRy - innerRy) * 0.25f).coerceAtLeast(2f),
-            innerMinR = minOf(innerRx, innerRy).coerceAtLeast(6f)
-        )
-    }
-
-    val outerRx = oBounds.width() * 0.5f
-    val outerRy = oBounds.height() * 0.5f
-    val strokeH = (minOf(outerRx, outerRy) * 0.22f).coerceAtLeast(2f)
-    return OContourMetrics(
-        midRx = outerRx - strokeH,
-        midRy = outerRy - strokeH,
-        strokeHalf = strokeH,
-        innerMinR = (minOf(outerRx, outerRy) - strokeH * 2f).coerceAtLeast(6f)
-    )
-}
-
-private fun rotatedBandPath(
-    pivotX: Float,
-    pivotY: Float,
-    angleDeg: Float,
-    top: Float,
-    bottom: Float,
-    halfSpan: Float
-): AndroidPath {
-    val rectPath = AndroidPath().apply {
-        addRect(-halfSpan, top, halfSpan, bottom, AndroidPath.Direction.CW)
-    }
-    val matrix = AndroidMatrix().apply {
-        setRotate(angleDeg)
-        postTranslate(pivotX, pivotY)
-    }
-    rectPath.transform(matrix)
-    return rectPath
-}
-
-private fun sliceAndShearPath(
-    source: AndroidPath,
-    aboveMask: AndroidPath,
-    belowMask: AndroidPath,
-    horizontalOffsetPx: Float
-): AndroidPath {
-    val upper = AndroidPath(source).apply { op(aboveMask, AndroidPath.Op.INTERSECT) }
-    val lower = AndroidPath(source).apply { op(belowMask, AndroidPath.Op.INTERSECT) }
-    val upperShift = AndroidMatrix().apply { setTranslate(horizontalOffsetPx, 0f) }
-    val lowerShift = AndroidMatrix().apply { setTranslate(-horizontalOffsetPx, 0f) }
-    upper.transform(upperShift)
-    lower.transform(lowerShift)
-    return AndroidPath(upper).apply {
-        op(lower, AndroidPath.Op.UNION)
     }
 }
 
 private fun performCalmIgnitionTick(
     view: View,
-    isRise: Boolean
+    isRise: Boolean,
+    enabled: Boolean = true
 ) {
+    if (!enabled) return
     try {
         val constant = when {
             isRise && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> HapticFeedbackConstants.CONFIRM

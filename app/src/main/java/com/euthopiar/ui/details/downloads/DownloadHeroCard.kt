@@ -73,7 +73,8 @@ fun DownloadHeroCard(
     isInitialEntrance: Boolean,
     onDownloadClick: () -> Unit,
     modifier: Modifier = Modifier,
-    fallbackEstimate: String = "2.00 GB"
+    fallbackEstimate: String = "2.00 GB",
+    matchedBadges: List<com.euthopiar.core.streams.MatchedStreamBadge> = emptyList(),
 ) {
     val reduceMotion = isReduceMotion()
     val density = LocalDensity.current
@@ -174,149 +175,15 @@ fun DownloadHeroCard(
             )
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top row: "Best match" & source name (for P2P; for Direct hero it's shown in the middle row right)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Best match",
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = DownloadTokens.onHero
-                    )
-                )
-                if (stream.isTorrentStream) {
-                    Text(
-                        text = sourceLabel,
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 12.sp,
-                            color = DownloadTokens.onHero.copy(alpha = 0.62f)
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    val res = DownloadTokens.extractResolution(stream.quality, stream.name ?: stream.title) ?: stream.quality
-                    if (!res.isNullOrBlank()) {
-                        Text(
-                            text = res,
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 12.sp,
-                                color = DownloadTokens.onHero.copy(alpha = 0.62f)
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacing12))
-
-            // Middle row: Size numeral (58sp) + unit, and seeds count or "Direct"
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Left: Size numeral + unit (baseline aligned)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = displaySize,
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = sizeNumeralSp,
-                            lineHeight = sizeNumeralSp,
-                            letterSpacing = (-0.04).em,
-                            fontFeatureSettings = "tnum",
-                            color = DownloadTokens.onHero
-                        ),
-                        modifier = Modifier.alignByBaseline()
-                    )
-                    Text(
-                        text = parsedSize.unit,
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 15.sp,
-                            color = DownloadTokens.onHero.copy(alpha = 0.62f)
-                        ),
-                        modifier = Modifier
-                            .padding(start = Dimens.spacing4)
-                            .alignByBaseline()
-                    )
-                }
-
-                // Right: Seeds block (P2P) or Direct block
-                if (stream.isTorrentStream) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = displaySeeds.toString(),
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = seedsNumeralSp,
-                                lineHeight = seedsNumeralSp,
-                                letterSpacing = (-0.04).em,
-                                fontFeatureSettings = "tnum",
-                                color = DownloadTokens.accentCrimson
-                            )
-                        )
-                        Spacer(modifier = Modifier.height(Dimens.spacing4))
-                        Text(
-                            text = "seeds",
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 11.sp,
-                                color = DownloadTokens.onHero.copy(alpha = 0.62f)
-                            )
-                        )
-                    }
-                } else {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "Direct",
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = seedsNumeralSp,
-                                lineHeight = seedsNumeralSp,
-                                letterSpacing = (-0.04).em,
-                                fontFeatureSettings = "tnum",
-                                color = DownloadTokens.onHero
-                            )
-                        )
-                        Spacer(modifier = Modifier.height(Dimens.spacing4))
-                        Text(
-                            text = sourceLabel,
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 11.sp,
-                                color = DownloadTokens.onHero.copy(alpha = 0.62f)
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            DownloadHeroStatsHeader(
+                stream = stream,
+                sourceLabel = sourceLabel,
+                displaySize = displaySize,
+                sizeUnit = parsedSize.unit,
+                displaySeeds = displaySeeds,
+                sizeNumeralSp = sizeNumeralSp,
+                seedsNumeralSp = seedsNumeralSp,
+            )
 
             if (hierarchyTitle.isNotBlank() && !hierarchyTitle.equals(sourceLabel, ignoreCase = true)) {
                 Spacer(modifier = Modifier.height(Dimens.spacing12))
@@ -333,7 +200,14 @@ fun DownloadHeroCard(
                 )
             }
 
-            if (metadataPills.isNotEmpty()) {
+            if (matchedBadges.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(Dimens.spacing8))
+                com.euthopiar.ui.badges.MatchedStreamBadgesFlow(
+                    badges = matchedBadges,
+                    badgeHeight = 19.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else if (metadataPills.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(Dimens.spacing8))
                 val pillShape = EuthopiarRadii.concentricShape(DownloadTokens.heroCornerRadius, DownloadTokens.heroPaddingHorizontal)
                 FlowRow(
@@ -368,77 +242,246 @@ fun DownloadHeroCard(
 
             Spacer(modifier = Modifier.height(Dimens.spacing16))
 
-            // Download Pill
-            Box(
+            DownloadHeroActionPill(
+                downloadState = downloadState,
+                enabled = enabled,
+                reduceMotion = reduceMotion,
+                pillSlideOffsetPx = pillSlideOffsetPx,
+                accessibilityLabel = accessibilityLabel,
+                onDownloadClick = onDownloadClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadHeroStatsHeader(
+    stream: StreamItem,
+    sourceLabel: String,
+    displaySize: String,
+    sizeUnit: String,
+    displaySeeds: Int,
+    sizeNumeralSp: androidx.compose.ui.unit.TextUnit,
+    seedsNumeralSp: androidx.compose.ui.unit.TextUnit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Best match",
+            style = TextStyle(
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                color = DownloadTokens.onHero
+            )
+        )
+        if (stream.isTorrentStream) {
+            Text(
+                text = sourceLabel,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = DownloadTokens.onHero.copy(alpha = 0.62f)
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else {
+            val res = DownloadTokens.extractResolution(stream.quality, stream.name ?: stream.title) ?: stream.quality
+            if (!res.isNullOrBlank()) {
+                Text(
+                    text = res,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
+                        color = DownloadTokens.onHero.copy(alpha = 0.62f)
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(Dimens.spacing12))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = displaySize,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = sizeNumeralSp,
+                    lineHeight = sizeNumeralSp,
+                    letterSpacing = (-0.04).em,
+                    fontFeatureSettings = "tnum",
+                    color = DownloadTokens.onHero
+                ),
+                modifier = Modifier.alignByBaseline()
+            )
+            Text(
+                text = sizeUnit,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 15.sp,
+                    color = DownloadTokens.onHero.copy(alpha = 0.62f)
+                ),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(DownloadTokens.pillHeight)
-                    .clip(RoundedCornerShape(DownloadTokens.pillCornerRadius))
-                    .editorialPress(
-                        pressedScale = 0.97f,
-                        pressedColor = DownloadTokens.heroPressed,
-                        normalColor = DownloadTokens.onHero,
-                        enabled = enabled && downloadState != StreamDownloadState.ADDED,
-                        isReduceMotion = reduceMotion,
-                        onClick = onDownloadClick
+                    .padding(start = Dimens.spacing4)
+                    .alignByBaseline()
+            )
+        }
+
+        if (stream.isTorrentStream) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = displaySeeds.toString(),
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = seedsNumeralSp,
+                        lineHeight = seedsNumeralSp,
+                        letterSpacing = (-0.04).em,
+                        fontFeatureSettings = "tnum",
+                        color = DownloadTokens.accentCrimson
                     )
-                    .semantics {
-                        this.role = Role.Button
-                        this.contentDescription = accessibilityLabel
-                    },
+                )
+                Spacer(modifier = Modifier.height(Dimens.spacing4))
+                Text(
+                    text = "seeds",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 11.sp,
+                        color = DownloadTokens.onHero.copy(alpha = 0.62f)
+                    )
+                )
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "Direct",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = seedsNumeralSp,
+                        lineHeight = seedsNumeralSp,
+                        letterSpacing = (-0.04).em,
+                        fontFeatureSettings = "tnum",
+                        color = DownloadTokens.onHero
+                    )
+                )
+                Spacer(modifier = Modifier.height(Dimens.spacing4))
+                Text(
+                    text = sourceLabel,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 11.sp,
+                        color = DownloadTokens.onHero.copy(alpha = 0.62f)
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadHeroActionPill(
+    downloadState: StreamDownloadState,
+    enabled: Boolean,
+    reduceMotion: Boolean,
+    pillSlideOffsetPx: Int,
+    accessibilityLabel: String,
+    onDownloadClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(DownloadTokens.pillHeight)
+            .clip(RoundedCornerShape(DownloadTokens.pillCornerRadius))
+            .editorialPress(
+                pressedScale = 0.97f,
+                pressedColor = DownloadTokens.heroPressed,
+                normalColor = DownloadTokens.onHero,
+                enabled = enabled && downloadState != StreamDownloadState.ADDED,
+                isReduceMotion = reduceMotion,
+                onClick = onDownloadClick
+            )
+            .semantics {
+                this.role = Role.Button
+                this.contentDescription = accessibilityLabel
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            EditorialDownloadIndicator(
+                state = downloadState,
+                tintColor = Color.White,
+                iconSize = 17.dp
+            )
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Box(
+                modifier = Modifier.widthIn(min = 72.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    EditorialDownloadIndicator(
-                        state = downloadState,
-                        tintColor = Color.White,
-                        iconSize = 17.dp
-                    )
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    Box(
-                        modifier = Modifier.widthIn(min = 72.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnimatedContent(
-                            targetState = downloadState,
-                            transitionSpec = {
-                                if (reduceMotion) {
-                                    fadeIn(animationSpec = snap()) togetherWith fadeOut(animationSpec = snap())
-                                } else {
-                                    (slideInVertically(
-                                        animationSpec = tween(200),
-                                        initialOffsetY = { pillSlideOffsetPx }
-                                    ) + fadeIn(animationSpec = tween(200))) togetherWith
-                                    (slideOutVertically(
-                                        animationSpec = tween(200),
-                                        targetOffsetY = { -pillSlideOffsetPx }
-                                    ) + fadeOut(animationSpec = tween(200)))
-                                }
-                            },
-                            label = "heroPillLabel"
-                        ) { state ->
-                            val labelText = when (state) {
-                                StreamDownloadState.IDLE -> "Download"
-                                StreamDownloadState.STARTING -> "Starting…"
-                                StreamDownloadState.ADDED -> "Added"
-                            }
-                            Text(
-                                text = labelText,
-                                style = TextStyle(
-                                    fontFamily = AppFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 14.sp,
-                                    color = Color.White
-                                ),
-                                maxLines = 1
-                            )
+                AnimatedContent(
+                    targetState = downloadState,
+                    transitionSpec = {
+                        if (reduceMotion) {
+                            fadeIn(animationSpec = snap()) togetherWith fadeOut(animationSpec = snap())
+                        } else {
+                            (slideInVertically(
+                                animationSpec = tween(200),
+                                initialOffsetY = { pillSlideOffsetPx }
+                            ) + fadeIn(animationSpec = tween(200))) togetherWith
+                            (slideOutVertically(
+                                animationSpec = tween(200),
+                                targetOffsetY = { -pillSlideOffsetPx }
+                            ) + fadeOut(animationSpec = tween(200)))
                         }
+                    },
+                    label = "heroPillLabel"
+                ) { state ->
+                    val labelText = when (state) {
+                        StreamDownloadState.IDLE -> "Download"
+                        StreamDownloadState.STARTING -> "Starting…"
+                        StreamDownloadState.ADDED -> "Added"
                     }
+                    Text(
+                        text = labelText,
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = Color.White
+                        ),
+                        maxLines = 1
+                    )
                 }
             }
         }

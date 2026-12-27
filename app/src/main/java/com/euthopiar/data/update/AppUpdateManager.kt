@@ -2,6 +2,7 @@ package com.euthopiar.data.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -303,8 +304,9 @@ class AppUpdateManager private constructor(private val context: Context) {
                 }
 
                 val apkFile = File(updatesDir, "Euthopiar-${release.versionName}.apk")
-                if (apkFile.exists()) {
-                    apkFile.delete()
+                val tmpFile = File(updatesDir, "Euthopiar-${release.versionName}.apk.tmp")
+                if (tmpFile.exists()) {
+                    tmpFile.delete()
                 }
 
                 val client = DohDns.sharedBaseClient
@@ -312,6 +314,9 @@ class AppUpdateManager private constructor(private val context: Context) {
                     .url(downloadUrl)
                     .header("User-Agent", "Euthopiar-App")
                     .build()
+
+                var downloadedBytes = 0L
+                var totalBytes = release.apkSizeBytes
 
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
@@ -324,11 +329,10 @@ class AppUpdateManager private constructor(private val context: Context) {
                         return@launch
                     }
 
-                    val totalBytes = if (body.contentLength() > 0) body.contentLength() else release.apkSizeBytes
-                    var downloadedBytes = 0L
+                    totalBytes = if (body.contentLength() > 0) body.contentLength() else release.apkSizeBytes
 
                     body.byteStream().use { input ->
-                        FileOutputStream(apkFile).use { output ->
+                        FileOutputStream(tmpFile).use { output ->
                             val buffer = ByteArray(8 * 1024)
                             var bytesRead: Int
                             var lastProgressUpdate = 0L
@@ -353,19 +357,61 @@ class AppUpdateManager private constructor(private val context: Context) {
                     }
                 }
 
+                // Guard against truncated downloads or HTML/redirect error pages before launching installer
+                if (downloadedBytes <= 0L || (totalBytes > 0L && downloadedBytes != totalBytes)) {
+                    tmpFile.delete()
+                    _downloadState.value = ApkDownloadState.Error("Download incomplete ($downloadedBytes / $totalBytes bytes). Please try again.")
+                    return@launch
+                }
+                if (!isValidApkArchive(tmpFile)) {
+                    tmpFile.delete()
+                    _downloadState.value = ApkDownloadState.Error("Downloaded APK is corrupted or incompatible. Please retry or download from Chrome.")
+                    return@launch
+                }
+
+                if (apkFile.exists()) {
+                    apkFile.delete()
+                }
+                if (!tmpFile.renameTo(apkFile)) {
+                    tmpFile.copyTo(apkFile, overwrite = true)
+                    tmpFile.delete()
+                }
+
                 _downloadState.value = ApkDownloadState.ReadyToInstall(apkFile)
                 withContext(Dispatchers.Main) {
                     triggerInstallApk(apkFile, release.htmlUrl)
                 }
             } catch (e: Exception) {
+                try {
+                    File(File(context.cacheDir, "updates"), "Euthopiar-${release.versionName}.apk.tmp").delete()
+                } catch (_: Exception) {}
                 _downloadState.value = ApkDownloadState.Error(e.message ?: "Download failed")
             }
         }
     }
 
+    private fun isValidApkArchive(apkFile: File): Boolean {
+        if (!apkFile.exists() || apkFile.length() <= 0L) return false
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0L)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+            info != null && info.packageName == context.packageName
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun triggerInstallApk(apkFile: File, fallbackUrl: String) {
         try {
-            if (!apkFile.exists()) {
+            if (!apkFile.exists() || !isValidApkArchive(apkFile)) {
+                try { apkFile.delete() } catch (_: Exception) {}
                 openInBrowser(fallbackUrl)
                 return
             }

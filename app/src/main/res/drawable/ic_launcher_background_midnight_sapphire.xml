@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Midnight Sapphire base gradient -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:offset="0.0" android:color="#182B59" />
+                <item android:offset="0.45" android:color="#0A142D" />
+                <item android:offset="1.0" android:color="#040814" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Top-left ambient lighting glow -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="22"
+                android:centerY="18"
+                android:gradientRadius="78">
+                <item android:offset="0.0" android:color="#7A5484FF" />
+                <item android:offset="0.42" android:color="#282F58B8" />
+                <item android:offset="1.0" android:color="#00000000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Curved diagonal liquid-glass reflection band -->
+    <path android:pathData="M14,108 C42,84 78,60 108,34 L108,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="92"
+                android:endX="96"
+                android:endY="58">
+                <item android:offset="0.0" android:color="#00FFFFFF" />
+                <item android:offset="0.45" android:color="#1E6292FF" />
+                <item android:offset="0.72" android:color="#3494BAFF" />
+                <item android:offset="1.0" android:color="#0AFFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower-right glass depth reflection -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="84"
+                android:centerY="92"
+                android:gradientRadius="56">
+                <item android:offset="0.0" android:color="#424178D4" />
+                <item android:offset="0.55" android:color="#161F3E82" />
+                <item android:offset="1.0" android:color="#00000000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

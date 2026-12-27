@@ -369,8 +369,29 @@ class TieredStreamSelectionTest {
             isTorrent = true
         )
 
-        val isPrime = vm.isPrimeCandidate(torrentOption, hasDebrid = false, prefHeight = 1080)
-        assertTrue("Viable torrent with >= 3 seeders should qualify as prime candidate for non-Debrid users", isPrime)
+        val isPrimeNoLangPref = vm.isPrimeCandidate(
+            torrentOption,
+            hasDebrid = false,
+            prefHeight = 1080,
+            preferredAudioLanguage = "auto"
+        )
+        assertTrue("Viable torrent with >= 3 seeders should qualify as prime candidate when audio preference is auto", isPrimeNoLangPref)
+
+        val isPrimeUnlabeledWithEnPref = vm.isPrimeCandidate(
+            torrentOption,
+            hasDebrid = false,
+            prefHeight = 1080,
+            preferredAudioLanguage = "en"
+        )
+        assertFalse("Unlabeled stream should wait for readiness window when user prefers explicit audio language", isPrimeUnlabeledWithEnPref)
+
+        val isPrimeMatchedEn = vm.isPrimeCandidate(
+            torrentOption.copy(audioLanguages = listOf("ENG")),
+            hasDebrid = false,
+            prefHeight = 1080,
+            preferredAudioLanguage = "en"
+        )
+        assertTrue("Viable English-labeled torrent should qualify immediately for English preference", isPrimeMatchedEn)
     }
 
     @Test

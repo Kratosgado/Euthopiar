@@ -14,9 +14,11 @@ class LetterboxSampler {
 
     fun sample(textureView: TextureView): Float? {
         if (!textureView.isAvailable) return null
-        textureView.getBitmap(bitmap)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        return LetterboxDetector.detectBar(pixels, bitmap.width, bitmap.height)
+        return runCatching {
+            val captured = textureView.getBitmap(bitmap) ?: return null
+            captured.getPixels(pixels, 0, captured.width, 0, 0, captured.width, captured.height)
+            LetterboxDetector.detectBar(pixels, captured.width, captured.height)
+        }.getOrNull()
     }
 
     fun release() {

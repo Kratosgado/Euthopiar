@@ -259,6 +259,9 @@
 
     <!-- Appearance Settings -->
     <string name="settings_appearance_title">Appearance</string>
+    <string name="settings_typography_title">Typography</string>
+    <string name="settings_typography_row_subtitle">Built-in font library, custom .ttf/.otf import, and scaling</string>
+    <string name="settings_typography_subtitle">Choose a built-in typeface or import your own .ttf or .otf file.</string>
     <string name="settings_appearance_section_catalog">Home Catalog &amp; Scaling</string>
     <string name="settings_appearance_section_cards">Cards &amp; Micro-Interactions</string>
     <string name="settings_catalog_regions_title">Catalog regions</string>
@@ -270,8 +273,18 @@
     <string name="settings_glass_blur_off_hint">Turn on glass blur below to preview live light refraction</string>
     <string name="settings_long_press_preview_title">Long-press preview</string>
     <string name="settings_reduce_motion_appearance_subtitle">Disables intense physics-based spring animations</string>
+    <string name="settings_haptic_feedback_title">Haptic feedback</string>
+    <string name="settings_haptic_feedback_subtitle">Tactile vibration on taps, toggles, and gestures</string>
     <string name="settings_glass_blur_title">Glass blur effects</string>
     <string name="settings_glass_blur_subtitle">Frosted blur behind menus and dialogs</string>
+    <string name="settings_glass_perf_title">Glass performance mode</string>
+    <string name="settings_glass_perf_subtitle">Lighter blur without lens refraction for smoother scrolling &amp; battery</string>
+    <string name="settings_progressive_blur_title">Progressive header blur</string>
+    <string name="settings_progressive_blur_subtitle">Feathers the top scroll edge smoothly into content</string>
+    <string name="settings_refresh_rate_title">Display refresh rate</string>
+    <string name="settings_refresh_rate_auto">Auto</string>
+    <string name="settings_refresh_rate_auto_desc">Follows system adaptive refresh rate</string>
+    <string name="settings_refresh_rate_fixed_desc">Prefers %1$d Hz when supported</string>
     <string name="settings_amoled_title">AMOLED true black</string>
     <string name="settings_amoled_subtitle">Pure black background without ambient haze for OLED screens</string>
     <string name="settings_appearance_reset_pill">Reset interface defaults</string>
@@ -321,6 +334,8 @@
     <string name="settings_page_supporters_title">Supporters Wall</string>
     <string name="settings_page_supporters_subtitle">Members &amp; community supporters</string>
     <string name="settings_page_storage_subtitle">Caches, downloads and config backup</string>
+    <string name="settings_page_help_feedback_title">Help &amp; Feedback</string>
+    <string name="settings_page_help_feedback_subtitle">Report bugs, request features, tickets &amp; crash logs</string>
     <string name="settings_page_updates_title">Application Updates</string>
     <string name="settings_page_updates_subtitle">Check for updates, changelog and release channel</string>
     <string name="settings_page_about_title">About Euthopiar</string>
@@ -371,6 +386,17 @@
     <string name="home_share_chooser">Share %1$s</string>
     <string name="home_moved_to_status">Moved to %1$s</string>
     <string name="home_added_to_status">Added to %1$s</string>
+    <string name="home_provider_showing">Showing %1$s on Home</string>
+    <string name="home_provider_loading">Loading %1$s…</string>
+    <string name="home_provider_clear">Clear</string>
+    <string name="home_browse_by_provider">Browse by Provider</string>
+    <string name="home_movies_on">Movies on</string>
+    <string name="home_series_on">TV Series on</string>
+    <string name="home_view_more">View more</string>
+    <string name="home_show_less">Show less</string>
+    <string name="home_load_more">Load more</string>
+    <string name="home_loading_more">Loading…</string>
+    <string name="home_all_loaded">All %1$d loaded</string>
 
     <!-- Search Screen -->
     <string name="search_headline_single">Find something.</string>
@@ -422,7 +448,6 @@
     <string name="search_sort_newest">Newest</string>
     <string name="search_sort_a_to_z">A to Z</string>
     <string name="search_no_results_hint">Check the spelling or try fewer filters.</string>
-    <string name="search_source_all">All sources</string>
     <string name="search_clear_filters">Clear filters</string>
     <string name="search_error_offline">You appear to be offline</string>
     <string name="search_error_timeout">Search timed out</string>
@@ -463,10 +488,6 @@
     <string name="library_dialog_remove_saved_one">Are you sure you want to remove 1 selected title from your saved library?</string>
     <string name="library_dialog_remove_saved_many">Are you sure you want to remove %1$d selected titles from your saved library?</string>
     <string name="library_action_delete">Delete</string>
-    <string name="details_delete_download">Delete download</string>
-    <string name="details_delete_download_title">Delete download?</string>
-    <string name="details_delete_download_message">This will permanently remove the downloaded file from this device.</string>
-    <string name="details_download_deleted">Download deleted</string>
     <string name="library_action_remove">Remove</string>
     <string name="library_multi_preview">%1$s, +%2$d more</string>
     <string name="library_deleted_downloads_one">Deleted 1 download</string>
@@ -593,6 +614,41 @@
     <string name="details_play_episode">Play Episode</string>
     <string name="details_no_related">No related titles found</string>
     <string name="details_cast_and_crew">Cast &amp; Crew</string>
+    <string name="details_trailers_header">Trailers</string>
+    <string name="details_cast_known_for">Known for</string>
+    <string name="details_cast_bio_empty">No biography available yet.</string>
+    <string name="details_cast_profile_unavailable">Couldn\'t load details for this person right now.</string>
+    <string name="details_cast_read_more">Read more</string>
+    <string name="details_cast_show_less">Show less</string>
+    <string name="details_close_cast_desc">Close cast details</string>
+    <string name="settings_details_layout_title">Media details layout</string>
+    <string name="details_quick_search_hint">Search…</string>
+    <string name="details_quick_search_close_desc">Close search</string>
+    <string name="details_info_release">Release</string>
+    <string name="details_info_first_aired">First aired</string>
+    <string name="details_info_runtime">Runtime</string>
+    <string name="details_info_format">Format</string>
+    <string name="details_info_director">Director</string>
+    <string name="details_info_creator">Creator</string>
+    <string name="details_info_rating">Rating</string>
+    <string name="details_info_type_film">Film</string>
+    <string name="details_info_type_series">Series</string>
+    <string name="details_info_eps_short">eps</string>
+    <string name="details_see_all_count">See all (%1$d)</string>
+    <string name="details_see_all">See all</string>
+    <string name="details_show_less">Show less</string>
+    <string name="details_episodes_layout_title">Episodes layout</string>
+    <string name="details_episodes_layout_horizontal">Horizontal shelf</string>
+    <string name="details_episodes_layout_vertical">Vertical list</string>
+    <string name="details_select">Select</string>
+    <string name="details_active_short">active</string>
+    <string name="details_offline_short">Offline</string>
+    <string name="details_fact_total">Total</string>
+    <string name="details_fact_rated">Rated</string>
+    <string name="details_info_audience_score">Audience score</string>
+    <string name="details_info_studio">Studio</string>
+    <string name="details_info_network">Network</string>
+    <string name="details_info_streaming_on">Streaming on</string>
     <string name="details_information">Information</string>
     <string name="details_meta_genres">Genres</string>
     <string name="details_meta_content_rating">Content Rating</string>
@@ -714,25 +770,328 @@
     <string name="player_continue_anyway">Continue Anyway</string>
     <string name="search_ask_ai_button">Ask AI for picks</string>
     <string name="search_wider_catalog">Search wider catalog</string>
+    <string name="search_showing_results_for">Showing results for \"%1$s\"</string>
     <string name="details_ai_similar_title">More like %1$s</string>
     <string name="details_ai_similar_subtitle">Curated mood &amp; tone matches with AI</string>
     <string name="support_chooser_title">Support Euthopiar</string>
     <string name="support_chooser_subtitle">Choose your preferred payment method. Use your signed-in email so perks link automatically.</string>
     <string name="support_provider_bmac_title">Buy Me a Coffee</string>
     <string name="support_provider_bmac_subtitle">Global · Cards, PayPal, Apple Pay &amp; Memberships</string>
+    <string name="support_provider_kofi_title">Ko-fi</string>
+    <string name="support_provider_kofi_subtitle">Global · Tips, Memberships &amp; PayPal</string>
+    <string name="support_provider_github_title">GitHub Sponsors</string>
+    <string name="support_provider_github_subtitle">Global · No fees · Monthly &amp; One-time</string>
     <string name="support_provider_razorpay_title">Razorpay</string>
     <string name="support_provider_razorpay_subtitle">India · UPI, GPay, PhonePe, Paytm &amp; Cards</string>
     <string name="support_provider_razorpay_soon">Coming soon — UPI &amp; Indian cards</string>
     <string name="support_copy_email_hint">Signed-in email: %1$s</string>
-    <string name="support_claim_id_hint">Support ID or Razorpay Payment ID (pay_...)</string>
-    <string name="calendar_title">Calendar</string>
-    <string name="calendar_view_month">Month</string>
+    <string name="support_provider_patreon_title">Patreon</string>
+    <string name="support_provider_patreon_subtitle">Global · Cards, PayPal &amp; Memberships</string>
+    <string name="support_claim_id_hint">Ko-fi tx ID, Patreon ID, or GitHub handle</string>
+
+    <!-- Home Screen Catalog & Widget Localization (Issue #52) -->
+    <string name="action_see_all">See all</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_clear_all">Clear All</string>
+    <string name="badge_in_cinemas">In Cinemas</string>
+    <string name="badge_coming_soon">Coming Soon</string>
+    <string name="media_type_movie">Movie</string>
+    <string name="media_type_series">Series</string>
+    <string name="media_type_anime">Anime</string>
+    <string name="media_type_live_tv">Live TV</string>
+    <string name="media_card_imdb_a11y">IMDb %1$s out of 10</string>
+    <string name="home_top_10_rank_a11y">Rank %1$d, %2$s</string>
+    <string name="home_cw_remove_title">Remove from Continue Watching?</string>
+    <string name="home_cw_remove_message">This removes %1$s from your continue watching list.</string>
+    <string name="home_cw_clear_title">Clear Continue Watching?</string>
+    <string name="home_cw_clear_message">This will remove all items from your continue watching list.</string>
+    <string name="home_cw_season_episode_full">Season %1$d, Episode %2$d</string>
+    <string name="home_cw_episode_short">EP %1$d</string>
+    <string name="home_cw_hours_left">%1$dh left</string>
+    <string name="home_cw_hours_minutes_left">%1$dh %2$dm left</string>
+    <string name="catalog_title_trending_today">Trending Today</string>
+    <string name="catalog_sub_trending_today">Top trending titles today</string>
+    <string name="catalog_title_trending_movies">Trending Movies</string>
+    <string name="catalog_sub_trending_movies">Most popular movies this week</string>
+    <string name="catalog_title_popular_movies">Popular Movies</string>
+    <string name="catalog_sub_popular_movies">Global box office hits</string>
+    <string name="catalog_title_popular_tv_shows">Popular TV Shows</string>
+    <string name="catalog_sub_popular_tv_shows">Top television &amp; web series</string>
+    <string name="catalog_title_top_rated_movies">Top Rated Movies</string>
+    <string name="catalog_sub_top_rated_movies">Highest rated by audiences</string>
+    <string name="catalog_title_binge_worthy_tv">Binge-Worthy TV Series</string>
+    <string name="catalog_sub_binge_worthy_tv">Trending series this week</string>
+    <string name="catalog_title_trending_anime">Trending Anime Series</string>
+    <string name="catalog_sub_trending_anime">Most popular anime series right now</string>
+    <string name="catalog_title_top_rated_anime">Top Rated Anime Series</string>
+    <string name="catalog_sub_top_rated_anime">Highest rated anime by viewers</string>
+    <string name="catalog_title_popular_anime_movies">Popular Anime Movies</string>
+    <string name="catalog_sub_popular_anime_movies">Trending Japanese animated feature films</string>
+    <string name="catalog_title_action_shonen_anime">Action &amp; Shonen Anime</string>
+    <string name="catalog_sub_action_shonen_anime">High-energy battles &amp; adventure</string>
+    <string name="catalog_title_fantasy_scifi_anime">Fantasy &amp; Sci-Fi Anime</string>
+    <string name="catalog_sub_fantasy_scifi_anime">Isekai, magic &amp; futuristic worlds</string>
+    <string name="catalog_title_comedy_sol_anime">Comedy &amp; Slice of Life Anime</string>
+    <string name="catalog_sub_comedy_sol_anime">Lighthearted laughs &amp; everyday stories</string>
+    <string name="catalog_title_acclaimed_anime_films">Critically Acclaimed Anime Films</string>
+    <string name="catalog_sub_acclaimed_anime_films">Masterpieces of Japanese animation</string>
+    <string name="catalog_prog_action_adventure">Action &amp; Adventure</string>
+    <string name="catalog_prog_scifi_universes">Sci-Fi Universes</string>
+    <string name="catalog_prog_mind_bending_thrillers">Mind-Bending Thrillers</string>
+    <string name="catalog_prog_horror_nights">Horror Nights</string>
+    <string name="catalog_prog_comedy_hits">Comedy Hits</string>
+    <string name="catalog_prog_animation_spotlight">Animation Spotlight</string>
+    <string name="catalog_prog_crime_mysteries">Crime Mysteries</string>
+    <string name="catalog_prog_epic_fantasy">Epic Fantasy &amp; Magic</string>
+    <string name="catalog_prog_romantic_stories">Romantic Stories</string>
+    <string name="catalog_prog_documentaries">Documentaries</string>
+    <string name="catalog_prog_korean_dramas">Korean Dramas &amp; Cinema</string>
+    <string name="catalog_prog_anime_series">Anime Series</string>
+    <string name="catalog_prog_japanese_cinema">Japanese Cinema</string>
+    <string name="catalog_prog_bollywood_indian">Bollywood &amp; Indian Hits</string>
+    <string name="catalog_prog_spanish_cinema">Spanish Cinema</string>
+    <string name="catalog_prog_french_cinema">French Cinema</string>
+    <string name="catalog_prog_scifi_fantasy_tv">Sci-Fi &amp; Fantasy TV</string>
+    <string name="catalog_prog_action_adventure_tv">Action &amp; Adventure TV</string>
+    <string name="catalog_prog_drama_series">Drama Series</string>
+    <string name="catalog_prog_comedy_tv_series">Comedy TV Series</string>
+    <string name="catalog_prog_family_movie_night">Family Movie Night</string>
+    <string name="catalog_prog_war_military">War &amp; Military</string>
+    <string name="catalog_prog_historical_epics">Historical Epics</string>
+    <string name="catalog_prog_musical_dance">Musical &amp; Dance</string>
+    <string name="catalog_prog_western_classics">Western Classics</string>
+    <string name="catalog_prog_cyberpunk_tech">Cyberpunk &amp; Tech</string>
+    <string name="catalog_prog_superheroes_comics">Superheroes &amp; Comics</string>
+    <string name="catalog_prog_post_apocalyptic">Post-Apocalyptic Survival</string>
+    <string name="catalog_prog_space_exploration">Space Exploration</string>
+    <string name="catalog_prog_heist_con">Heist &amp; Con Artists</string>
+    <string name="catalog_prog_martial_arts">Martial Arts Legends</string>
+    <string name="catalog_prog_time_travel">Time Travel</string>
+    <string name="catalog_prog_vampires_werewolves">Vampires &amp; Werewolves</string>
+    <string name="catalog_prog_coming_of_age">Coming of Age</string>
+    <string name="catalog_prog_a24_indie">A24 Indie Spotlight</string>
+    <string name="catalog_prog_critically_acclaimed">Critically Acclaimed</string>
+    <string name="catalog_prog_blockbuster_legends">Blockbuster Legends</string>
+    <string name="catalog_prog_hidden_gems">Hidden Gems</string>
+    <string name="catalog_tpl_trending_in">Trending in %1$s</string>
+    <string name="catalog_tpl_sub_trending_in">Top trending %1$s releases</string>
+    <string name="catalog_tpl_popular_movies">Popular %1$s Movies</string>
+    <string name="catalog_tpl_sub_popular_movies">Most watched %1$s films</string>
+    <string name="catalog_tpl_popular_web_series">Popular %1$s Web Series</string>
+    <string name="catalog_tpl_sub_popular_web_series">Top rated %1$s OTT originals &amp; web series</string>
+    <string name="catalog_tpl_trending_series">Trending %1$s Series</string>
+    <string name="catalog_tpl_sub_trending_series">Trending %1$s series right now</string>
+    <string name="catalog_tpl_popular_series">Popular %1$s Series</string>
+    <string name="catalog_tpl_sub_popular_series">Top rated %1$s television &amp; series</string>
+    <string name="catalog_tpl_top_rated_series">Top Rated %1$s Series</string>
+    <string name="catalog_tpl_sub_top_rated_series">Highest rated %1$s series</string>
+    <string name="catalog_tpl_tv_serials">%1$s Television Serials</string>
+    <string name="catalog_tpl_sub_tv_serials">Daily broadcast serials &amp; television shows</string>
+    <string name="catalog_tpl_top_rated_cinema">Top Rated %1$s Cinema</string>
+    <string name="catalog_tpl_sub_top_rated_cinema">Critically acclaimed %1$s titles</string>
+    <string name="catalog_tpl_action_blockbusters">%1$s Action Blockbusters</string>
+    <string name="catalog_tpl_sub_action_blockbusters">Action &amp; thrillers from %1$s</string>
+    <string name="catalog_tpl_thrillers_suspense">%1$s Thrillers &amp; Suspense</string>
+    <string name="catalog_tpl_sub_thrillers_suspense">Suspenseful mysteries &amp; investigations</string>
+    <string name="catalog_tpl_comedy_hits">%1$s Comedy Hits</string>
+    <string name="catalog_tpl_sub_comedy_hits">Best comedies &amp; lighthearted entertainment</string>
+    <string name="catalog_tpl_romantic_stories">%1$s Romantic Stories</string>
+    <string name="catalog_tpl_sub_romantic_stories">Love &amp; romantic relationships</string>
+    <string name="catalog_tpl_drama">%1$s Drama</string>
+    <string name="catalog_tpl_sub_drama">Powerful narratives &amp; character drama</string>
+    <string name="catalog_tpl_family_entertainment">%1$s Family Entertainment</string>
+    <string name="catalog_tpl_sub_family_entertainment">Entertaining stories for everyone</string>
+    <string name="catalog_tpl_crime_mystery">%1$s Crime &amp; Mystery</string>
+    <string name="catalog_tpl_sub_crime_mystery">Dark mysteries &amp; detective cases</string>
+    <string name="catalog_tpl_scifi_fantasy">%1$s Sci-Fi &amp; Fantasy</string>
+    <string name="catalog_tpl_sub_scifi_fantasy">Speculative fiction &amp; adventures</string>
+    <string name="catalog_tpl_horror_supernatural">%1$s Horror &amp; Supernatural</string>
+    <string name="catalog_tpl_sub_horror_supernatural">Spine-chilling terror &amp; supernatural mysteries</string>
+    <string name="catalog_tpl_adventure_epic">%1$s Adventure &amp; Epic Stories</string>
+    <string name="catalog_tpl_sub_adventure_epic">Exciting journeys &amp; quest sagas</string>
+    <string name="catalog_tpl_all_time_classics">All-Time %1$s Classics</string>
+    <string name="catalog_tpl_sub_all_time_classics">Timeless cinematic masterworks</string>
+    <string name="catalog_in_bollywood_hits">Bollywood Hits</string>
+    <string name="catalog_in_sub_bollywood_hits">Bollywood &amp; Hindi blockbusters</string>
+    <string name="catalog_in_telugu_cinema">Telugu Cinema</string>
+    <string name="catalog_in_telugu_blockbusters">Telugu Blockbusters</string>
+    <string name="catalog_in_tamil_cinema">Tamil Cinema</string>
+    <string name="catalog_in_malayalam_cinema">Malayalam Cinema</string>
+    <string name="catalog_in_kannada_cinema">Kannada Cinema</string>
+    <string name="catalog_in_action_masala">Indian Action &amp; Masala</string>
+    <string name="catalog_in_thrillers_mysteries">Indian Thrillers &amp; Mysteries</string>
+    <string name="catalog_in_romantic_hits">Indian Romantic Hits</string>
+    <string name="catalog_in_family_drama">Indian Family Drama</string>
+    <string name="catalog_in_crime_detective">Indian Crime &amp; Detective Series</string>
+    <string name="catalog_in_scifi_mythology">Indian Sci-Fi &amp; Mythology</string>
+    <string name="catalog_in_south_action_hits">South Indian Action Hits</string>
+    <string name="catalog_in_south_thrillers">South Indian Thrillers</string>
+    <string name="catalog_in_sub_trending_regional">Trending regional blockbusters</string>
+    <string name="catalog_in_sub_pan_india">Pan-India trending releases</string>
+    <string name="catalog_in_sub_high_octane">High-octane mass action</string>
+    <string name="catalog_in_sub_edge_suspense">Edge-of-the-seat suspense &amp; crime</string>
+    <string name="catalog_in_sub_laugh_entertainers">Laugh-out-loud regional entertainers</string>
+    <string name="catalog_in_sub_heartwarming_love">Heartwarming love &amp; romance</string>
+    <string name="catalog_in_sub_clean_family">Clean family drama &amp; emotional stories</string>
+    <string name="catalog_in_sub_detective_stories">Detective stories &amp; investigations</string>
+    <string name="catalog_in_sub_speculative_visuals">Speculative fiction &amp; visual spectacles</string>
+    <string name="catalog_in_sub_epic_mythology">Epic mythologies &amp; speculative science fiction</string>
+    <string name="catalog_region_place_global">Global</string>
+    <string name="catalog_region_place_india">India</string>
+    <string name="catalog_region_place_pan_india">Pan-India</string>
+    <string name="catalog_region_place_south_india">South India</string>
+    <string name="catalog_region_place_north_india">North India</string>
+    <string name="catalog_region_place_telugu">Telugu</string>
+    <string name="catalog_region_place_tamil">Tamil</string>
+    <string name="catalog_region_place_malayalam">Malayalam</string>
+    <string name="catalog_region_place_kannada">Kannada</string>
+    <string name="catalog_region_place_us">United States</string>
+    <string name="catalog_region_place_gb">United Kingdom</string>
+    <string name="catalog_region_place_kr">South Korea</string>
+    <string name="catalog_region_place_jp">Japan</string>
+    <string name="catalog_region_place_latam">Latin America</string>
+    <string name="catalog_region_place_br">Brazil</string>
+    <string name="catalog_region_place_es">Spain</string>
+    <string name="catalog_region_place_fr">France</string>
+    <string name="catalog_region_place_de">Germany</string>
+    <string name="catalog_region_place_it">Italy</string>
+    <string name="catalog_region_place_nordic">Nordic</string>
+    <string name="catalog_region_place_tr">Turkey</string>
+    <string name="catalog_region_place_ar">Arabic</string>
+    <string name="catalog_region_place_zh">Chinese</string>
+    <string name="catalog_region_place_th">Thailand</string>
+    <string name="catalog_region_place_id">Indonesia</string>
+    <string name="catalog_region_adj_global">Global</string>
+    <string name="catalog_region_adj_india">Indian</string>
+    <string name="catalog_region_adj_pan_india">Pan-India</string>
+    <string name="catalog_region_adj_south_india">South Indian</string>
+    <string name="catalog_region_adj_north_india">North Indian</string>
+    <string name="catalog_region_adj_telugu">Telugu</string>
+    <string name="catalog_region_adj_tamil">Tamil</string>
+    <string name="catalog_region_adj_malayalam">Malayalam</string>
+    <string name="catalog_region_adj_kannada">Kannada</string>
+    <string name="catalog_region_adj_us">United States</string>
+    <string name="catalog_region_adj_gb">United Kingdom</string>
+    <string name="catalog_region_adj_kr">South Korean</string>
+    <string name="catalog_region_adj_jp">Japanese</string>
+    <string name="catalog_region_adj_latam">Latin American</string>
+    <string name="catalog_region_adj_br">Brazilian</string>
+    <string name="catalog_region_adj_es">Spanish</string>
+    <string name="catalog_region_adj_fr">French</string>
+    <string name="catalog_region_adj_de">German</string>
+    <string name="catalog_region_adj_it">Italian</string>
+    <string name="catalog_region_adj_nordic">Nordic</string>
+    <string name="catalog_region_adj_tr">Turkish</string>
+    <string name="catalog_region_adj_ar">Arabic</string>
+    <string name="catalog_region_adj_zh">Chinese</string>
+    <string name="catalog_region_adj_th">Thai</string>
+    <string name="catalog_region_adj_id">Indonesian</string>
+    <string name="catalog_eyebrow_spotlight">SPOTLIGHT</string>
+    <string name="catalog_eyebrow_movies">MOVIES</string>
+    <string name="catalog_eyebrow_popular">POPULAR</string>
+    <string name="catalog_eyebrow_series">SERIES</string>
+    <string name="catalog_eyebrow_top_rated">TOP RATED</string>
+    <string name="catalog_eyebrow_binge">BINGE</string>
+    <string name="catalog_eyebrow_trending">TRENDING</string>
+    <string name="catalog_eyebrow_web_series">WEB SERIES</string>
+    <string name="catalog_eyebrow_tv_serials">TV SERIALS</string>
+    <string name="catalog_eyebrow_action">ACTION</string>
+    <string name="catalog_eyebrow_thriller">THRILLER</string>
+    <string name="catalog_eyebrow_comedy">COMEDY</string>
+    <string name="catalog_eyebrow_romance">ROMANCE</string>
+    <string name="catalog_eyebrow_drama">DRAMA</string>
+    <string name="catalog_eyebrow_family">FAMILY</string>
+    <string name="catalog_eyebrow_crime">CRIME</string>
+    <string name="catalog_eyebrow_scifi">SCI-FI</string>
+    <string name="catalog_eyebrow_horror">HORROR</string>
+    <string name="catalog_eyebrow_adventure">ADVENTURE</string>
+    <string name="catalog_eyebrow_classics">CLASSICS</string>
+    <string name="catalog_eyebrow_anime">ANIME</string>
+    <string name="catalog_eyebrow_anime_films">ANIME FILMS</string>
+    <string name="catalog_eyebrow_animation">ANIMATION</string>
+    <string name="catalog_eyebrow_fantasy">FANTASY</string>
+    <string name="catalog_eyebrow_documentary">DOCUMENTARY</string>
+    <string name="catalog_eyebrow_war">WAR</string>
+    <string name="catalog_eyebrow_western">WESTERN</string>
+    <string name="catalog_eyebrow_cyberpunk">CYBERPUNK</string>
+    <string name="catalog_eyebrow_heroes">HEROES</string>
+    <string name="catalog_eyebrow_curated">CURATED</string>
+    <string name="catalog_addon_featured">Featured</string>
+    <string name="catalog_addon_new_releases">New Releases</string>
+    <string name="catalog_addon_popular_series">Popular Series</string>
+    <string name="catalog_addon_top_series">Top Rated Series</string>
+    <string name="catalog_addon_popular_anime">Popular Anime</string>
+    <!-- End Home Screen Catalog & Widget Localization -->
+
+    <!-- OAuth Tracker Connect Dialogs (pending translation wave) -->
+    <string name="oauth_pkce_subtitle" translatable="false">OAuth 2.0 PKCE</string>
+    <string name="oauth_continue_browser" translatable="false">Continue in browser</string>
+    <string name="oauth_trakt_helper" translatable="false">Authorize Trakt in your browser to return automatically with your session.</string>
+    <string name="oauth_simkl_helper" translatable="false">Authorize Simkl in your browser to return automatically with your session.</string>
+    <string name="oauth_paste_label" translatable="false">Or paste redirect URL / code</string>
+    <string name="oauth_paste_placeholder" translatable="false">Paste redirect URL or code…</string>
+    <string name="oauth_paste_btn" translatable="false">Paste</string>
+    <string name="oauth_clear_field_desc" translatable="false">Clear field</string>
+    <string name="oauth_close_desc" translatable="false">Close %1$s sign-in</string>
+    <string name="oauth_verifying" translatable="false">Verifying…</string>
+    <string name="oauth_verify_link" translatable="false">Verify &amp; link</string>
+    <string name="oauth_browser_err" translatable="false">No browser found to open the authorization link.</string>
+
+    <!-- Google AI Studio Key Sheet (pending translation wave) -->
+    <string name="gemini_sheet_title" translatable="false">Google AI Studio key</string>
+    <string name="gemini_sheet_saved_sub" translatable="false">Key %1$s saved on this phone</string>
+    <string name="gemini_sheet_free_sub" translatable="false">Free with any Google account · No card needed</string>
+    <string name="gemini_close_desc" translatable="false">Close</string>
+    <string name="gemini_models_title" translatable="false">Working models on your key</string>
+    <string name="gemini_models_empty" translatable="false">Tap Refresh to scan all live models</string>
+    <string name="gemini_models_count_one" translatable="false">1 verified model unlocked on your tier</string>
+    <string name="gemini_models_count_many" translatable="false">%1$d verified models unlocked on your tier</string>
+    <string name="gemini_refresh" translatable="false">Refresh</string>
+    <string name="gemini_scanning" translatable="false">Scanning…</string>
+    <string name="gemini_auto" translatable="false">Auto</string>
+    <string name="gemini_auto_uses" translatable="false">Uses %1$s (auto-fallback if busy)</string>
+    <string name="gemini_auto_fallback" translatable="false">Picks the newest working model automatically</string>
+    <string name="gemini_badge_recommended" translatable="false">Recommended</string>
+    <string name="gemini_change_key" translatable="false">Change key</string>
+    <string name="gemini_hide_key_form" translatable="false">Hide key form</string>
+    <string name="gemini_remove" translatable="false">Remove</string>
+    <string name="gemini_remove_title" translatable="false">Remove saved API key?</string>
+    <string name="gemini_remove_msg" translatable="false">Deletes your Google AI Studio key from this device. Recommendations will stay paused until you add a key again.</string>
+    <string name="gemini_remove_confirm" translatable="false">Remove</string>
+    <string name="gemini_step1_title" translatable="false">Open Google AI Studio</string>
+    <string name="gemini_step1_sub" translatable="false">Sign in with Google to get a free key.</string>
+    <string name="gemini_open" translatable="false">Open</string>
+    <string name="gemini_step2_title" translatable="false">Tap \"Create API key\" and copy it</string>
+    <string name="gemini_step2_sub" translatable="false">Starts with AIza… (or AQ… for newer keys)</string>
+    <string name="gemini_step3_title" translatable="false">Paste your key</string>
+    <string name="gemini_step3_sub" translatable="false">Automatically tests every live Gemini model available on your key.</string>
+    <string name="gemini_key_placeholder" translatable="false">Paste API key…</string>
+    <string name="gemini_paste" translatable="false">Paste</string>
+    <string name="gemini_connect" translatable="false">Connect</string>
+    <string name="gemini_testing_models" translatable="false">Testing live models on your key…</string>
+    <string name="gemini_privacy_note" translatable="false">Encrypted on this phone only. Never synced or sent to Euthopiar.</string>
+    <string name="gemini_show_key_desc" translatable="false">Show key</string>
+    <string name="gemini_hide_key_desc" translatable="false">Hide key</string>
+    <string name="gemini_connected_one" translatable="false">Connected · 1 working model%1$s</string>
+    <string name="gemini_connected_many" translatable="false">Connected · %1$d working models%2$s</string>
+    <string name="gemini_paid_only_hidden" translatable="false"> · paid-only hidden</string>
+    <string name="gemini_updated_one" translatable="false">Updated · 1 working model verified</string>
+    <string name="gemini_updated_many" translatable="false">Updated · %1$d working models verified</string>
+    <string name="gemini_no_saved_key" translatable="false">No saved API key found.</string>
+    <string name="gemini_refresh_err" translatable="false">Couldn\'t refresh models.</string>
     <string name="calendar_view_agenda">Agenda</string>
-    <string name="calendar_today">Today</string>
-    <string name="calendar_previous_month">Previous month</string>
-    <string name="calendar_next_month">Next month</string>
-    <string name="calendar_watched">Watched</string>
+    <string name="calendar_title">Calendar</string>
     <string name="calendar_empty">No episodes scheduled. Save or watch a series and its episodes show up here.</string>
-    <string name="calendar_day_empty">Nothing airs on this day.</string>
     <string name="action_back">Back</string>
+    <string name="search_source_all">All sources</string>
+    <string name="calendar_view_month">Month</string>
+    <string name="details_download_deleted">Download deleted</string>
+    <string name="calendar_next_month">Next month</string>
+    <string name="details_delete_download_title">Delete download?</string>
+    <string name="calendar_day_empty">Nothing airs on this day.</string>
+    <string name="calendar_today">Today</string>
+    <string name="calendar_watched">Watched</string>
+    <string name="details_delete_download">Delete download</string>
+    <string name="details_delete_download_message">This will permanently remove the downloaded file from this device.</string>
+    <string name="calendar_previous_month">Previous month</string>
 </resources>

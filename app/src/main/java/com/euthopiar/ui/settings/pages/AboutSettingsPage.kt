@@ -198,7 +198,7 @@ fun AboutSettingsPage(
 
         OpenSettingsRow(
             title = "Support Euthopiar",
-            subtitle = "Support via Buy Me a Coffee or Razorpay and help keep the application free",
+            subtitle = "Support via Ko-fi, Patreon, or GitHub Sponsors to keep Euthopiar free",
             onClick = { showSupportSheet = true },
             trailingContent = {
                 Icon(

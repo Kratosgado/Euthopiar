@@ -17,6 +17,7 @@ object PipController {
 
     var onTogglePlayPause: (() -> Unit)? = null
     var onSeekRelative: ((Long) -> Unit)? = null
+    var onPipDismissed: (() -> Unit)? = null
     var seekIntervalMs: Long = 10000L
     var isPlaying: () -> Boolean = { false }
     var onRequestPip: (() -> Unit)? = null
@@ -38,6 +39,7 @@ object PipController {
     fun clearCallbacks() {
         onTogglePlayPause = null
         onSeekRelative = null
+        onPipDismissed = null
         seekIntervalMs = 10000L
         isPlaying = { false }
         onRequestPip = null

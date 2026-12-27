@@ -44,7 +44,7 @@ import com.euthopiar.ui.theme.ApplyWindowBlurEffect
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
-import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
+import com.euthopiar.ui.theme.EuthopiarSlideUpTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
@@ -79,7 +79,8 @@ fun ProviderDetailSheet(
     val haptic = LocalHapticFeedback.current
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
-    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassStyle = LocalGlassStyle.current
+    val isLiquidGlass = glassStyle == GlassStyle.LIQUID
     val reduceMotion = LocalReduceMotion.current
     val isLowEnd = LocalContext.current.isLowEndHardware()
     val effectiveBlur = uiBlurEnabled && !isLowEnd
@@ -93,31 +94,41 @@ fun ProviderDetailSheet(
         isAmoled = isAmoled,
         blurEnabled = effectiveBlur
     )
+    val scrimColor = EuthopiarSlideUpTokens.scrimTint(glassStyle)
+        .copy(alpha = EuthopiarSlideUpTokens.scrimAlpha(glassStyle, blurEnabled = effectiveBlur))
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         sheetMaxWidth = Dimens.maxSheetWidth,
-        shape = ShapeSheet,
+        shape = EuthopiarSlideUpTokens.SheetShape,
         containerColor = containerBg,
         tonalElevation = 0.dp,
-        scrimColor = if (isLiquidGlass) Color.Black.copy(alpha = 0.42f) else Color.Black.copy(alpha = EuthopiarGlassTokens.ScrimAlpha),
+        scrimColor = scrimColor,
         dragHandle = {
             com.euthopiar.ui.components.EuthopiarSheetDragHandle(
                 isLiquidGlass = isLiquidGlass,
-                isAmoled = isAmoled
+                isAmoled = isAmoled,
+                drawTopRim = true
             )
         }
     ) {
         com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
         val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(sheetState)
-        ApplyWindowBlurEffect(enabled = effectiveBlur, dismissing = isDismissingSheet)
+        ApplyWindowBlurEffect(
+            enabled = effectiveBlur,
+            dismissing = isDismissingSheet,
+            adjustResizeOnLegacy = true
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing20, baseEnd = Dimens.spacing20, includeRailClearance = false)
-                .padding(vertical = Dimens.spacing8)
+                .adaptiveHorizontalSafePadding(
+                    baseStart = EuthopiarSlideUpTokens.HorizontalPadding,
+                    baseEnd = EuthopiarSlideUpTokens.HorizontalPadding,
+                    includeRailClearance = false
+                )
+                .padding(top = Dimens.spacing8, bottom = EuthopiarSlideUpTokens.BottomContentPadding)
         ) {
             // Scrollable Content
             Column(

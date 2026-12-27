@@ -462,7 +462,8 @@ private object Api31RemovalRenderEffect {
     }
 }
 
-fun performQuietRemovalHaptic(view: View) {
+fun performQuietRemovalHaptic(view: View, enabled: Boolean = true) {
+    if (!enabled) return
     val constant = when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> HapticFeedbackConstants.CONFIRM
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 -> HapticFeedbackConstants.TEXT_HANDLE_MOVE

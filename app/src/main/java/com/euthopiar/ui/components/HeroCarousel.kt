@@ -1130,17 +1130,27 @@ private fun androidx.compose.foundation.layout.BoxScope.HeroScrimsOverlay(
             }
     )
 
-    // 4. Side vignette for left-aligned typography contrast
+    // 4. Side vignette for start-aligned typography contrast (mirrors cleanly for Arabic RTL)
+    val isRtlLayout = androidx.compose.ui.platform.LocalLayoutDirection.current ==
+        androidx.compose.ui.unit.LayoutDirection.Rtl
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.0f to baseBg.copy(alpha = 0.80f),
-                        0.45f to baseBg.copy(alpha = 0.30f),
-                        0.80f to baseBg.copy(alpha = 0.00f),
-                    )
+                    colorStops = if (isRtlLayout) {
+                        arrayOf(
+                            0.20f to baseBg.copy(alpha = 0.00f),
+                            0.55f to baseBg.copy(alpha = 0.30f),
+                            1.00f to baseBg.copy(alpha = 0.80f),
+                        )
+                    } else {
+                        arrayOf(
+                            0.00f to baseBg.copy(alpha = 0.80f),
+                            0.45f to baseBg.copy(alpha = 0.30f),
+                            0.80f to baseBg.copy(alpha = 0.00f),
+                        )
+                    }
                 )
             )
     )

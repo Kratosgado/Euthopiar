@@ -3,6 +3,7 @@ package com.euthopiar.data.preferences
 import android.app.ActivityManager
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.euthopiar.core.model.ContentRegionPreset
@@ -14,7 +15,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
-private val Context.rawPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(name = "euthopiar_settings")
+private val Context.rawPreferencesDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "euthopiar_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 private val scopedStoreLock = Any()
 @Volatile private var scopedStore: ProfileScopedDataStore? = null
@@ -24,6 +28,26 @@ val Context.preferencesDataStore: DataStore<Preferences>
     get() = scopedStore ?: synchronized(scopedStoreLock) {
         scopedStore ?: ProfileScopedDataStore(applicationContext.rawPreferencesDataStore).also { scopedStore = it }
     }
+
+internal fun Preferences.getLongSafe(key: Preferences.Key<Long>, default: Long = 0L): Long {
+    val raw = asMap()[key] ?: asMap().entries.firstOrNull { it.key.name == key.name }?.value
+    return when (raw) {
+        is Long -> raw
+        is Number -> raw.toLong()
+        is String -> raw.toLongOrNull() ?: default
+        else -> default
+    }
+}
+
+internal fun Preferences.getFloatSafe(key: Preferences.Key<Float>, default: Float = 0f): Float {
+    val raw = asMap()[key] ?: asMap().entries.firstOrNull { it.key.name == key.name }?.value
+    return when (raw) {
+        is Float -> raw
+        is Number -> raw.toFloat()
+        is String -> raw.toFloatOrNull() ?: default
+        else -> default
+    }
+}
 
 enum class CardScaleMode(
     val id: String,
@@ -90,11 +114,46 @@ enum class GlassStyle(
     val label: String,
     val description: String
 ) {
-    FROSTED("frosted", "Frosted Glass", "Subtle 24dp frosted acrylic backdrop blur"),
-    LIQUID("liquid", "Liquid Glass", "Optical light bending, edge refraction, and fluid lens morphing");
+    FROSTED("frosted", "Frosted glass", "Subtle 24dp frosted acrylic backdrop blur"),
+    LIQUID("liquid", "Liquid glass", "Optical light bending, edge refraction, and fluid lens morphing");
 
     companion object {
         fun fromId(id: String?): GlassStyle = entries.firstOrNull { it.id == id } ?: LIQUID
+    }
+}
+
+enum class MediaDetailsLayoutStyle(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    CLASSIC("classic", "Classic", "Current title header, metadata chips, and 5 action tiles"),
+    MONOGRAPH("monograph", "Monograph", "Centered editorial serif rhythm with open ghost actions"),
+    POSTER_LEDGER("poster_ledger", "Poster", "Flush 2:3 key art beside the title with a quiet utility strip"),
+    SCREENING_ROOM("screening_room", "Screening", "Synopsis hook above Play with tonal Save and bare utility row"),
+    KEY_ART_STAGE("key_art_stage", "Key-Art", "Full-bleed key-art backdrop that transitions to trailers, plus 3-fact credits");
+
+    companion object {
+        fun fromId(id: String?): MediaDetailsLayoutStyle = when (id) {
+            "centered_cinema" -> MONOGRAPH
+            "poster_lockup" -> POSTER_LEDGER
+            "glass_rail" -> SCREENING_ROOM
+            else -> entries.firstOrNull { it.id == id } ?: MONOGRAPH
+        }
+    }
+}
+
+enum class EpisodeLayoutStyle(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    HORIZONTAL("horizontal", "Horizontal", "Wide cards with liquid inline See all transition"),
+    VERTICAL("vertical", "Vertical", "Classic stacked episode rows with descriptions");
+
+    companion object {
+        fun fromId(id: String?): EpisodeLayoutStyle =
+            entries.firstOrNull { it.id == id } ?: HORIZONTAL
     }
 }
 
@@ -102,6 +161,9 @@ enum class GlassStyle(
  * Thread-safe preferences repository backed by Jetpack DataStore Preferences.
  */
 class PreferencesRepository private constructor(private val context: Context) {
+
+    private val safeData: Flow<Preferences> = context.preferencesDataStore.data
+        .catch { ex -> if (ex is IOException) emit(emptyPreferences()) else throw ex }
 
     private object PreferencesKeys {
         val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
@@ -153,6 +215,8 @@ class PreferencesRepository private constructor(private val context: Context) {
         val DOH_PROVIDER = stringPreferencesKey("doh_provider")
         val FAVORITE_MEDIA_IDS = stringPreferencesKey("favorite_media_ids")
         val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("haptic_feedback_enabled")
+        val CRASH_REPORTING_ENABLED = booleanPreferencesKey("crash_reporting_enabled")
         val HIDDEN_DEFAULT_AVATAR_IDS = stringSetPreferencesKey("hidden_default_avatar_ids")
         val LIBRARY_LAST_TAB = intPreferencesKey("library_last_tab")
         val LIBRARY_OFFLINE_ONLY = booleanPreferencesKey("library_offline_only")
@@ -195,9 +259,22 @@ class PreferencesRepository private constructor(private val context: Context) {
         val PLAYBACK_BUFFER_SIZE_MB = intPreferencesKey("playback_buffer_size_mb")
         val HARDWARE_ACCELERATION_ENABLED = booleanPreferencesKey("hardware_acceleration_enabled")
         val PLAYER_DECODER_MODE = stringPreferencesKey("player_decoder_mode")
+        val AUDIO_DECODER_MODE = stringPreferencesKey("audio_decoder_mode")
         val AMOLED_MODE = booleanPreferencesKey("amoled_mode")
+        val APP_FONT_ID = stringPreferencesKey("app_font_id")
+        val USE_CONDENSED_METADATA = booleanPreferencesKey("use_condensed_metadata")
+        val APP_TEXT_SCALE = stringPreferencesKey("app_text_scale")
+        val CUSTOM_FONT_SCOPE = stringPreferencesKey("custom_font_scope")
+        val CUSTOM_FONTS_JSON = stringPreferencesKey("custom_fonts_json")
+        val DISPLAY_NORMALIZE_ENABLED = booleanPreferencesKey("display_normalize_enabled")
         val UI_BLUR_ENABLED = booleanPreferencesKey("ui_blur_enabled")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
+        val GLASS_PERFORMANCE_MODE = booleanPreferencesKey("glass_performance_mode")
+        val PROGRESSIVE_TOP_BLUR = booleanPreferencesKey("progressive_top_blur")
+        val PREFERRED_REFRESH_RATE_HZ = intPreferencesKey("preferred_refresh_rate_hz")
+        val MEDIA_DETAILS_LAYOUT_STYLE = stringPreferencesKey("media_details_layout_style")
+        val EPISODE_LAYOUT_STYLE = stringPreferencesKey("episode_layout_style")
+        val APP_ICON_ID = stringPreferencesKey("app_icon_id")
         val LIQUID_GLASS_DEFAULT_V170_MIGRATED = booleanPreferencesKey("liquid_glass_default_v170_migrated")
         val SMART_FAILOVER_ENABLED = booleanPreferencesKey("smart_failover_enabled")
         val AUDIO_PASSTHROUGH_ENABLED = booleanPreferencesKey("audio_passthrough_enabled")
@@ -213,6 +290,8 @@ class PreferencesRepository private constructor(private val context: Context) {
         val LAST_APP_VERSION = stringPreferencesKey("last_app_version")
         val LAST_APP_VERSION_CODE = intPreferencesKey("last_app_version_code")
         val WALKTHROUGH_COMPLETED_VERSION = stringPreferencesKey("walkthrough_completed_version")
+        val STREAM_BADGES_ENABLED = booleanPreferencesKey("stream_badges_enabled")
+        val STREAM_BADGE_URLS_JSON = stringPreferencesKey("stream_badge_urls_json")
 
         // 1.7 Stream Source Policy & Smart Cache Management
         val P2P_STREAMS_ENABLED = booleanPreferencesKey("p2p_streams_enabled")
@@ -353,7 +432,7 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            preferences[PreferencesKeys.LAST_CACHE_CLEANUP_TIMESTAMP] ?: 0L
+            preferences.getLongSafe(PreferencesKeys.LAST_CACHE_CLEANUP_TIMESTAMP, 0L)
         }
         .distinctUntilChanged()
 
@@ -362,7 +441,7 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            preferences[PreferencesKeys.LAST_CACHE_RECLAIMED_BYTES] ?: 0L
+            preferences.getLongSafe(PreferencesKeys.LAST_CACHE_RECLAIMED_BYTES, 0L)
         }
         .distinctUntilChanged()
 
@@ -1065,11 +1144,11 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setNuvioLastSync(timestamp: Long) { context.preferencesDataStore.edit { it[PreferencesKeys.NUVIO_LAST_SYNC] = timestamp } }
 
     // Debrid Preferences
-    val realDebridApiKey: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.REAL_DEBRID_API_KEY] ?: "" }.distinctUntilChanged()
-    val allDebridApiKey: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.ALL_DEBRID_API_KEY] ?: "" }.distinctUntilChanged()
-    val torBoxApiKey: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.TORBOX_API_KEY] ?: "" }.distinctUntilChanged()
-    val activeDebridProvider: Flow<String> = context.preferencesDataStore.data.map { it[PreferencesKeys.ACTIVE_DEBRID_PROVIDER] ?: "NONE" }.distinctUntilChanged()
-    val debridEnabled: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.DEBRID_ENABLED] ?: false }.distinctUntilChanged()
+    val realDebridApiKey: Flow<String> = safeData.map { it[PreferencesKeys.REAL_DEBRID_API_KEY] ?: "" }.distinctUntilChanged()
+    val allDebridApiKey: Flow<String> = safeData.map { it[PreferencesKeys.ALL_DEBRID_API_KEY] ?: "" }.distinctUntilChanged()
+    val torBoxApiKey: Flow<String> = safeData.map { it[PreferencesKeys.TORBOX_API_KEY] ?: "" }.distinctUntilChanged()
+    val activeDebridProvider: Flow<String> = safeData.map { it[PreferencesKeys.ACTIVE_DEBRID_PROVIDER] ?: "NONE" }.distinctUntilChanged()
+    val debridEnabled: Flow<Boolean> = safeData.map { it[PreferencesKeys.DEBRID_ENABLED] ?: false }.distinctUntilChanged()
 
     suspend fun setRealDebridApiKey(key: String) {
         context.preferencesDataStore.edit { it[PreferencesKeys.REAL_DEBRID_API_KEY] = key }
@@ -1093,11 +1172,11 @@ class PreferencesRepository private constructor(private val context: Context) {
 
 
     // Player Automations Preferences
-    val autoSkipIntro: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTO_SKIP_INTRO] ?: false }.distinctUntilChanged()
-    val skipIntroDurationSeconds: Flow<Int> = context.preferencesDataStore.data.map { it[PreferencesKeys.SKIP_INTRO_DURATION_SECONDS] ?: 85 }.distinctUntilChanged()
-    val skipOutroDurationSeconds: Flow<Int> = context.preferencesDataStore.data.map { it[PreferencesKeys.SKIP_OUTRO_DURATION_SECONDS] ?: 90 }.distinctUntilChanged()
-    val countdownNextEpisodeSeconds: Flow<Int> = context.preferencesDataStore.data.map { it[PreferencesKeys.COUNTDOWN_NEXT_EPISODE_SECONDS] ?: 10 }.distinctUntilChanged()
-    val externalSubtitlesEnabled: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.EXTERNAL_SUBTITLES_ENABLED] ?: true }.distinctUntilChanged()
+    val autoSkipIntro: Flow<Boolean> = safeData.map { it[PreferencesKeys.AUTO_SKIP_INTRO] ?: false }.distinctUntilChanged()
+    val skipIntroDurationSeconds: Flow<Int> = safeData.map { it[PreferencesKeys.SKIP_INTRO_DURATION_SECONDS] ?: 85 }.distinctUntilChanged()
+    val skipOutroDurationSeconds: Flow<Int> = safeData.map { it[PreferencesKeys.SKIP_OUTRO_DURATION_SECONDS] ?: 90 }.distinctUntilChanged()
+    val countdownNextEpisodeSeconds: Flow<Int> = safeData.map { it[PreferencesKeys.COUNTDOWN_NEXT_EPISODE_SECONDS] ?: 10 }.distinctUntilChanged()
+    val externalSubtitlesEnabled: Flow<Boolean> = safeData.map { it[PreferencesKeys.EXTERNAL_SUBTITLES_ENABLED] ?: true }.distinctUntilChanged()
 
     suspend fun setAutoSkipIntro(enabled: Boolean) {
         context.preferencesDataStore.edit { it[PreferencesKeys.AUTO_SKIP_INTRO] = enabled }
@@ -1246,13 +1325,45 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            preferences[PreferencesKeys.REDUCE_MOTION] ?: false
+            val value = preferences[PreferencesKeys.REDUCE_MOTION] ?: false
+            cacheReduceMotionSync(context, value)
+            value
         }
         .distinctUntilChanged()
 
     suspend fun setReduceMotion(enabled: Boolean) {
+        cacheReduceMotionSync(context, enabled)
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.REDUCE_MOTION] = enabled
+        }
+    }
+
+    val hapticFeedbackEnabled: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true
+        }
+        .distinctUntilChanged()
+
+    suspend fun setHapticFeedbackEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] = enabled
+        }
+    }
+
+    val crashReportingEnabled: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.CRASH_REPORTING_ENABLED] ?: true
+        }
+
+    suspend fun setCrashReportingEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.CRASH_REPORTING_ENABLED] = enabled
         }
     }
 
@@ -1315,6 +1426,140 @@ class PreferencesRepository private constructor(private val context: Context) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.GLASS_STYLE] = style.id
             preferences[PreferencesKeys.LIQUID_GLASS_DEFAULT_V170_MIGRATED] = true
+        }
+    }
+
+    val glassPerformanceMode: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.GLASS_PERFORMANCE_MODE] ?: false
+        }
+        .distinctUntilChanged()
+
+    suspend fun setGlassPerformanceMode(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.GLASS_PERFORMANCE_MODE] = enabled
+        }
+    }
+
+    val progressiveTopBlur: Flow<Boolean> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.PROGRESSIVE_TOP_BLUR] ?: false
+        }
+        .distinctUntilChanged()
+
+    suspend fun setProgressiveTopBlur(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.PROGRESSIVE_TOP_BLUR] = enabled
+        }
+    }
+
+    val preferredRefreshRateHz: Flow<Int> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            (preferences[PreferencesKeys.PREFERRED_REFRESH_RATE_HZ] ?: 0).coerceAtLeast(0)
+        }
+        .distinctUntilChanged()
+
+    suspend fun setPreferredRefreshRateHz(hz: Int) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.PREFERRED_REFRESH_RATE_HZ] = hz.coerceAtLeast(0)
+        }
+    }
+
+    @Volatile
+    var cachedMediaDetailsLayoutStyle: MediaDetailsLayoutStyle = MediaDetailsLayoutStyle.MONOGRAPH
+        private set
+
+    val mediaDetailsLayoutStyle: Flow<MediaDetailsLayoutStyle> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            MediaDetailsLayoutStyle.fromId(preferences[PreferencesKeys.MEDIA_DETAILS_LAYOUT_STYLE]).also {
+                cachedMediaDetailsLayoutStyle = it
+            }
+        }
+        .distinctUntilChanged()
+
+    suspend fun setMediaDetailsLayoutStyle(style: MediaDetailsLayoutStyle) {
+        cachedMediaDetailsLayoutStyle = style
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.MEDIA_DETAILS_LAYOUT_STYLE] = style.id
+        }
+    }
+
+    @Volatile
+    var cachedEpisodeLayoutStyle: EpisodeLayoutStyle = EpisodeLayoutStyle.HORIZONTAL
+        private set
+
+    val episodeLayoutStyle: Flow<EpisodeLayoutStyle> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            EpisodeLayoutStyle.fromId(preferences[PreferencesKeys.EPISODE_LAYOUT_STYLE]).also {
+                cachedEpisodeLayoutStyle = it
+            }
+        }
+
+    suspend fun setEpisodeLayoutStyle(style: EpisodeLayoutStyle) {
+        cachedEpisodeLayoutStyle = style
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.EPISODE_LAYOUT_STYLE] = style.id
+        }
+    }
+
+    val appIconId: Flow<String> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.APP_ICON_ID]?.takeIf { it.isNotBlank() }
+                ?: com.euthopiar.data.icons.AppIconManager.DEFAULT_ICON_ID
+        }
+        .distinctUntilChanged()
+
+    suspend fun setAppIconId(iconId: String) {
+        val clean = com.euthopiar.data.icons.AppIconManager.findById(iconId)?.id
+            ?: com.euthopiar.data.icons.AppIconManager.DEFAULT_ICON_ID
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.APP_ICON_ID] = clean
+        }
+    }
+
+    val streamBadgesEnabled: Flow<Boolean> = safeData
+        .map { it[PreferencesKeys.STREAM_BADGES_ENABLED] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun setStreamBadgesEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.STREAM_BADGES_ENABLED] = enabled
+        }
+    }
+
+    val streamBadgeUrls: Flow<List<String>> = safeData
+        .map { prefs ->
+            val raw = prefs[PreferencesKeys.STREAM_BADGE_URLS_JSON].orEmpty().trim()
+            if (raw.isBlank()) {
+                emptyList()
+            } else {
+                raw.lines().map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            }
+        }
+        .distinctUntilChanged()
+
+    suspend fun setStreamBadgeUrls(urls: List<String>) {
+        val clean = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.STREAM_BADGE_URLS_JSON] = clean.joinToString("\n")
         }
     }
 
@@ -1439,6 +1684,24 @@ class PreferencesRepository private constructor(private val context: Context) {
         }
     }
 
+    val audioDecoderMode: Flow<String> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            com.euthopiar.ui.player.AudioDecoderMode.fromPreference(
+                preferences[PreferencesKeys.AUDIO_DECODER_MODE]
+            ).prefValue
+        }
+        .distinctUntilChanged()
+
+    suspend fun setAudioDecoderMode(mode: String) {
+        val normalized = com.euthopiar.ui.player.AudioDecoderMode.fromPreference(mode).prefValue
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.AUDIO_DECODER_MODE] = normalized
+        }
+    }
+
     val libraryLastTab: Flow<Int> = context.preferencesDataStore.data
         .catch { exception ->
             if (exception is IOException) emit(emptyPreferences()) else throw exception
@@ -1482,6 +1745,67 @@ class PreferencesRepository private constructor(private val context: Context) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.AMOLED_MODE] = enabled
         }
+    }
+
+    val typographyState: Flow<TypographyPreferencesState> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            val sync = AppFontManager.readSyncState(context)
+            TypographyPreferencesState(
+                selectedFontId = preferences[PreferencesKeys.APP_FONT_ID] ?: sync.selectedFontId,
+                useCondensedMetadata = preferences[PreferencesKeys.USE_CONDENSED_METADATA] ?: sync.useCondensedMetadata,
+                textScale = AppTextScale.fromId(preferences[PreferencesKeys.APP_TEXT_SCALE] ?: sync.textScale.id),
+                customFontScope = CustomFontScope.fromId(preferences[PreferencesKeys.CUSTOM_FONT_SCOPE] ?: sync.customFontScope.id),
+                customFonts = AppFontManager.decodeRecords(preferences[PreferencesKeys.CUSTOM_FONTS_JSON] ?: AppFontManager.encodeRecords(sync.customFonts)),
+                displayNormalizeEnabled = preferences[PreferencesKeys.DISPLAY_NORMALIZE_ENABLED] ?: sync.displayNormalizeEnabled
+            )
+        }
+        .distinctUntilChanged()
+
+    suspend fun setTypographyState(state: TypographyPreferencesState) {
+        AppFontManager.saveSyncState(context, state)
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.APP_FONT_ID] = state.selectedFontId
+            preferences[PreferencesKeys.USE_CONDENSED_METADATA] = state.useCondensedMetadata
+            preferences[PreferencesKeys.APP_TEXT_SCALE] = state.textScale.id
+            preferences[PreferencesKeys.CUSTOM_FONT_SCOPE] = state.customFontScope.id
+            preferences[PreferencesKeys.CUSTOM_FONTS_JSON] = AppFontManager.encodeRecords(state.customFonts)
+            preferences[PreferencesKeys.DISPLAY_NORMALIZE_ENABLED] = state.displayNormalizeEnabled
+        }
+        AppFontManager.resolveAndApplyTypography(context, state)
+    }
+
+    suspend fun updateTypographyState(
+        transform: (TypographyPreferencesState) -> TypographyPreferencesState
+    ): TypographyPreferencesState {
+        var resolved: TypographyPreferencesState? = null
+        context.preferencesDataStore.edit { preferences ->
+            val sync = AppFontManager.readSyncState(context)
+            val current = TypographyPreferencesState(
+                selectedFontId = preferences[PreferencesKeys.APP_FONT_ID] ?: sync.selectedFontId,
+                useCondensedMetadata = preferences[PreferencesKeys.USE_CONDENSED_METADATA] ?: sync.useCondensedMetadata,
+                textScale = AppTextScale.fromId(preferences[PreferencesKeys.APP_TEXT_SCALE] ?: sync.textScale.id),
+                customFontScope = CustomFontScope.fromId(preferences[PreferencesKeys.CUSTOM_FONT_SCOPE] ?: sync.customFontScope.id),
+                customFonts = AppFontManager.decodeRecords(
+                    preferences[PreferencesKeys.CUSTOM_FONTS_JSON] ?: AppFontManager.encodeRecords(sync.customFonts)
+                ),
+                displayNormalizeEnabled = preferences[PreferencesKeys.DISPLAY_NORMALIZE_ENABLED] ?: sync.displayNormalizeEnabled
+            )
+            val next = transform(current)
+            preferences[PreferencesKeys.APP_FONT_ID] = next.selectedFontId
+            preferences[PreferencesKeys.USE_CONDENSED_METADATA] = next.useCondensedMetadata
+            preferences[PreferencesKeys.APP_TEXT_SCALE] = next.textScale.id
+            preferences[PreferencesKeys.CUSTOM_FONT_SCOPE] = next.customFontScope.id
+            preferences[PreferencesKeys.CUSTOM_FONTS_JSON] = AppFontManager.encodeRecords(next.customFonts)
+            preferences[PreferencesKeys.DISPLAY_NORMALIZE_ENABLED] = next.displayNormalizeEnabled
+            resolved = next
+        }
+        val finalState = resolved ?: AppFontManager.readSyncState(context)
+        AppFontManager.saveSyncState(context, finalState)
+        AppFontManager.resolveAndApplyTypography(context, finalState)
+        return finalState
     }
 
     val smartFailoverEnabled: Flow<Boolean> = context.preferencesDataStore.data
@@ -1564,7 +1888,7 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            preferences[PreferencesKeys.LAST_UPDATE_CHECK_TIMESTAMP] ?: 0L
+            preferences.getLongSafe(PreferencesKeys.LAST_UPDATE_CHECK_TIMESTAMP, 0L)
         }
         .distinctUntilChanged()
 
@@ -1579,7 +1903,7 @@ class PreferencesRepository private constructor(private val context: Context) {
             if (exception is IOException) emit(emptyPreferences()) else throw exception
         }
         .map { preferences ->
-            preferences[PreferencesKeys.LAST_DONATION_PROMPT_TIMESTAMP] ?: 0L
+            preferences.getLongSafe(PreferencesKeys.LAST_DONATION_PROMPT_TIMESTAMP, 0L)
         }
         .distinctUntilChanged()
 
@@ -1640,8 +1964,9 @@ class PreferencesRepository private constructor(private val context: Context) {
                 if (exception is IOException) emit(emptyPreferences()) else throw exception
             }
             .first()
-        return (prefs[PreferencesKeys.PLAYER_BRIGHTNESS_OVERRIDE] ?: -1f) to
-            (prefs[PreferencesKeys.PLAYER_BRIGHTNESS_UPDATED_AT_MS] ?: 0L)
+        val level = prefs.getFloatSafe(PreferencesKeys.PLAYER_BRIGHTNESS_OVERRIDE, -1f)
+        val updatedAtMs = prefs.getLongSafe(PreferencesKeys.PLAYER_BRIGHTNESS_UPDATED_AT_MS, 0L)
+        return level to updatedAtMs
     }
 
     suspend fun setSavedPlayerBrightness(
@@ -1662,6 +1987,27 @@ class PreferencesRepository private constructor(private val context: Context) {
     }
 
     companion object {
+        private const val REDUCE_MOTION_SYNC_PREFS = "euthopiar_sync_ui_prefs"
+        private const val REDUCE_MOTION_SYNC_KEY = "reduce_motion"
+
+        fun readReduceMotionSync(context: Context): Boolean = try {
+            context.applicationContext
+                .getSharedPreferences(REDUCE_MOTION_SYNC_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(REDUCE_MOTION_SYNC_KEY, false)
+        } catch (_: Throwable) {
+            false
+        }
+
+        internal fun cacheReduceMotionSync(context: Context, enabled: Boolean) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(REDUCE_MOTION_SYNC_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(REDUCE_MOTION_SYNC_KEY, enabled)
+                    .apply()
+            } catch (_: Throwable) {}
+        }
+
         internal const val LIQUID_GLASS_DEFAULT_EPOCH = "1.7.0"
 
         internal fun resolveGlassStylePreference(

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Euthopiar" parent="@android:style/Theme.Material.NoActionBar">
-        <!-- Cold start background: Pure Velvet Black (#0A0C0F) -->
+        <!-- Cold start background: Pure OLED Black (#000000) matching AMOLED default -->
         <item name="android:windowBackground">@color/velvet_black</item>
         <item name="android:colorBackground">@color/velvet_black</item>
         <item name="android:statusBarColor">@color/velvet_black</item>

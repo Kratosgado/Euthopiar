@@ -442,165 +442,28 @@ fun ProfileManagementSheet(
                 }
 
                 // 3. Bottom Switcher Dock
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
-                        .padding(bottom = if (windowDims.isCompactHeight) Dimens.spacing12 else Dimens.spacing40)
-                        .graphicsLayer {
-                            translationY = (1f - dockProgress) * dockSlidePx
-                            alpha = dockProgress
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val dockScrollState = rememberScrollState()
-
-                    LaunchedEffect(activeProfile.id, profiles) {
-                        val selectedIndex = profiles.indexOfFirst { it.id == activeProfile.id }
-                        if (selectedIndex >= 0 && dockScrollState.maxValue > 0) {
-                            val itemPx = with(density) { 70.dp.toPx() }
-                            val targetScroll = (selectedIndex * itemPx - itemPx).coerceIn(0f, dockScrollState.maxValue.toFloat()).toInt()
-                            if (reduceMotion) {
-                                dockScrollState.scrollTo(targetScroll)
-                            } else {
-                                dockScrollState.animateScrollTo(targetScroll)
-                            }
+                ProfileManagementBottomDock(
+                    profiles = profiles,
+                    activeProfile = activeProfile,
+                    isAmoled = isAmoled,
+                    reduceMotion = reduceMotion,
+                    isCompactHeight = windowDims.isCompactHeight,
+                    sheetHazeState = sheetHazeState,
+                    dockProgress = dockProgress,
+                    dockSlidePx = dockSlidePx,
+                    onSelectProfile = { profile ->
+                        if (profile.isPinLocked) {
+                            pendingUnlockProfile = profile
+                        } else {
+                            profileManager.unlockProfile(profile.id)
+                            profileManager.switchProfile(profile.id)
                         }
-                    }
-
-                    val fadeBgColor = if (isAmoled) ProfileGlassTokens.AmoledBackground else ProfileGlassTokens.BaseDarkBackground
-                    Box(
-                        modifier = Modifier
-                            .height(76.dp)
-                            .euthopiarGlassCard(
-                                shape = RoundedCornerShape(38.dp),
-                                hazeState = sheetHazeState,
-                                useSpecularBrush = true
-                            )
-                            .drawWithContent {
-                                drawContent()
-                                if (dockScrollState.maxValue > 0) {
-                                    val fadeW = Dimens.spacing20.toPx()
-                                    if (dockScrollState.value > 0) {
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                0f to fadeBgColor.copy(alpha = 0.80f),
-                                                1f to Color.Transparent,
-                                                startX = 0f,
-                                                endX = fadeW
-                                            )
-                                        )
-                                    }
-                                    if (dockScrollState.value < dockScrollState.maxValue) {
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                0f to Color.Transparent,
-                                                1f to fadeBgColor.copy(alpha = 0.80f),
-                                                startX = size.width - fadeW,
-                                                endX = size.width
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                            .padding(horizontal = Dimens.spacing16),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(dockScrollState),
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            profiles.forEach { profile ->
-                                val isSelected = profile.id == activeProfile.id
-
-                                val avatarOpacity by animateFloatAsState(
-                                    targetValue = if (isSelected) 1.0f else 0.70f,
-                                    animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationExit, easing = Motion.EaseOutQuint),
-                                    label = "dockAvatarOpacity_${profile.id}"
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(Dimens.spacing56)
-                                        .semantics {
-                                            this.role = Role.Tab
-                                            this.selected = isSelected
-                                            this.contentDescription = "${profile.name}, ${if (isSelected) "selected" else "not selected"}"
-                                        }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            role = Role.Tab,
-                                            onClick = {
-                                                if (!isSelected) {
-                                                    try {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    } catch (_: Exception) {}
-                                                    if (profile.isPinLocked) {
-                                                        pendingUnlockProfile = profile
-                                                    } else {
-                                                        profileManager.unlockProfile(profile.id)
-                                                        profileManager.switchProfile(profile.id)
-                                                    }
-                                                }
-                                            }
-                                        )
-                                        .tvFocusable(shape = CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(
-                                        modifier = Modifier.graphicsLayer { alpha = avatarOpacity },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        AvatarWithThinRing(
-                                            avatarId = profile.avatarId,
-                                            avatarSize = Dimens.spacing48,
-                                            ringGap = Dimens.spacing2,
-                                            ringBorderWidth = EuthopiarGlassTokens.HairlineWidth,
-                                            ringColor = Color.Transparent,
-                                            isSelected = isSelected
-                                        )
-
-                                        if (profile.isPinLocked) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.BottomEnd)
-                                                    .size(Dimens.spacing16)
-                                                    .clip(CircleShape)
-                                                    .background(ProfileGlassTokens.BaseDarkBackground)
-                                                    .border(ProfileGlassTokens.HairlineWidthDp, Color.White.copy(alpha = 0.25f), CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Lock,
-                                                    contentDescription = "Locked",
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(10.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (profiles.size < 5) {
-                                DashedCircleButton(
-                                    size = Dimens.spacing56,
-                                    iconSize = Dimens.iconM,
-                                    contentDescription = "Add Profile",
-                                    onClick = {
-                                        try {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        } catch (_: Exception) {}
-                                        editingProfile = null
-                                        isCreatingNew = true
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
+                    },
+                    onAddProfile = {
+                        editingProfile = null
+                        isCreatingNew = true
+                    },
+                )
             }
         }
     }
@@ -685,5 +548,175 @@ fun ProfileManagementSheet(
             },
             onDismiss = { profileToDelete = null }
         )
+    }
+}
+
+@Composable
+private fun ProfileManagementBottomDock(
+    profiles: List<UserProfile>,
+    activeProfile: UserProfile,
+    isAmoled: Boolean,
+    reduceMotion: Boolean,
+    isCompactHeight: Boolean,
+    sheetHazeState: dev.chrisbanes.haze.HazeState,
+    dockProgress: Float,
+    dockSlidePx: Float,
+    onSelectProfile: (UserProfile) -> Unit,
+    onAddProfile: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
+            .padding(bottom = if (isCompactHeight) Dimens.spacing12 else Dimens.spacing40)
+            .graphicsLayer {
+                translationY = (1f - dockProgress) * dockSlidePx
+                alpha = dockProgress
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val dockScrollState = rememberScrollState()
+
+        LaunchedEffect(activeProfile.id, profiles) {
+            val selectedIndex = profiles.indexOfFirst { it.id == activeProfile.id }
+            if (selectedIndex >= 0 && dockScrollState.maxValue > 0) {
+                val itemPx = with(density) { 70.dp.toPx() }
+                val targetScroll = (selectedIndex * itemPx - itemPx).coerceIn(0f, dockScrollState.maxValue.toFloat()).toInt()
+                if (reduceMotion) {
+                    dockScrollState.scrollTo(targetScroll)
+                } else {
+                    dockScrollState.animateScrollTo(targetScroll)
+                }
+            }
+        }
+
+        val fadeBgColor = if (isAmoled) ProfileGlassTokens.AmoledBackground else ProfileGlassTokens.BaseDarkBackground
+        Box(
+            modifier = Modifier
+                .height(76.dp)
+                .euthopiarGlassCard(
+                    shape = RoundedCornerShape(38.dp),
+                    hazeState = sheetHazeState,
+                    useSpecularBrush = true
+                )
+                .drawWithContent {
+                    drawContent()
+                    if (dockScrollState.maxValue > 0) {
+                        val fadeW = Dimens.spacing20.toPx()
+                        if (dockScrollState.value > 0) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to fadeBgColor.copy(alpha = 0.80f),
+                                    1f to Color.Transparent,
+                                    startX = 0f,
+                                    endX = fadeW
+                                )
+                            )
+                        }
+                        if (dockScrollState.value < dockScrollState.maxValue) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to Color.Transparent,
+                                    1f to fadeBgColor.copy(alpha = 0.80f),
+                                    startX = size.width - fadeW,
+                                    endX = size.width
+                                )
+                            )
+                        }
+                    }
+                }
+                .padding(horizontal = Dimens.spacing16),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(dockScrollState),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                profiles.forEach { profile ->
+                    val isSelected = profile.id == activeProfile.id
+
+                    val avatarOpacity by animateFloatAsState(
+                        targetValue = if (isSelected) 1.0f else 0.70f,
+                        animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationExit, easing = Motion.EaseOutQuint),
+                        label = "dockAvatarOpacity_${profile.id}"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(Dimens.spacing56)
+                            .semantics {
+                                this.role = Role.Tab
+                                this.selected = isSelected
+                                this.contentDescription = "${profile.name}, ${if (isSelected) "selected" else "not selected"}"
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = {
+                                    if (!isSelected) {
+                                        try {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        } catch (_: Exception) {}
+                                        onSelectProfile(profile)
+                                    }
+                                }
+                            )
+                            .tvFocusable(shape = CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier.graphicsLayer { alpha = avatarOpacity },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AvatarWithThinRing(
+                                avatarId = profile.avatarId,
+                                avatarSize = Dimens.spacing48,
+                                ringGap = Dimens.spacing2,
+                                ringBorderWidth = EuthopiarGlassTokens.HairlineWidth,
+                                ringColor = Color.Transparent,
+                                isSelected = isSelected
+                            )
+
+                            if (profile.isPinLocked) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .size(Dimens.spacing16)
+                                        .clip(CircleShape)
+                                        .background(ProfileGlassTokens.BaseDarkBackground)
+                                        .border(ProfileGlassTokens.HairlineWidthDp, Color.White.copy(alpha = 0.25f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = "Locked",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (profiles.size < 5) {
+                    DashedCircleButton(
+                        size = Dimens.spacing56,
+                        iconSize = Dimens.iconM,
+                        contentDescription = "Add Profile",
+                        onClick = {
+                            try {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            } catch (_: Exception) {}
+                            onAddProfile()
+                        }
+                    )
+                }
+            }
+        }
     }
 }

@@ -3,11 +3,14 @@ package com.euthopiar.ui.components
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,18 +23,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.euthopiar.R
@@ -39,12 +46,15 @@ import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.model.MediaType
 import com.euthopiar.data.preferences.CardScaleMode
 import com.euthopiar.ui.library.sanitizeTitle
-import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppHeadingFontFamily
+import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.SurfaceLow
 import com.euthopiar.ui.theme.TextPrimary
 import com.euthopiar.ui.theme.pressable
+import com.euthopiar.ui.theme.rememberWindowDimensions
 import java.util.Locale
 
 /**
@@ -63,13 +73,13 @@ fun formatImdbScoreValue(rawRating: String?): String? {
 }
 
 /**
- * High-craft single-line caption row rendered below content cards across all 3 card sizes:
- * `Title · [IMDb] x.x/10`
+ * Approved Split Ledger caption rendered below vertical catalog cards across all 3 sizes:
  *
- * Uses `Modifier.weight(1f, fill = false)` on the title and unweighted measurement on the
- * `· [IMDb] x.x/10` metadata cluster so Compose measures the IMDb badge and rating first,
- * guaranteeing that both the IMDb logo and `"x.x/10"` score remain 100% visible even on
- * long movie/series titles while keeping short titles snugly paired beside the dot.
+ *   Title (up to 2 lines,    |  [IMDb]
+ *   baseline-aligned)        |   8.4
+ *
+ * Uses a 0.5dp hairline divider and stacks the real IMDb logo badge cleanly above the
+ * tabular-nums score so long titles never get squeezed into illegible fragments like "The Hun...".
  */
 @Composable
 fun MediaCardTitleAndRatingRow(
@@ -83,95 +93,86 @@ fun MediaCardTitleAndRatingRow(
     val titleLineHeight = CardDimensions.titleLineHeight(scaleMode)
     val ratingFontSize = CardDimensions.ratingFontSize(scaleMode)
     val imdbLogoHeight = CardDimensions.imdbLogoHeight(scaleMode)
+    val dividerGap = when (scaleMode) {
+        CardScaleMode.COMPACT -> 6.dp
+        CardScaleMode.BALANCED -> 7.dp
+        CardScaleMode.FLAGSHIP -> 8.dp
+    }
 
     Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = title,
             style = TextStyle(
-                fontFamily = AppFontFamily,
+                fontFamily = AppHeadingFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = titleFontSize,
                 lineHeight = titleLineHeight,
-                letterSpacing = (-0.01).em,
+                letterSpacing = (-0.015).em,
                 color = TextPrimary,
                 platformStyle = PlatformTextStyle(includeFontPadding = false)
             ),
-            maxLines = 1,
+            minLines = 2,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
+            modifier = Modifier.weight(1f)
         )
 
         if (scoreValue != null) {
-            Text(
-                text = " \u00B7 ",
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = titleFontSize,
-                    lineHeight = titleLineHeight,
-                    color = Color.White.copy(alpha = 0.46f),
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                maxLines = 1,
-                softWrap = false
-            )
+            Spacer(modifier = Modifier.width(dividerGap))
 
-            Image(
-                painter = painterResource(id = R.drawable.ic_imdb_logo_badge),
-                contentDescription = "IMDb",
-                contentScale = ContentScale.Fit,
+            Box(
                 modifier = Modifier
-                    .height(imdbLogoHeight)
-                    .aspectRatio(256f / 129f)
-                    .clip(RoundedCornerShape(2.5.dp))
+                    .width(Dimens.HairlineWidth)
+                    .fillMaxHeight()
+                    .padding(vertical = 1.dp)
+                    .background(EuthopiarColors.HairlineDivider)
             )
 
-            Spacer(modifier = Modifier.width(4.dp))
+            Spacer(modifier = Modifier.width(dividerGap))
 
-            val annotatedScore = remember(scoreValue) {
-                buildAnnotatedString {
-                    withStyle(
-                        SpanStyle(
-                            color = Color.White.copy(alpha = 0.95f),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    ) {
-                        append(scoreValue)
-                    }
-                    withStyle(
-                        SpanStyle(
-                            color = Color.White.copy(alpha = 0.58f),
-                            fontWeight = FontWeight.Medium
-                        )
-                    ) {
-                        append("/10")
-                    }
-                }
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxHeight()
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_imdb_logo_badge),
+                    contentDescription = "IMDb",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .height(imdbLogoHeight)
+                        .aspectRatio(256f / 129f)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+                Spacer(modifier = Modifier.height(2.5.dp))
+                Text(
+                    text = scoreValue,
+                    style = TextStyle(
+                        fontFamily = AppSmallFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = ratingFontSize,
+                        lineHeight = ratingFontSize,
+                        letterSpacing = 0.01.em,
+                        color = Color.White.copy(alpha = 0.96f),
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
-
-            Text(
-                text = annotatedScore,
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontSize = ratingFontSize,
-                    lineHeight = titleLineHeight,
-                    letterSpacing = (-0.01).em,
-                    fontFeatureSettings = "tnum",
-                    platformStyle = PlatformTextStyle(includeFontPadding = false)
-                ),
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }
 
 /**
- * Modern artwork-first Media Card for streaming catalogs.
- * Scales corner radius, typography, and inline IMDb badge across COMPACT, BALANCED, and FLAGSHIP modes.
+ * Artwork-first vertical 2:3 catalog card with phone-width normalization, subtle top
+ * catchlight rim illumination, tactile GPU press feedback, and the Split Ledger caption.
  */
 @Composable
 fun MediaCard(
@@ -181,21 +182,24 @@ fun MediaCard(
     onLongClick: (() -> Unit)? = null
 ) {
     val scaleMode = LocalCardScaleMode.current
-    val cardWidth = CardDimensions.verticalWidth(scaleMode)
+    val windowDimensions = rememberWindowDimensions()
+    val cardWidth = CardDimensions.verticalWidth(scaleMode, windowDimensions.widthDp)
     val cardShape = RoundedCornerShape(CardDimensions.posterCornerRadius(scaleMode))
     val titleTopGap = CardDimensions.titleTopSpacing(scaleMode)
+    val badgePadding = if (scaleMode == CardScaleMode.COMPACT) 6.dp else Dimens.spacing8
 
     val typeLabel = when (item.type) {
-        MediaType.MOVIE -> "Movie"
-        MediaType.TV_SERIES -> "Series"
-        MediaType.ANIME -> "Anime"
-        MediaType.LIVE_TV -> "Live TV"
+        MediaType.MOVIE -> stringResource(R.string.media_type_movie)
+        MediaType.TV_SERIES -> stringResource(R.string.media_type_series)
+        MediaType.ANIME -> stringResource(R.string.media_type_anime)
+        MediaType.LIVE_TV -> stringResource(R.string.media_type_live_tv)
     }
     val cleanTitle = remember(item.title) { sanitizeTitle(item.title) }
     val formattedScore = remember(item.rating) { formatImdbScoreValue(item.rating) }
+    val imdbA11y = formattedScore?.let { stringResource(R.string.media_card_imdb_a11y, it) }
     val a11yDescription = buildList {
         add(cleanTitle)
-        formattedScore?.let { add("IMDb $it out of 10") }
+        imdbA11y?.let { add(it) }
         item.year?.let { add(it.toString()) }
         add(typeLabel)
     }.joinToString(", ")
@@ -206,10 +210,14 @@ fun MediaCard(
             .semantics(mergeDescendants = true) {
                 contentDescription = a11yDescription
             }
-            .pressable(onClick = onClick, onLongClick = onLongClick)
+            .pressable(
+                scaleDown = EuthopiarMotionTokens.PressScaleCard,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .tvFocusable(shape = cardShape)
     ) {
-        // 2:3 Poster
+        // 2:3 Poster with subtle top catchlight rim matching PosterCard.kt
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -217,6 +225,26 @@ fun MediaCard(
                 .clip(cardShape)
                 .background(SurfaceLow)
                 .border(Dimens.HairlineWidth, EuthopiarColors.HairlineDividerSubtle, cardShape)
+                .drawWithCache {
+                    val outline = cardShape.createOutline(size, layoutDirection, this)
+                    val path = Path().apply { addOutline(outline) }
+                    val strokePx = 0.85.dp.toPx()
+                    val topCatchlight = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = 0.14f),
+                        0.26f to Color.White.copy(alpha = 0.02f),
+                        1.0f to Color.Transparent
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        clipPath(path) {
+                            drawPath(
+                                path = path,
+                                brush = topCatchlight,
+                                style = Stroke(width = strokePx * 2f)
+                            )
+                        }
+                    }
+                }
         ) {
             AppAsyncImage(
                 model = item.posterUrl ?: item.backdropUrl,
@@ -231,13 +259,13 @@ fun MediaCard(
                 releaseDate = item.releaseDate,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(Dimens.spacing8)
+                    .padding(badgePadding)
             )
         }
 
         Spacer(modifier = Modifier.height(titleTopGap))
 
-        // Dynamic Title · [IMDb] x.x/10 row below poster
+        // Split Ledger caption with real IMDb badge tag
         MediaCardTitleAndRatingRow(
             title = cleanTitle,
             rawRating = item.rating,

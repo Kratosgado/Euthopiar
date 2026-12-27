@@ -119,7 +119,7 @@ object StreamParser {
                         rawStreamType?.equals("torrent", ignoreCase = true) == true || rawStreamType?.equals("p2p", ignoreCase = true) == true -> {
                     Pair("torrent", StreamContainer.P2P)
                 }
-                else -> detectContainer(cleanUrl, filename, rawStreamType ?: rawType, rawFormat)
+                else -> detectContainer(cleanUrl, filename, rawStreamType ?: rawType, rawFormat, "${nameStr.orEmpty()} ${titleStr.orEmpty()} ${descStr.orEmpty()}")
             }
 
             // Quality parsing from name, title, description with 4KHDHub / DS4K and HDR fix
@@ -181,13 +181,30 @@ object StreamParser {
                 baseMagnet
             }
 
-            val parsedAudioLangs = AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(combinedLabel, originalLanguage)
+            val audioObj = obj["audio"] as? JsonObject
+            val structuredAudioLangs = buildList {
+                (audioObj?.get("languages") as? JsonArray)?.forEach { elem ->
+                    (elem as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+                audioObj?.string("code")?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                audioObj?.string("tag")?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                audioObj?.string("primary")?.trim()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                audioObj?.string("badge")?.trim()?.takeIf { it.isNotBlank() }?.let { b ->
+                    AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(b).forEach { add(it) }
+                }
+            }.mapNotNull { AudioLanguageDiscovery.normalizeLanguageCode(it) }
+            val parsedAudioLangs = (structuredAudioLangs + AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(combinedLabel, originalLanguage)).distinct()
+            val isMultiAudio = (audioObj?.boolean("isMulti") == true) ||
+                parsedAudioLangs.any { it == "MULTI" || it == "DUAL" } ||
+                parsedAudioLangs.count { it != "MULTI" && it != "DUAL" && it != "VOSTFR" } >= 2
+            val isSequentialFlag = obj.boolean("isSequential") ?: obj.boolean("is_sequential")
+                ?: hintsObj?.boolean("isSequential") ?: false
             val cleanServer = obj.string("server") ?: obj.string("serverName")
             val cleanSubServer = obj.string("subServer") ?: obj.string("sub_server") ?: obj.string("subserver")
             val cleanIsAdaptive = obj.boolean("isAdaptive") ?: obj.boolean("is_adaptive") ?: obj.boolean("adaptive")
             val cleanHdrType = obj.string("hdrType") ?: obj.string("hdr_type") ?: obj.string("hdr")
             val cleanCodec = obj.string("codec") ?: obj.string("videoCodec") ?: obj.string("video_codec")
-            val cleanAudioFormat = obj.string("audioFormat") ?: obj.string("audio_format") ?: obj.string("audio")
+            val cleanAudioFormat = obj.string("audioFormat") ?: obj.string("audio_format") ?: if (audioObj == null) obj.string("audio") else null
             val cleanSourceType = obj.string("sourceType") ?: obj.string("source_type") ?: obj.string("releaseType")
             val cleanTags = (obj["tags"] as? JsonArray)?.mapNotNull {
                 (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { s -> s.isNotBlank() }
@@ -227,22 +244,32 @@ object StreamParser {
                 audioFormat = cleanAudioFormat,
                 sourceType = cleanSourceType,
                 tags = cleanTags,
-                externalUrl = externalUrl
+                externalUrl = externalUrl,
+                isSequential = isSequentialFlag,
+                isMultiAudio = isMultiAudio
             )
         }
+    }
+
+    private fun hasDelimitedContainerTag(text: String, tagPattern: String): Boolean {
+        if (text.isBlank()) return false
+        return Regex("""(?:[•|·\[\(\s]|^)(?:$tagPattern)(?:[•|·\]\)\s]|$)""", RegexOption.IGNORE_CASE)
+            .containsMatchIn(text)
     }
 
     fun detectContainer(
         url: String?,
         filename: String?,
         rawType: String? = null,
-        rawFormat: String? = null
+        rawFormat: String? = null,
+        descriptionText: String? = null
     ): Pair<String, StreamContainer> {
         val fullUrlLower = url?.lowercase().orEmpty()
         val cleanUrl = url?.substringBefore('?')
         val cleanUrlLower = cleanUrl?.lowercase().orEmpty()
         val fn = filename?.lowercase().orEmpty()
         val checkTarget = "$fn $cleanUrlLower $fullUrlLower"
+        val metaText = "${filename.orEmpty()} ${descriptionText.orEmpty()}"
 
         return when {
             fn.endsWith(".mkv") || cleanUrlLower.endsWith(".mkv") || checkTarget.contains(".mkv") ||
@@ -273,6 +300,22 @@ object StreamParser {
                     fn.endsWith(".m4v") || cleanUrlLower.endsWith(".m4v") || checkTarget.contains(".m4v") ||
                     rawType?.equals("mp4", ignoreCase = true) == true || rawFormat?.equals("mp4", ignoreCase = true) == true ||
                     rawType?.contains("video/mp4", ignoreCase = true) == true || rawFormat?.contains("video/mp4", ignoreCase = true) == true -> {
+                Pair("mp4", StreamContainer.MP4)
+            }
+            // Proxy-hidden container hints (e.g., PenguPlay "• HLS •", "• DASH •", "• MKV •", "• MP4 •")
+            hasDelimitedContainerTag(metaText, "HLS|M3U8") -> {
+                Pair("m3u8", StreamContainer.HLS)
+            }
+            hasDelimitedContainerTag(metaText, "DASH|MPD") -> {
+                Pair("mpd", StreamContainer.DASH)
+            }
+            hasDelimitedContainerTag(metaText, "MKV") -> {
+                Pair("mkv", StreamContainer.MKV)
+            }
+            hasDelimitedContainerTag(metaText, "WEBM") -> {
+                Pair("webm", StreamContainer.WEBM)
+            }
+            hasDelimitedContainerTag(metaText, "MP4") -> {
                 Pair("mp4", StreamContainer.MP4)
             }
             else -> {

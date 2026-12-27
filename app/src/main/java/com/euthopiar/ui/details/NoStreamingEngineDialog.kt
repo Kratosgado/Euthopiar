@@ -20,8 +20,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -30,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarDialogTokens
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarLiquidGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
@@ -93,7 +96,7 @@ fun NoStreamingEngineDialog(
                 } else {
                     dialogProgress.animateTo(
                         targetValue = 0f,
-                        animationSpec = tween(durationMillis = Motion.DurationExit, easing = Motion.EaseOutQuint)
+                        animationSpec = tween(durationMillis = Motion.DurationExit, easing = EuthopiarDialogTokens.ExitEasing)
                     )
                     onDismiss()
                 }
@@ -103,18 +106,16 @@ fun NoStreamingEngineDialog(
 
     BackHandler { dismissWithAnim() }
 
-    val animValue = dialogProgress.value
-    val targetScrim = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimAlpha else EuthopiarGlassTokens.ScrimAlpha
-    val scrimTint = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimTint else Color.Black
-    val scrimAlpha = if (reduceMotion) targetScrim else (targetScrim * animValue).coerceIn(0f, targetScrim)
-    val initialScale = if (isLiquidGlass) EuthopiarMotionTokens.LiquidDialogInitialScale else EuthopiarMotionTokens.DialogInitialScale
-    val cardScale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animValue
-    val cardTranslationY = if (reduceMotion) 0f else (1f - animValue) * (if (isLiquidGlass) 28f else 24f)
-    val cardAlpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f)
+    val glassStyle = LocalGlassStyle.current
+    val motionSpec = EuthopiarDialogTokens.motionFor(glassStyle)
+    val density = LocalDensity.current
+    val overlayDepth = if (hazeState == null) 0 else com.euthopiar.ui.components.LocalOverlayDepth.current
+    val initialScale = motionSpec.initialScale
+    val liftPx = with(density) { motionSpec.enterLiftDp.toPx() }
 
     val cardShape = RoundedCornerShape(EuthopiarGlassTokens.RadiusDialog)
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .zIndex(200f)
@@ -125,11 +126,18 @@ fun NoStreamingEngineDialog(
             ),
         contentAlignment = Alignment.Center
     ) {
+        val spotlightRadiusPx = with(density) { maxOf(maxWidth, maxHeight).toPx() * 0.65f }
+        val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth) {
+            EuthopiarDialogTokens.spotlightScrimBrush(glassStyle, spotlightRadiusPx, overlayDepth = overlayDepth)
+        }
         // Scrim backdrop
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(scrimTint.copy(alpha = scrimAlpha))
+                .graphicsLayer {
+                    alpha = if (reduceMotion) 1f else dialogProgress.value.coerceIn(0f, 1f)
+                }
+                .background(spotlightBrush)
         )
 
         // Modal Dialog Card
@@ -141,10 +149,12 @@ fun NoStreamingEngineDialog(
                 .fillMaxWidth()
                 .heightIn(max = windowDims.dialogMaxHeight())
                 .graphicsLayer {
+                    val animValue = dialogProgress.value
+                    val cardScale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animValue
                     scaleX = cardScale
                     scaleY = cardScale
-                    translationY = cardTranslationY
-                    alpha = cardAlpha
+                    translationY = if (reduceMotion) 0f else (1f - animValue) * liftPx
+                    alpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f)
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -161,7 +171,8 @@ fun NoStreamingEngineDialog(
                     shape = cardShape,
                     hazeState = hazeState,
                     isAmoled = isAmoled,
-                    useSpecularBrush = true
+                    useSpecularBrush = true,
+                    scrimBacked = true
                 )
         ) {
             Column(

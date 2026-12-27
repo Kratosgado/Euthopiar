@@ -319,8 +319,17 @@ fun AppNavHost(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val visibleEntries by navController.visibleEntries.collectAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: NavTab.HOME.route
+    LaunchedEffect(currentRoute) {
+        com.euthopiar.core.network.VaultCallTelemetry.markScreen(currentRoute)
+    }
     val isFullscreenRoute: (String?) -> Boolean = { route ->
-        route != null && (route.startsWith("details") || route.startsWith("player") || route.startsWith("settings/") || route.startsWith("recommender"))
+        route != null && (
+            route.startsWith("details") ||
+            route.startsWith("player") ||
+            route.startsWith("settings/") ||
+            route.startsWith("recommender") ||
+            route.startsWith("catalog_rail")
+        )
     }
     val isFullscreen = isFullscreenRoute(currentRoute)
     val isAnyFullscreenVisible = isFullscreen || visibleEntries.any { isFullscreenRoute(it.destination.route) }
@@ -335,6 +344,7 @@ fun AppNavHost(
     val isAmoledMode by preferencesRepository.amoledMode.collectAsState(initial = true)
     val isUiBlurEnabled by preferencesRepository.uiBlurEnabled.collectAsState(initial = true)
     val glassStyle by preferencesRepository.glassStyle.collectAsState(initial = com.euthopiar.data.preferences.GlassStyle.LIQUID)
+    val isGlassPerfMode by preferencesRepository.glassPerformanceMode.collectAsState(initial = false)
 
     val windowDimensions = com.euthopiar.ui.theme.rememberWindowDimensions()
 
@@ -642,6 +652,7 @@ fun AppNavHost(
             ) { innerPadding ->
                 val isLowEndDevice = remember(context) { context.isLowEndHardware() }
                 val captureLiquidBackdrop = isUiBlurEnabled &&
+                    !isGlassPerfMode &&
                     glassStyle == com.euthopiar.data.preferences.GlassStyle.LIQUID &&
                     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
                     !isLowEndDevice
@@ -680,6 +691,7 @@ fun AppNavHost(
                     !isAnyFullscreenVisible &&
                     navbarVisible.value
                 val navbarHazeModifier = if (needsNavbarHaze) Modifier.hazeSource(state = navbarHazeState) else Modifier
+                var pendingDetailsSearchQuery by remember { mutableStateOf<String?>(null) }
                 Box(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
@@ -772,6 +784,20 @@ fun AppNavHost(
                     registry = registry,
                     liquidBackdropController = if (captureLiquidBackdrop && isHomeActiveRoute) liquidBackdropController else null,
                     onOpenRecommender = { navController.navigateSafely("recommender") },
+                    onOpenCatalogRail = { title, items, provider, presets ->
+                        val key = "${provider.id}|$title"
+                        com.euthopiar.ui.home.CatalogRailSession.payload =
+                            com.euthopiar.ui.home.CatalogRailSession.Payload(
+                                key = key,
+                                title = title,
+                                initialItems = items,
+                                provider = provider,
+                                presets = presets
+                            )
+                        navController.navigateSafely(
+                            "catalog_rail?key=${rfc3986Encode(key)}&title=${rfc3986Encode(title)}&provider=${rfc3986Encode(provider.id)}"
+                        )
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .then(navbarHazeModifier),
@@ -916,7 +942,9 @@ fun AppNavHost(
                     },
                     onOpenRecommender = {
                         navController.navigateSafely("recommender")
-                    }
+                    },
+                    initialQuery = pendingDetailsSearchQuery,
+                    onInitialQueryConsumed = { pendingDetailsSearchQuery = null }
                 )
             }
 
@@ -931,10 +959,10 @@ fun AppNavHost(
                     navArgument("posterUrl") { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument("logoUrl") { type = NavType.StringType; nullable = true; defaultValue = null }
                 ),
-                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
-                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
-                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
-                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion, isRtl = isRtl) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion, isRtl = isRtl) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion, isRtl = isRtl) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion, isRtl = isRtl) }
             ) { backStackEntry ->
                 val rawMediaId = backStackEntry.arguments?.getString("mediaId") ?: return@composable
                 val mediaId = safeDecode(rawMediaId)
@@ -1029,6 +1057,14 @@ fun AppNavHost(
                     },
                     onOpenRecommender = {
                         navController.navigateSafely("recommender")
+                    },
+                    onNavigateToSearch = { query ->
+                        pendingDetailsSearchQuery = query
+                        navController.navigateSafely(NavTab.SEARCH.route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 )
             }
@@ -1532,7 +1568,21 @@ fun AppNavHost(
             ) {
                 com.euthopiar.ui.settings.pages.AppearanceSettingsPage(
                     onBack = { navController.popBackStack() },
-                    onOpenCatalogRegions = { navController.navigateSafely("settings/appearance/catalog_regions") }
+                    onOpenCatalogRegions = { navController.navigateSafely("settings/appearance/catalog_regions") },
+                    onOpenTypography = { navController.navigateSafely("settings/appearance/typography") },
+                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                )
+            }
+
+            composable(
+                route = "settings/appearance/typography",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.TypographySettingsPage(
+                    onBack = { navController.popBackStack() }
                 )
             }
 
@@ -1655,6 +1705,47 @@ fun AppNavHost(
             }
 
             composable(
+                route = "catalog_rail?key={key}&title={title}&provider={provider}",
+                arguments = listOf(
+                    navArgument("key") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("provider") { type = NavType.StringType; defaultValue = "all" }
+                ),
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion, isRtl = isRtl) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion, isRtl = isRtl) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion, isRtl = isRtl) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion, isRtl = isRtl) }
+            ) { backStackEntry ->
+                val routeKey = backStackEntry.arguments?.getString("key").orEmpty()
+                val fallbackTitle = backStackEntry.arguments?.getString("title").orEmpty()
+                val fallbackProvider = backStackEntry.arguments?.getString("provider").orEmpty()
+                com.euthopiar.ui.home.CatalogRailScreen(
+                    routeKey = routeKey,
+                    fallbackTitle = fallbackTitle,
+                    fallbackProviderId = fallbackProvider,
+                    onBack = {
+                        val currentEntry = navController.currentBackStackEntry
+                        if (currentEntry != null && currentEntry.lifecycle.currentState != Lifecycle.State.RESUMED) {
+                            return@CatalogRailScreen
+                        }
+                        navController.popBackStack()
+                    },
+                    onMediaClick = { item: MediaItem ->
+                        navController.navigateSafely(
+                            buildDetailsRoute(
+                                mediaId = item.id,
+                                provider = item.provider,
+                                type = item.type.name,
+                                title = item.title,
+                                posterUrl = item.posterUrl ?: item.backdropUrl,
+                                logoUrl = item.logoUrl
+                            )
+                        )
+                    }
+                )
+            }
+
+            composable(
                 route = "recommender",
                 enterTransition = {
                     if (reduceMotion) {
@@ -1716,6 +1807,9 @@ fun AppNavHost(
                 Modifier
             }
 
+            var showNavbarProfileSwitcher by remember { mutableStateOf(false) }
+            var showNavbarProfileManagement by remember { mutableStateOf(false) }
+
             if (windowDimensions.useSideNavigationRail && !currentRoute.startsWith("player")) {
                 FrostedNavigationRail(
                     currentRoute = currentRoute,
@@ -1726,6 +1820,7 @@ fun AppNavHost(
                     profileName = activeProfile.name,
                     onTabSelected = onSelectNavTab,
                     onTabReselected = onReselectNavTab,
+                    onProfileLongPress = { showNavbarProfileSwitcher = true },
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .then(ignitionNavModifier)
@@ -1738,12 +1833,30 @@ fun AppNavHost(
                     style = navbarStyle,
                     onTabSelected = onSelectNavTab,
                     onTabReselected = onReselectNavTab,
+                    onProfileLongPress = { showNavbarProfileSwitcher = true },
                     isVisible = navbarVisible.value && !isAnyFullscreenVisible,
                     profileAvatarId = activeProfile.avatarId,
                     profileName = activeProfile.name,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .then(ignitionNavModifier)
+                )
+            }
+
+            if (showNavbarProfileSwitcher) {
+                QuickProfileSwitcherDialog(
+                    onDismissRequest = { showNavbarProfileSwitcher = false },
+                    onManageProfilesClick = {
+                        showNavbarProfileSwitcher = false
+                        showNavbarProfileManagement = true
+                    },
+                    hazeState = overlayHazeState
+                )
+            }
+
+            if (showNavbarProfileManagement) {
+                com.euthopiar.ui.profile.ProfileManagementSheet(
+                    onDismiss = { showNavbarProfileManagement = false }
                 )
             }
                     }

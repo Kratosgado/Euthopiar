@@ -3,10 +3,8 @@ package com.euthopiar.ui.details.sheets
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,9 +14,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -30,25 +25,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import com.euthopiar.core.model.MediaDetail
+import com.euthopiar.core.model.MediaType
+import com.euthopiar.data.preferences.PreferencesRepository
+import com.euthopiar.data.repository.LibraryRepository
+import com.euthopiar.ui.components.EuthopiarSlideUpSheet
 import com.euthopiar.ui.icons.LucideIcons
 import androidx.compose.material.icons.outlined.PlaylistAdd
 import androidx.compose.material.icons.outlined.VideoLibrary
+import kotlinx.coroutines.flow.first
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.euthopiar.ui.theme.pressable
@@ -58,7 +58,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,13 +72,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,17 +91,13 @@ import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
-import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.ShapeS
-import com.euthopiar.ui.theme.ShapeSheet
 import com.euthopiar.ui.theme.TextPrimary
 import com.euthopiar.ui.theme.TextWhite54
 import com.euthopiar.ui.theme.TextWhite72
-import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
-import com.euthopiar.ui.theme.euthopiarGlassCard
 import com.euthopiar.ui.theme.tabularNumbers
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
@@ -151,49 +142,19 @@ fun MediaDetailsActionSheet(
 ) {
     val context = LocalContext.current
     val playlistRepository = remember { PlaylistRepository.getInstance(context) }
+    val preferencesRepository = remember { PreferencesRepository.getInstance(context) }
+    val libraryRepository = remember { LibraryRepository.getInstance(context) }
     val userPlaylists by playlistRepository.userPlaylists.collectAsState()
+    val favoriteIds by preferencesRepository.favoriteMediaIds.collectAsState(initial = emptySet())
+    val isFavorite = mediaId in favoriteIds
     val scope = rememberCoroutineScope()
     val reduceMotion = LocalReduceMotion.current
-    val configuration = LocalConfiguration.current
-    val density = LocalDensity.current
     val navbarVisible = LocalNavbarVisible.current
 
     DisposableEffect(Unit) {
         navbarVisible.value = false
         onDispose {
             navbarVisible.value = true
-        }
-    }
-
-    val sheetProgress = remember { Animatable(0f) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var isDismissing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (reduceMotion) {
-            sheetProgress.snapTo(1f)
-        } else {
-            sheetProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = EuthopiarMotionTokens.SpringSheet
-            )
-        }
-    }
-
-    val dismissWithAnim: () -> Unit = {
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch {
-                if (reduceMotion) {
-                    onDismiss()
-                } else {
-                    sheetProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = Motion.DurationSheetExit, easing = Motion.DrawerCurve)
-                    )
-                    onDismiss()
-                }
-            }
         }
     }
 
@@ -219,208 +180,154 @@ fun MediaDetailsActionSheet(
     // Track if navigated into playlist from watchlist
     var navigatedFromWatchlist by remember { mutableStateOf(initialScreen == SheetScreen.WATCHLIST_CATEGORY) }
 
-    // Intercept back key: Naming -> Playlist -> Watchlist (if opened from watchlist) -> Close
-    BackHandler {
-        when (currentScreen) {
-            SheetScreen.NEW_PLAYLIST_NAMING -> currentScreen = SheetScreen.ADD_TO_PLAYLIST
-            SheetScreen.ADD_TO_PLAYLIST -> {
-                if (navigatedFromWatchlist && initialScreen == SheetScreen.WATCHLIST_CATEGORY) {
-                    currentScreen = SheetScreen.WATCHLIST_CATEGORY
-                } else {
-                    dismissWithAnim()
-                }
-            }
-            SheetScreen.WATCHLIST_CATEGORY -> dismissWithAnim()
-        }
+    val canNavigateBackInSheet = currentScreen == SheetScreen.NEW_PLAYLIST_NAMING ||
+        (currentScreen == SheetScreen.ADD_TO_PLAYLIST && navigatedFromWatchlist && initialScreen == SheetScreen.WATCHLIST_CATEGORY)
+
+    val paneTitleLabel = when (currentScreen) {
+        SheetScreen.WATCHLIST_CATEGORY -> "Add to watchlist"
+        SheetScreen.ADD_TO_PLAYLIST -> "Add to playlist"
+        SheetScreen.NEW_PLAYLIST_NAMING -> "New playlist"
     }
 
-    val isAmoled = LocalAmoledMode.current
-    val animValue = sheetProgress.value
-    val maxSheetHeight = (configuration.screenHeightDp * 0.85f).dp
-    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    EuthopiarSlideUpSheet(
+        onDismiss = onDismiss,
+        modifier = modifier,
+        heightRatio = 0.85f,
+        hazeState = hazeState,
+        paneTitleText = paneTitleLabel
+    ) { sheetScope ->
+        // Intercept back key only for in-sheet subpage navigation; root screen delegates to EuthopiarSlideUpSheet.
+        BackHandler(enabled = canNavigateBackInSheet) {
+            when (currentScreen) {
+                SheetScreen.NEW_PLAYLIST_NAMING -> currentScreen = SheetScreen.ADD_TO_PLAYLIST
+                SheetScreen.ADD_TO_PLAYLIST -> currentScreen = SheetScreen.WATCHLIST_CATEGORY
+                SheetScreen.WATCHLIST_CATEGORY -> Unit
+            }
+        }
 
-    val scrimAlpha = if (reduceMotion) EuthopiarGlassTokens.ScrimAlpha else (EuthopiarGlassTokens.ScrimAlpha * (animValue / (250f / 340f))).coerceIn(0f, EuthopiarGlassTokens.ScrimAlpha)
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .zIndex(100f)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = dismissWithAnim
-            )
-    ) {
-        // Scrim: 60% black fade
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-        )
-
-        // Sheet Container: slides up from bottom
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .adaptiveHorizontalSafePadding(includeRailClearance = false)
-                .widthIn(max = Dimens.maxSheetWidth)
                 .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
-                .onGloballyPositioned { coordinates ->
-                    sheetHeightPx = coordinates.size.height.toFloat()
-                }
-                .graphicsLayer {
-                    val slideDistance = if (sheetHeightPx > 0f) sheetHeightPx else with(density) { maxSheetHeight.toPx() }
-                    translationY = (1f - animValue) * slideDistance + dragOffsetY
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { /* prevent click through */ }
-                )
-                .draggable(
-                    state = rememberDraggableState { delta ->
-                        val next = dragOffsetY + if (dragOffsetY + delta < 0f) delta * 0.18f else delta
-                        dragOffsetY = next.coerceAtLeast(-24f)
-                    },
-                    orientation = Orientation.Vertical,
-                    onDragStopped = { velocity ->
-                        // Project momentum: fast downward flick (velocity > 900f px/s) or drag > 120f dismisses
-                        val projected = dragOffsetY + (velocity * 0.15f)
-                        if (dragOffsetY > 120f || (dragOffsetY > 24f && velocity > 900f) || projected > 220f) {
-                            dismissWithAnim()
+                .padding(bottom = Dimens.spacing16)
+        ) {
+            AnimatedContent(
+                targetState = currentScreen,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        val isMovingForward = when {
+                            initialState == SheetScreen.WATCHLIST_CATEGORY && targetState == SheetScreen.ADD_TO_PLAYLIST -> true
+                            initialState == SheetScreen.ADD_TO_PLAYLIST && targetState == SheetScreen.NEW_PLAYLIST_NAMING -> true
+                            else -> false
+                        }
+                        if (isMovingForward) {
+                            (slideInHorizontally(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) { 24 } +
+                                fadeIn(tween(Motion.DurationEnter)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(Motion.DurationExit, easing = Motion.DrawerCurve)) { -24 } +
+                                        fadeOut(tween(Motion.DurationExit))
+                                )
                         } else {
-                            scope.launch {
-                                Animatable(dragOffsetY).animateTo(
-                                    targetValue = 0f,
-                                    initialVelocity = velocity,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                        stiffness = Spring.StiffnessMedium
-                                    )
-                                ) {
-                                    dragOffsetY = value
-                                }
-                            }
+                            (slideInHorizontally(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) { -24 } +
+                                fadeIn(tween(Motion.DurationEnter)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(Motion.DurationExit, easing = Motion.DrawerCurve)) { 24 } +
+                                        fadeOut(tween(Motion.DurationExit))
+                                )
                         }
                     }
-                )
-                .euthopiarGlassCard(
-                    shape = ShapeSheet,
-                    hazeState = hazeState,
-                    isAmoled = isAmoled
-                )
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(bottom = Dimens.spacing16)
-            ) {
-                // Drag handle: 36 by 4 dp, white 28%
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Dimens.spacing12, bottom = Dimens.spacing8),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = Dimens.dragHandleWidth, height = Dimens.dragHandleHeight)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f))
-                    )
-                }
-
-                AnimatedContent(
-                    targetState = currentScreen,
-                    transitionSpec = {
-                        if (reduceMotion) {
-                            fadeIn(snap()) togetherWith fadeOut(snap())
-                        } else {
-                            val isMovingForward = when {
-                                initialState == SheetScreen.WATCHLIST_CATEGORY && targetState == SheetScreen.ADD_TO_PLAYLIST -> true
-                                initialState == SheetScreen.ADD_TO_PLAYLIST && targetState == SheetScreen.NEW_PLAYLIST_NAMING -> true
-                                else -> false
-                            }
-                            if (isMovingForward) {
-                                (slideInHorizontally(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) { 24 } +
-                                    fadeIn(tween(Motion.DurationEnter)))
-                                    .togetherWith(
-                                        slideOutHorizontally(tween(Motion.DurationExit, easing = Motion.DrawerCurve)) { -24 } +
-                                            fadeOut(tween(Motion.DurationExit))
+                },
+                label = "sheetContentTransition"
+            ) { screen ->
+                when (screen) {
+                    SheetScreen.WATCHLIST_CATEGORY -> {
+                        WatchlistCategoryContent(
+                            title = cleanTitle,
+                            currentStatus = watchlistStatus,
+                            isFavorite = isFavorite,
+                            onSelectCategory = { statusKey, label ->
+                                onSelectWatchlistCategory?.invoke(statusKey, label)
+                                scope.launch {
+                                    delay(250)
+                                    sheetScope.dismiss(onDismiss)
+                                }
+                            },
+                            onToggleFavorite = {
+                                val nextFav = !isFavorite
+                                scope.launch {
+                                    preferencesRepository.setFavorite(mediaId, nextFav)
+                                    // Keep Saved -> Favorites and smart Favorites playlist populated immediately.
+                                    if (nextFav && watchlistStatus.isNullOrBlank()) {
+                                        val existing = libraryRepository.getWatchlistEntity(mediaId).first()
+                                        if (existing == null) {
+                                            val resolvedType = if (isTvSeries) MediaType.TV_SERIES else MediaType.MOVIE
+                                            libraryRepository.setWatchlistStatus(
+                                                MediaDetail(
+                                                    id = mediaId,
+                                                    title = cleanTitle,
+                                                    url = "",
+                                                    posterUrl = posterUrl,
+                                                    backdropUrl = backdropUrl,
+                                                    type = resolvedType,
+                                                    year = year,
+                                                    synopsis = null,
+                                                    provider = provider
+                                                ),
+                                                "TO_BE_WATCHED"
+                                            )
+                                        }
+                                    }
+                                    onPlaylistAction?.invoke(
+                                        if (nextFav) "Added to Favorites" else "Removed from Favorites"
                                     )
-                            } else {
-                                (slideInHorizontally(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) { -24 } +
-                                    fadeIn(tween(Motion.DurationEnter)))
-                                    .togetherWith(
-                                        slideOutHorizontally(tween(Motion.DurationExit, easing = Motion.DrawerCurve)) { 24 } +
-                                            fadeOut(tween(Motion.DurationExit))
-                                    )
+                                }
+                            },
+                            onNavigateToPlaylist = {
+                                navigatedFromWatchlist = true
+                                currentScreen = SheetScreen.ADD_TO_PLAYLIST
+                            },
+                            onRemoveFromWatchlist = {
+                                onRemoveFromWatchlist?.invoke()
+                                scope.launch {
+                                    delay(150)
+                                    sheetScope.dismiss(onDismiss)
+                                }
                             }
-                        }
-                    },
-                    label = "sheetContentTransition"
-                ) { screen ->
-                    when (screen) {
-                        SheetScreen.WATCHLIST_CATEGORY -> {
-                            WatchlistCategoryContent(
-                                title = cleanTitle,
-                                currentStatus = watchlistStatus,
-                                onSelectCategory = { statusKey, label ->
-                                    onSelectWatchlistCategory?.invoke(statusKey, label)
-                                    scope.launch {
-                                        delay(250)
-                                        dismissWithAnim()
-                                    }
-                                },
-                                onNavigateToPlaylist = {
-                                    navigatedFromWatchlist = true
-                                    currentScreen = SheetScreen.ADD_TO_PLAYLIST
-                                },
-                                onRemoveFromWatchlist = {
-                                    onRemoveFromWatchlist?.invoke()
-                                    scope.launch {
-                                        delay(150)
-                                        dismissWithAnim()
-                                    }
-                                }
-                            )
-                        }
+                        )
+                    }
 
-                        SheetScreen.ADD_TO_PLAYLIST -> {
-                            AddToPlaylistContent(
-                                title = cleanTitle,
-                                playlists = userPlaylists,
-                                playlistItem = playlistItem,
-                                hasBackButton = navigatedFromWatchlist && initialScreen == SheetScreen.WATCHLIST_CATEGORY,
-                                onBack = { currentScreen = SheetScreen.WATCHLIST_CATEGORY },
-                                onNewPlaylistClick = { currentScreen = SheetScreen.NEW_PLAYLIST_NAMING },
-                                onTogglePlaylist = { pl, isAlreadyIn ->
-                                    if (isAlreadyIn) {
-                                        playlistRepository.removeItemFromPlaylist(pl.id, playlistItem.uniqueKey)
-                                        onPlaylistAction?.invoke("Removed from ${pl.title}")
-                                    } else {
-                                        playlistRepository.addItemToPlaylist(pl.id, playlistItem)
-                                        onPlaylistAction?.invoke("Added to ${pl.title}")
-                                    }
+                    SheetScreen.ADD_TO_PLAYLIST -> {
+                        AddToPlaylistContent(
+                            title = cleanTitle,
+                            playlists = userPlaylists,
+                            playlistItem = playlistItem,
+                            hasBackButton = navigatedFromWatchlist && initialScreen == SheetScreen.WATCHLIST_CATEGORY,
+                            onBack = { currentScreen = SheetScreen.WATCHLIST_CATEGORY },
+                            onNewPlaylistClick = { currentScreen = SheetScreen.NEW_PLAYLIST_NAMING },
+                            onTogglePlaylist = { pl, isAlreadyIn ->
+                                if (isAlreadyIn) {
+                                    playlistRepository.removeItemFromPlaylist(pl.id, playlistItem.uniqueKey)
+                                    onPlaylistAction?.invoke("Removed from ${pl.title}")
+                                } else {
+                                    playlistRepository.addItemToPlaylist(pl.id, playlistItem)
+                                    onPlaylistAction?.invoke("Added to ${pl.title}")
                                 }
-                            )
-                        }
+                            }
+                        )
+                    }
 
-                        SheetScreen.NEW_PLAYLIST_NAMING -> {
-                            NewPlaylistNamingContent(
-                                existingPlaylists = userPlaylists,
-                                onBack = { currentScreen = SheetScreen.ADD_TO_PLAYLIST },
-                                onConfirm = { newName ->
-                                    val created = playlistRepository.createPlaylist(newName)
-                                    playlistRepository.addItemToPlaylist(created.id, playlistItem)
-                                    onPlaylistAction?.invoke("Added to ${created.title}")
-                                    dismissWithAnim()
-                                }
-                            )
-                        }
+                    SheetScreen.NEW_PLAYLIST_NAMING -> {
+                        NewPlaylistNamingContent(
+                            existingPlaylists = userPlaylists,
+                            onBack = { currentScreen = SheetScreen.ADD_TO_PLAYLIST },
+                            onConfirm = { newName ->
+                                val created = playlistRepository.createPlaylist(newName)
+                                playlistRepository.addItemToPlaylist(created.id, playlistItem)
+                                onPlaylistAction?.invoke("Added to ${created.title}")
+                                sheetScope.dismiss(onDismiss)
+                            }
+                        )
                     }
                 }
             }
@@ -435,7 +342,9 @@ fun MediaDetailsActionSheet(
 private fun WatchlistCategoryContent(
     title: String,
     currentStatus: String?,
+    isFavorite: Boolean,
     onSelectCategory: (statusKey: String, label: String) -> Unit,
+    onToggleFavorite: () -> Unit,
     onNavigateToPlaylist: () -> Unit,
     onRemoveFromWatchlist: () -> Unit
 ) {
@@ -504,6 +413,19 @@ private fun WatchlistCategoryContent(
 
             HorizontalDivider(thickness = Dimens.HairlineWidth, color = EuthopiarGlassTokens.HairlineDivider)
         }
+
+        // "Favorites" toggle row (independent of Watchlist radio status)
+        SheetActionRow(
+            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            iconTint = if (isFavorite) Color(0xFFFF4D6D) else TextPrimary.copy(alpha = 0.85f),
+            title = androidx.compose.ui.res.stringResource(com.euthopiar.R.string.library_filter_favorites),
+            hint = null,
+            isSelected = isFavorite,
+            showCheckbox = true,
+            onClick = onToggleFavorite
+        )
+
+        HorizontalDivider(thickness = Dimens.HairlineWidth, color = EuthopiarGlassTokens.HairlineDivider)
 
         // "Add to playlist" row
         SheetActionRow(
@@ -918,8 +840,10 @@ private fun SheetActionRow(
     icon: ImageVector,
     title: String,
     hint: String?,
+    iconTint: Color = TextPrimary.copy(alpha = 0.85f),
     isSelected: Boolean = false,
     showRadio: Boolean = false,
+    showCheckbox: Boolean = false,
     trailingIcon: ImageVector? = null,
     onClick: () -> Unit
 ) {
@@ -943,7 +867,11 @@ private fun SheetActionRow(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                role = if (showRadio) Role.RadioButton else Role.Button,
+                role = when {
+                    showRadio -> Role.RadioButton
+                    showCheckbox -> Role.Checkbox
+                    else -> Role.Button
+                },
                 onClick = onClick
             )
             .padding(vertical = Dimens.spacing12),
@@ -952,7 +880,7 @@ private fun SheetActionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = TextPrimary.copy(alpha = 0.85f),
+            tint = iconTint,
             modifier = Modifier.size(20.dp)
         )
 
@@ -987,7 +915,7 @@ private fun SheetActionRow(
             }
         }
 
-        if (showRadio) {
+        if (showRadio || showCheckbox) {
             Spacer(modifier = Modifier.width(Dimens.spacing12))
             RoundSelectionIndicator(isSelected = isSelected)
         } else if (trailingIcon != null) {

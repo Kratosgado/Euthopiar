@@ -1,5 +1,6 @@
 package com.euthopiar.ui.details
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -221,25 +222,75 @@ internal fun CollectionSection(
 }
 
 /** Dedicated "Videos" tab body. */
+
+/** MDBList rating, tagline, studios, collection and title facts shown under the cast. */
 @Composable
-internal fun VideosTabContent(videos: List<TmdbVideo>, onPlay: (TmdbVideo) -> Unit) {
-    if (videos.isEmpty()) {
-        Box(Modifier.fillMaxWidth().padding(Dimens.spacing32), contentAlignment = Alignment.Center) {
-            Text("No videos found", style = AppTypography.bodyMedium, color = TextTertiary)
+internal fun DetailsExtrasSection(
+    extras: com.euthopiar.core.model.TmdbExtras?,
+    userRating: Double?,
+    onRate: (() -> Unit)?,
+    onCompanyClick: ((com.euthopiar.core.model.TmdbCompany) -> Unit)?,
+    onNavigateToMedia: ((com.euthopiar.core.model.MediaItem) -> Unit)?
+) {
+    if (extras == null && onRate == null) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.spacing16)
+            .padding(bottom = Dimens.spacing20),
+        verticalArrangement = Arrangement.spacedBy(Dimens.spacing16)
+    ) {
+        if (onRate != null) {
+            androidx.compose.material3.TextButton(onClick = onRate) {
+                Text(
+                    text = userRating?.let { "Your rating: ${it.toInt()}/10" } ?: "Rate this title",
+                    style = AppTypography.labelLarge,
+                    color = TextPrimary
+                )
+            }
         }
-        return
+        extras?.let { x ->
+            x.tagline?.let {
+                Text(
+                    text = "\u201C$it\u201D",
+                    style = AppTypography.bodyMedium,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                    color = TextSecondary
+                )
+            }
+            if (x.companies.isNotEmpty()) CompaniesSection(x.companies, onClick = onCompanyClick)
+            x.collection?.let { CollectionSection(it, currentId = x.tmdbId, onClick = onNavigateToMedia) }
+            Column {
+                x.status?.let { FactRow("Status", it) }
+                x.releaseDate?.let { FactRow("Released", it) }
+                x.lastAirDate?.let { FactRow("Last aired", it) }
+                x.seasonCount?.let { count ->
+                    val episodes = x.episodeCount?.let { ", $it episodes" }.orEmpty()
+                    FactRow("Seasons", "$count$episodes")
+                }
+                x.originalLanguage?.let { FactRow("Original language", it) }
+                x.spokenLanguages.takeIf { it.size > 1 }?.let { FactRow("Spoken languages", it.joinToString(", ")) }
+                x.originCountries.takeIf { it.isNotEmpty() }?.let { FactRow("Country", it.joinToString(", ")) }
+                x.budget?.let { FactRow("Budget", "$" + "%,d".format(it)) }
+                x.revenue?.let { FactRow("Box office", "$" + "%,d".format(it)) }
+            }
+        }
     }
-    VideosSection(
-        videos = videos,
-        onPlay = onPlay,
-        modifier = Modifier.padding(horizontal = Dimens.spacing16)
-    )
 }
 
-/** Tab titles for the details page. "Videos" is last so earlier tab indices never shift when it appears. */
-internal fun detailsTabTitles(isTv: Boolean, hasVideos: Boolean): List<String> = buildList {
-    if (isTv) add("Episodes")
-    add("Details & Cast")
-    add("More like this")
-    if (hasVideos) add("Videos")
+@Composable
+private fun FactRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = Dimens.spacing4),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing16)
+    ) {
+        Text(text = label, style = AppTypography.bodyMedium, color = TextTertiary)
+        Text(
+            text = value,
+            style = AppTypography.bodyMedium,
+            color = TextPrimary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
+    }
 }

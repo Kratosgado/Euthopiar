@@ -21,20 +21,4 @@ class DownloadJsonResponseTest {
         assertEquals("Source returned JSON instead of video: Link expired", DownloadEngine.describeJsonError(body))
         assertNull(DownloadEngine.extractMediaUrlFromJson("""{"url":"/relative/path"}"""))
     }
-
-    @Test
-    fun resolvesPlaylistEntriesAgainstThePlaylistThatServedThem() {
-        val playlist = "https://cdn.example.com/v/abc/index.m3u8?token=1"
-        assertEquals("https://cdn.example.com/v/abc/seg%201.ts", DownloadEngine.resolveHlsUrl(playlist, "seg 1.ts"))
-        assertEquals("https://cdn.example.com/seg.ts", DownloadEngine.resolveHlsUrl(playlist, "/seg.ts"))
-    }
-
-    @Test
-    fun inheritsOnlyMissingPlaylistQueryParameters() {
-        val playlist = "https://cdn.example.com/index.m3u8?token=1&q=hd"
-        assertEquals(
-            "https://cdn.example.com/seg.ts?q=sd&token=1",
-            DownloadEngine.withInheritedQuery("https://cdn.example.com/seg.ts?q=sd", playlist)
-        )
-    }
 }

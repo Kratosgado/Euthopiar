@@ -6,6 +6,7 @@ import com.euthopiar.core.model.*
 import com.euthopiar.core.network.DohDns
 import com.euthopiar.core.registry.PluginRegistry
 import com.euthopiar.core.util.TmdbBridge
+import com.euthopiar.core.util.TmdbMediaExtrasClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +38,8 @@ private val MULTI_SPACE_REGEX = Regex("""\s+""")
 data class GlobalSearchSnapshot(
     val items: List<MediaItem>,
     val isRefining: Boolean,
-    val usedDeepCatalog: Boolean = false
+    val usedDeepCatalog: Boolean = false,
+    val correctedQuery: String? = null
 )
 
 internal fun normalizeSearchTitle(title: String): String = title
@@ -114,7 +116,8 @@ open class ProviderRepository(
     private data class CachedSearchEntry(
         val timestampMs: Long,
         val items: List<MediaItem>,
-        val usedDeepCatalog: Boolean
+        val usedDeepCatalog: Boolean,
+        val correctedQuery: String? = null
     )
 
     private val searchGate = Semaphore(permits = 6)
@@ -123,6 +126,9 @@ open class ProviderRepository(
     private val inFlightSearches = ConcurrentHashMap<String, CompletableDeferred<CachedSearchEntry?>>()
     internal var metadataClientFactory: () -> OkHttpClient = { DohDns.metadataClient }
     internal var addonHttpGet: suspend (String) -> AddonHttpResult = { url ->
+        executeMediatorHttpGet(metadataClientFactory(), url)
+    }
+    internal var suggestionHttpGet: suspend (String) -> AddonHttpResult = { url ->
         executeMediatorHttpGet(metadataClientFactory(), url)
     }
 
@@ -369,15 +375,26 @@ open class ProviderRepository(
             } ?: emptyList()
 
             val primaryMerged = deduplicateSearchResults(localHits + primaryResult.items + secondaryItems)
-            val needsCloudflareFailover = (!primaryResult.succeeded || primaryResult.items.isEmpty()) &&
-                !TmdbBridge.isQuotaLimited()
+            val needsCloudflareFailover = !primaryResult.succeeded && !TmdbBridge.isQuotaLimited()
 
             if (!needsCloudflareFailover) {
+                val (finalItems, resolvedCorrection) = enrichTypoSearchZeroCloudflare(
+                    cleanQuery = clean,
+                    localHits = localHits,
+                    primaryResult = primaryResult,
+                    secondaryItems = secondaryItems,
+                    enabledAddons = enabledAddons
+                )
                 putSearchCache(
                     stdKey,
-                    CachedSearchEntry(System.currentTimeMillis(), primaryMerged, usedDeepCatalog = false)
+                    CachedSearchEntry(
+                        timestampMs = System.currentTimeMillis(),
+                        items = finalItems,
+                        usedDeepCatalog = false,
+                        correctedQuery = resolvedCorrection
+                    )
                 )
-                primaryMerged
+                finalItems
             } else {
                 val tmdbItems = launchTmdbGlobalSearch(clean, includeAdult).await()
                 val finalItems = deduplicateSearchResults(tmdbItems + primaryMerged)
@@ -406,7 +423,14 @@ open class ProviderRepository(
 
         val (stdKey, deepKey) = searchCacheKeys(clean)
         (getFreshSearchCache(deepKey) ?: getFreshSearchCache(stdKey))?.let { cached ->
-            send(GlobalSearchSnapshot(cached.items, isRefining = false, usedDeepCatalog = cached.usedDeepCatalog))
+            send(
+                GlobalSearchSnapshot(
+                    items = cached.items,
+                    isRefining = false,
+                    usedDeepCatalog = cached.usedDeepCatalog,
+                    correctedQuery = cached.correctedQuery
+                )
+            )
             return@channelFlow
         }
 
@@ -434,7 +458,8 @@ open class ProviderRepository(
                     GlobalSearchSnapshot(
                         items = shared.items,
                         isRefining = false,
-                        usedDeepCatalog = shared.usedDeepCatalog
+                        usedDeepCatalog = shared.usedDeepCatalog,
+                        correctedQuery = shared.correctedQuery
                     )
                 )
                 return@channelFlow
@@ -455,7 +480,8 @@ open class ProviderRepository(
                     GlobalSearchSnapshot(
                         items = shared.items,
                         isRefining = false,
-                        usedDeepCatalog = shared.usedDeepCatalog
+                        usedDeepCatalog = shared.usedDeepCatalog,
+                        correctedQuery = shared.correctedQuery
                     )
                 )
                 return@channelFlow
@@ -479,24 +505,78 @@ open class ProviderRepository(
                 } ?: emptyList()
 
                 val primaryMerged = deduplicateSearchResults(localHits + primaryResult.items + secondaryItems)
-                val needsCloudflareFailover = (!primaryResult.succeeded || primaryResult.items.isEmpty()) &&
-                    !TmdbBridge.isQuotaLimited()
+                val needsCloudflareFailover = !primaryResult.succeeded && !TmdbBridge.isQuotaLimited()
 
                 if (!needsCloudflareFailover) {
-                    val stdEntry = CachedSearchEntry(
-                        timestampMs = System.currentTimeMillis(),
-                        items = primaryMerged,
-                        usedDeepCatalog = false
-                    )
-                    putSearchCache(stdKey, stdEntry)
-                    send(
-                        GlobalSearchSnapshot(
+                    val hasStrongPrimaryMatch = primaryResult.items.any {
+                        com.euthopiar.core.util.FuzzySearchMatcher.matchTier(it.title, clean) >= 2
+                    }
+                    val needsTypoResolution = primaryResult.succeeded &&
+                        clean.length >= 3 &&
+                        (primaryResult.items.isEmpty() || !hasStrongPrimaryMatch)
+
+                    if (!needsTypoResolution) {
+                        val stdEntry = CachedSearchEntry(
+                            timestampMs = System.currentTimeMillis(),
                             items = primaryMerged,
-                            isRefining = false,
-                            usedDeepCatalog = false
+                            usedDeepCatalog = false,
+                            correctedQuery = null
                         )
-                    )
-                    stdEntry
+                        putSearchCache(stdKey, stdEntry)
+                        send(
+                            GlobalSearchSnapshot(
+                                items = primaryMerged,
+                                isRefining = false,
+                                usedDeepCatalog = false,
+                                correctedQuery = null
+                            )
+                        )
+                        stdEntry
+                    } else {
+                        if (primaryMerged.isNotEmpty()) {
+                            send(
+                                GlobalSearchSnapshot(
+                                    items = primaryMerged,
+                                    isRefining = true,
+                                    usedDeepCatalog = false,
+                                    correctedQuery = null
+                                )
+                            )
+                        }
+                        val (correctedItems, resolvedCorrection) = enrichTypoSearchZeroCloudflare(
+                            cleanQuery = clean,
+                            localHits = localHits,
+                            primaryResult = primaryResult,
+                            secondaryItems = secondaryItems,
+                            enabledAddons = enabledAddons,
+                            onIntermediate = { previewItems, hintQuery ->
+                                send(
+                                    GlobalSearchSnapshot(
+                                        items = previewItems,
+                                        isRefining = true,
+                                        usedDeepCatalog = false,
+                                        correctedQuery = hintQuery
+                                    )
+                                )
+                            }
+                        )
+                        val stdEntry = CachedSearchEntry(
+                            timestampMs = System.currentTimeMillis(),
+                            items = correctedItems,
+                            usedDeepCatalog = false,
+                            correctedQuery = resolvedCorrection
+                        )
+                        putSearchCache(stdKey, stdEntry)
+                        send(
+                            GlobalSearchSnapshot(
+                                items = correctedItems,
+                                isRefining = false,
+                                usedDeepCatalog = false,
+                                correctedQuery = resolvedCorrection
+                            )
+                        )
+                        stdEntry
+                    }
                 } else {
                     if (primaryMerged.isNotEmpty()) {
                         send(
@@ -507,19 +587,31 @@ open class ProviderRepository(
                             )
                         )
                     }
-                    val tmdbItems = launchTmdbGlobalSearch(clean, includeAdult).await()
-                    val finalItems = deduplicateSearchResults(tmdbItems + primaryMerged)
+                    var tmdbItems = launchTmdbGlobalSearch(clean, includeAdult).await()
+                    var fallbackCorrection: String? = null
+                    var imdbFallbackItems: List<MediaItem> = emptyList()
+                    if (tmdbItems.isEmpty() && clean.length >= 3) {
+                        val imdbSuggest = ImdbSuggestionClient.suggest(clean, suggestionHttpGet)
+                        imdbFallbackItems = imdbSuggest.items
+                        fallbackCorrection = imdbSuggest.suggestedQuery
+                        if (!fallbackCorrection.isNullOrBlank() && !TmdbBridge.isQuotaLimited()) {
+                            tmdbItems = launchTmdbGlobalSearch(fallbackCorrection, includeAdult).await()
+                        }
+                    }
+                    val finalItems = deduplicateSearchResults(tmdbItems + imdbFallbackItems + primaryMerged)
                     val deepEntry = CachedSearchEntry(
                         timestampMs = System.currentTimeMillis(),
                         items = finalItems,
-                        usedDeepCatalog = true
+                        usedDeepCatalog = true,
+                        correctedQuery = fallbackCorrection
                     )
                     putSearchCache(deepKey, deepEntry)
                     send(
                         GlobalSearchSnapshot(
                             items = finalItems,
                             isRefining = false,
-                            usedDeepCatalog = true
+                            usedDeepCatalog = true,
+                            correctedQuery = fallbackCorrection
                         )
                     )
                     deepEntry
@@ -630,6 +722,51 @@ open class ProviderRepository(
             if (e is CancellationException) throw e
             null
         }
+
+    /**
+     * Resolves misspelled or space-collapsed queries ("breakingbad", "braking bad", "avngers")
+     * with ZERO Cloudflare Worker calls by consulting IMDb's public suggestion CDN and re-querying
+     * the primary Nuvio catalog with the canonical corrected title.
+     */
+    private suspend fun enrichTypoSearchZeroCloudflare(
+        cleanQuery: String,
+        localHits: List<MediaItem>,
+        primaryResult: PrimaryAddonSearchResult,
+        secondaryItems: List<MediaItem>,
+        enabledAddons: List<ManagedAddon>,
+        onIntermediate: (suspend (List<MediaItem>, String?) -> Unit)? = null
+    ): Pair<List<MediaItem>, String?> {
+        val baseMerged = deduplicateSearchResults(localHits + primaryResult.items + secondaryItems)
+        val hasStrongPrimaryMatch = primaryResult.items.any {
+            com.euthopiar.core.util.FuzzySearchMatcher.matchTier(it.title, cleanQuery) >= 2
+        }
+        if (!primaryResult.succeeded || cleanQuery.length < 3 || (primaryResult.items.isNotEmpty() && hasStrongPrimaryMatch)) {
+            return baseMerged to null
+        }
+
+        val imdbSuggestion = ImdbSuggestionClient.suggest(cleanQuery, suggestionHttpGet)
+        if (imdbSuggestion.items.isEmpty() && imdbSuggestion.suggestedQuery.isNullOrBlank()) {
+            return baseMerged to null
+        }
+
+        val suggested = imdbSuggestion.suggestedQuery
+        if (imdbSuggestion.items.isNotEmpty() && onIntermediate != null && !suggested.isNullOrBlank()) {
+            val preview = deduplicateSearchResults(localHits + imdbSuggestion.items + primaryResult.items + secondaryItems)
+            onIntermediate(preview, suggested)
+        }
+
+        val correctedNuvioItems = if (!suggested.isNullOrBlank() && !CatalogMetadataMediator.isPrimaryCircuitOpen()) {
+            CatalogMetadataMediator.searchPrimaryAddon(suggested, enabledAddons, addonHttpGet).items
+        } else {
+            emptyList()
+        }
+
+        val merged = deduplicateSearchResults(
+            localHits + correctedNuvioItems + imdbSuggestion.items + primaryResult.items + secondaryItems
+        )
+        val effectiveCorrection = suggested?.takeIf { merged.isNotEmpty() }
+        return merged to effectiveCorrection
+    }
 
     private fun searchCacheKeys(cleanQuery: String): Pair<String, String> {
         val norm = normalizeSearchTitle(cleanQuery)
@@ -951,12 +1088,6 @@ open class ProviderRepository(
                                 detail = mergeAddonWithEnriched(detail, enriched)
                             }
                         }
-
-                        if (detail.recommendations.isEmpty()) {
-                            detail = detail.copy(
-                                recommendations = CatalogMetadataMediator.buildLocalRelatedItems(detail, limit = 12)
-                            )
-                        }
                     }
                     return@withContext detail
                 }
@@ -1045,12 +1176,7 @@ open class ProviderRepository(
                 val cachedSupp = if (localCacheKey != null) {
                     runCatching { TmdbBridge.loadCachedEnrichedDetails(localCacheKey, isTv) }.getOrNull()
                 } else null
-                var readyDetail = if (cachedSupp != null) mergeAddonWithEnriched(primaryDetail, cachedSupp) else primaryDetail
-                if (readyDetail.recommendations.isEmpty()) {
-                    readyDetail = readyDetail.copy(
-                        recommendations = CatalogMetadataMediator.buildLocalRelatedItems(readyDetail, limit = 12)
-                    )
-                }
+                val readyDetail = if (cachedSupp != null) mergeAddonWithEnriched(primaryDetail, cachedSupp) else primaryDetail
                 return@withContext readyDetail
             }
 
@@ -1087,11 +1213,7 @@ open class ProviderRepository(
                         )
                     }.getOrNull()
                     if (cinemetaDetail != null) {
-                        return@withContext if (cinemetaDetail.recommendations.isEmpty()) {
-                            cinemetaDetail.copy(
-                                recommendations = CatalogMetadataMediator.buildLocalRelatedItems(cinemetaDetail, limit = 12)
-                            )
-                        } else cinemetaDetail
+                        return@withContext cinemetaDetail
                     }
                 }
             }
@@ -1232,7 +1354,8 @@ open class ProviderRepository(
                                             title = epDetail.name.ifBlank { ep.title },
                                             thumbnail = epDetail.stillUrl ?: ep.thumbnail ?: enriched.backdropUrl,
                                             description = epDetail.overview ?: ep.description ?: enriched.synopsis,
-                                            duration = epDetail.duration ?: ep.duration
+                                            duration = epDetail.duration ?: ep.duration,
+                                            rating = ep.rating ?: epDetail.rating
                                         )
                                     } else {
                                         ep
@@ -1255,7 +1378,8 @@ open class ProviderRepository(
                                                     data = "$baseData?season=$sNum&episode=$eNum",
                                                     thumbnail = epDetail.stillUrl ?: enriched.backdropUrl,
                                                     description = epDetail.overview ?: enriched.synopsis,
-                                                    duration = epDetail.duration
+                                                    duration = epDetail.duration,
+                                                    rating = epDetail.rating
                                                 )
                                             )
                                         }
@@ -1361,11 +1485,30 @@ open class ProviderRepository(
         ) {
             return true
         }
-        return detail.episodes.any { ep ->
-            ep.seasonNumber == seasonNumber && (
-                !ep.description.isNullOrBlank() ||
+        val seasonEps = detail.episodes.filter { it.seasonNumber == seasonNumber }
+        if (seasonEps.isEmpty()) return false
+
+        // Episodes delivered by primary/Stremio catalog addons (e.g. Nuvio, Cinemeta) arrive with
+        // their full meta.videos payload already attached. Don't burn a duplicate Cloudflare TMDB
+        // season call just because foreign/upcoming episodes are titled "Episode 1" with no overview.
+        val isAddonDelivered = !detail.provider.isNullOrBlank() &&
+            !detail.provider.equals("tmdb", ignoreCase = true)
+        if (isAddonDelivered && seasonEps.any { ep ->
+                !ep.rating.isNullOrBlank() ||
+                    !ep.duration.isNullOrBlank() ||
+                    !ep.description.isNullOrBlank() ||
+                    (!ep.thumbnail.isNullOrBlank() && ep.thumbnail != detail.backdropUrl) ||
                     (ep.title.isNotBlank() && ep.title != "Episode ${ep.episodeNumber}")
-                )
+            }
+        ) {
+            return true
+        }
+
+        return seasonEps.any { ep ->
+            !ep.description.isNullOrBlank() ||
+                !ep.rating.isNullOrBlank() ||
+                !ep.duration.isNullOrBlank() ||
+                (ep.title.isNotBlank() && ep.title != "Episode ${ep.episodeNumber}")
         }
     }
 
@@ -1412,7 +1555,8 @@ open class ProviderRepository(
                             title = epDetail.name.ifBlank { ep.title },
                             thumbnail = epDetail.stillUrl ?: ep.thumbnail,
                             description = epDetail.overview ?: ep.description,
-                            duration = epDetail.duration ?: ep.duration
+                            duration = epDetail.duration ?: ep.duration,
+                            rating = ep.rating ?: epDetail.rating
                         )
                     } else {
                         ep
@@ -1433,7 +1577,8 @@ open class ProviderRepository(
                         data = "$numericTmdbId:$seasonNumber:$eNum",
                         thumbnail = epDetail.stillUrl ?: detail.backdropUrl,
                         description = epDetail.overview,
-                        duration = epDetail.duration
+                        duration = epDetail.duration,
+                        rating = epDetail.rating
                     )
                 }
             mapped + extra
@@ -1449,7 +1594,8 @@ open class ProviderRepository(
                         data = "$numericTmdbId:$seasonNumber:$eNum",
                         thumbnail = epDetail.stillUrl ?: detail.backdropUrl,
                         description = epDetail.overview,
-                        duration = epDetail.duration
+                        duration = epDetail.duration,
+                        rating = epDetail.rating
                     )
                 }
             detail.episodes + generated
@@ -1679,7 +1825,10 @@ open class ProviderRepository(
                                 sourceType = stream.sourceType,
                                 tags = stream.tags,
                                 language = stream.audioLanguages.firstOrNull(),
-                                isOfficialProvider = stream.isOfficialProvider
+                                isOfficialProvider = stream.isOfficialProvider,
+                                isSequential = stream.isSequential,
+                                audioLanguages = stream.audioLanguages,
+                                isMultiAudio = stream.isMultiAudio
                             )
                             send(StreamEmission.SourceFound(src))
                             for (sub in subTracks) {
@@ -1821,13 +1970,17 @@ open class ProviderRepository(
         enriched: TmdbBridge.EnrichedMetadata
     ): MediaDetail = base.copy(
         cast = if (base.cast.isNotEmpty()) base.cast else enriched.cast,
-        recommendations = if (base.recommendations.isNotEmpty()) base.recommendations else enriched.recommendations,
+        recommendations = base.recommendations,
         trailerUrl = base.trailerUrl ?: enriched.trailerUrl,
+        trailers = if (base.trailers.isNotEmpty()) base.trailers else TmdbMediaExtrasClient.resolveTrailers(
+            base.copy(trailerUrl = base.trailerUrl ?: enriched.trailerUrl)
+        ),
         logoUrl = base.logoUrl ?: enriched.logoUrl,
         genres = if (base.genres.isNotEmpty()) base.genres else enriched.genres,
         directors = if (base.directors.isNotEmpty()) base.directors else enriched.directors,
         contentRating = base.contentRating ?: enriched.contentRating,
-        rottenTomatoesRating = base.rottenTomatoesRating ?: enriched.rottenTomatoesRating
+        rottenTomatoesRating = base.rottenTomatoesRating ?: enriched.rottenTomatoesRating,
+        originalLanguage = base.originalLanguage ?: enriched.originalLanguage
     )
 
     private fun buildEnrichedMediaDetail(
@@ -1852,7 +2005,8 @@ open class ProviderRepository(
                                 data = "$safeTmdbId:$sNum:$eNum",
                                 thumbnail = epDetail.stillUrl,
                                 description = epDetail.overview,
-                                duration = epDetail.duration
+                                duration = epDetail.duration,
+                                rating = epDetail.rating
                             )
                         )
                     }
@@ -1877,7 +2031,7 @@ open class ProviderRepository(
             epList
         } else emptyList()
 
-        val initialDetail = MediaDetail(
+        return MediaDetail(
             id = safeTmdbId,
             title = enriched.title,
             url = mediaItem.url,
@@ -1896,17 +2050,11 @@ open class ProviderRepository(
             logoUrl = enriched.logoUrl,
             imdbId = enriched.imdbId,
             rottenTomatoesRating = enriched.rottenTomatoesRating,
-            recommendations = enriched.recommendations,
+            recommendations = emptyList(),
             trailerUrl = enriched.trailerUrl,
-            directors = enriched.directors
+            directors = enriched.directors,
+            originalLanguage = enriched.originalLanguage
         )
-        return if (initialDetail.recommendations.isEmpty()) {
-            initialDetail.copy(
-                recommendations = CatalogMetadataMediator.buildLocalRelatedItems(initialDetail, limit = 12)
-            )
-        } else {
-            initialDetail
-        }
     }
 
     private fun cleanReleaseTitle(title: String): String {

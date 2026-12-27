@@ -168,10 +168,9 @@ class ContentBridgeTest {
         assertNotNull(byImdbEp)
         assertEquals("Game of Thrones", byImdbEp?.title)
 
-        // Edge case: Cross-type lookup fallback (cached as tv, queried as movie)
+        // Numeric TMDB IDs are isolated per media type (cached as tv:1399 must not leak into movie:1399)
         val crossType = TmdbBridge.getCachedEnrichedDetails("1399", isTv = false)
-        assertNotNull(crossType)
-        assertEquals("Game of Thrones", crossType?.title)
+        assertNull(crossType)
     }
 
     @Test

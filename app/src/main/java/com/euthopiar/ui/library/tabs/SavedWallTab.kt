@@ -610,7 +610,7 @@ private fun StaggeredPosterItem(
                     val e = item.episodeNumber ?: 1
                     append("S$s:E$e")
                     if (item.progress > 0f) {
-                        val pct = (item.progress * 100).toInt()
+                        val pct = (item.progress * 100).toInt().coerceIn(0, 100)
                         append(" · $pct%")
                     }
                 } else {

@@ -777,98 +777,36 @@ private fun SeasonGlassToggle(
     activeSeason: RecommenderSeason,
     onSelect: (RecommenderSeason) -> Unit
 ) {
-    val reduceMotion = LocalReduceMotion.current
-    val density = LocalDensity.current
-    val isSakura = activeSeason == RecommenderSeason.SAKURA
-
-    val slideProgress by animateFloatAsState(
-        targetValue = if (isSakura) 0f else 1f,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringNavbarLiquidSlide,
-        label = "seasonSlide"
-    )
-    val plateTint by animateColorAsState(
-        targetValue = if (isSakura) Color(0xFFF3C6D4).copy(alpha = 0.24f) else Color(0xFFAED4F0).copy(alpha = 0.24f),
-        animationSpec = if (reduceMotion) snap() else tween(220),
-        label = "seasonPlateTint"
-    )
-    val plateRim by animateColorAsState(
-        targetValue = if (isSakura) Color(0xFFFFDCE7).copy(alpha = 0.42f) else Color(0xFFDEF0FF).copy(alpha = 0.42f),
-        animationSpec = if (reduceMotion) snap() else tween(220),
-        label = "seasonPlateRim"
-    )
-
-    val trackShape = RoundedCornerShape(13.dp)
-    val plateShape = RoundedCornerShape(10.dp)
-    val cellSize = 36.dp
-    val cellPx = with(density) { cellSize.toPx() }
-
-    Box(
-        modifier = Modifier
-            .height(42.dp)
-            .width(cellSize * 2 + 6.dp)
-            .recommenderAtmosphericGlass(
-                shape = trackShape,
-                cornerRadius = 13.dp,
-                season = activeSeason,
-                variant = LiquidGlassVariant.DARK_CRYSTAL
+    val sakuraLabel = stringResource(R.string.recommender_season_sakura)
+    val winterLabel = stringResource(R.string.recommender_season_winter)
+    val options = remember(sakuraLabel, winterLabel) {
+        listOf(
+            com.euthopiar.ui.components.EuthopiarSegmentOption(
+                value = RecommenderSeason.SAKURA,
+                label = "",
+                icon = Icons.Outlined.LocalFlorist,
+                activeTint = com.euthopiar.ui.components.EuthopiarSegmentTint.SAKURA,
+                contentDescription = sakuraLabel
+            ),
+            com.euthopiar.ui.components.EuthopiarSegmentOption(
+                value = RecommenderSeason.WINTER,
+                label = "",
+                icon = Icons.Outlined.AcUnit,
+                activeTint = com.euthopiar.ui.components.EuthopiarSegmentTint.WINTER,
+                contentDescription = winterLabel
             )
-            .padding(3.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(cellSize)
-                .graphicsLayer {
-                    translationX = slideProgress * cellPx
-                }
-                .clip(plateShape)
-                .background(plateTint)
-                .border(0.6.dp, plateRim, plateShape)
         )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .size(cellSize)
-                    .clip(plateShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.RadioButton,
-                        onClickLabel = stringResource(R.string.recommender_season_sakura),
-                        onClick = { onSelect(RecommenderSeason.SAKURA) }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.LocalFlorist,
-                    contentDescription = stringResource(R.string.recommender_season_sakura),
-                    tint = if (isSakura) Color(0xFFFFDCE7) else EuthopiarColors.TextWhite45,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(cellSize)
-                    .clip(plateShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.RadioButton,
-                        onClickLabel = stringResource(R.string.recommender_season_winter),
-                        onClick = { onSelect(RecommenderSeason.WINTER) }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.AcUnit,
-                    contentDescription = stringResource(R.string.recommender_season_winter),
-                    tint = if (!isSakura) Color(0xFFDEF0FF) else EuthopiarColors.TextWhite45,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
-        }
     }
+    com.euthopiar.ui.components.EuthopiarSegmentedControl(
+        options = options,
+        selectedValue = activeSeason,
+        onSelect = onSelect,
+        modifier = Modifier.width(104.dp),
+        shape = com.euthopiar.ui.components.EuthopiarSegmentShape.ROUNDED,
+        size = com.euthopiar.ui.components.EuthopiarSegmentSize.COMPACT,
+        equalWidth = true,
+        selectionRole = Role.RadioButton
+    )
 }
 
 // ============================================================================
@@ -2563,7 +2501,15 @@ private fun QuietSwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Switch,
+                onClick = { onCheckedChange(!checked) }
+            )
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -2575,16 +2521,10 @@ private fun QuietSwitchRow(
             Text(text = title, style = AppTypography.labelLarge.copy(fontSize = 14.sp, color = EuthopiarColors.TextWhite96))
             Text(text = subtitle, style = AppTypography.labelSmall.copy(color = EuthopiarColors.TextWhite54))
         }
-        Switch(
+        com.euthopiar.ui.components.EuthopiarSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF0A0B0E),
-                checkedTrackColor = Color.White,
-                uncheckedThumbColor = EuthopiarColors.TextWhite72,
-                uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
-                uncheckedBorderColor = EuthopiarColors.HairlineDivider
-            )
+            onCheckedChange = null,
+            size = com.euthopiar.ui.components.EuthopiarSwitchSize.STANDARD
         )
     }
 }

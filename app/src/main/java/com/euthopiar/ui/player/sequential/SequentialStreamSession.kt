@@ -3,12 +3,14 @@ package com.euthopiar.ui.player.sequential
 import android.content.Context
 import android.os.Build
 import android.os.storage.StorageManager
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -28,6 +30,17 @@ sealed interface BridgeState {
     data class SeekClamped(val maxAvailableTimeUs: Long, val reason: String) : BridgeState
 }
 
+internal class EvictedOffsetException(
+    val offset: Long,
+    val floor: Long
+) : IOException("Requested offset $offset was evicted (floor=$floor)")
+
+internal sealed interface RangeOpenResult {
+    data class Opened(val response: Response, val finalUrl: String) : RangeOpenResult
+    data class Unsupported(val statusCode: Int) : RangeOpenResult
+    data class TransientFailure(val statusCode: Int? = null, val error: Throwable? = null) : RangeOpenResult
+}
+
 @UnstableApi
 class SequentialStreamSession(
     val context: Context,
@@ -39,6 +52,7 @@ class SequentialStreamSession(
     @Volatile var resolvedUrl: String = url
     companion object {
         const val CHUNK_SIZE = 32L * 1024L * 1024L // 32 MB per chunk file
+        private const val MAX_SKIP_ON_200_RESUME_BYTES = 64L * 1024L * 1024L
         private const val TAG = "SequentialStreamSession"
 
         fun calculateDynamicCacheBudget(context: Context): Long {
@@ -108,6 +122,16 @@ class SequentialStreamSession(
     private val _bridgeState = MutableStateFlow<BridgeState>(BridgeState.Idle)
     val bridgeState: StateFlow<BridgeState> = _bridgeState
 
+    fun notifySeekClamped(maxAvailableTimeUs: Long, reason: String) {
+        _bridgeState.value = BridgeState.SeekClamped(maxAvailableTimeUs, reason)
+    }
+
+    fun clearSeekClamped() {
+        if (_bridgeState.value is BridgeState.SeekClamped) {
+            _bridgeState.value = BridgeState.Idle
+        }
+    }
+
     private val chunkFiles = ConcurrentHashMap<Long, File>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -151,6 +175,7 @@ class SequentialStreamSession(
         scope.launch {
             var retryCount = 0
             val maxRetries = 3
+            var retriedOriginalUrl = false
 
             while (isActive && !isClosed) {
                 val targetUrl = SequentialStreamManager.getPinnedUrl(url) ?: url
@@ -161,7 +186,8 @@ class SequentialStreamSession(
                 }
 
                 val currentHwm = highWaterMark
-                if (currentHwm > 0L) {
+                val isRangeRequest = currentHwm > 0L
+                if (isRangeRequest) {
                     requestBuilder.header("Range", "bytes=$currentHwm-")
                 } else if (headers.keys.none { it.equals("Range", ignoreCase = true) }) {
                     requestBuilder.header("Range", "bytes=0-")
@@ -169,13 +195,46 @@ class SequentialStreamSession(
 
                 var activeChunkIndex = -1L
                 var activeRaf: RandomAccessFile? = null
+                var shouldRetryImmediately = false
 
                 try {
                     okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
                         val code = response.code
+                        if (SequentialStreamManager.shouldEvictPinnedUrlForHttpStatus(code, isRangeRequest)) {
+                            SequentialStreamManager.evictPinnedUrl(url)
+                            if (targetUrl != url && !retriedOriginalUrl) {
+                                retriedOriginalUrl = true
+                                shouldRetryImmediately = true
+                                return@use
+                            }
+                        }
+
+                        var bytesToSkip = 0L
                         if (currentHwm > 0L) {
-                            if (code != 206) {
-                                throw IOException("Sequential stream resume failed: expected 206 Partial Content, got $code")
+                            when {
+                                code == 206 -> Unit
+                                code == 416 && totalContentLength in 1L..currentHwm -> {
+                                    lock.withLock {
+                                        isEof = true
+                                        dataArrived.signalAll()
+                                    }
+                                    if (!containerCompletable.isCompleted) {
+                                        containerCompletable.complete(detectedContainer)
+                                    }
+                                    return@launch
+                                }
+                                code == 200 -> {
+                                    acceptsRanges = false
+                                    if (currentHwm <= MAX_SKIP_ON_200_RESUME_BYTES) {
+                                        android.util.Log.w(TAG, "Server returned 200 instead of 206 at hwm=$currentHwm; fast-skipping to resume cleanly")
+                                        bytesToSkip = currentHwm
+                                    } else {
+                                        throw IOException("Sequential stream resume failed: expected 206 Partial Content, got 200 at offset $currentHwm")
+                                    }
+                                }
+                                else -> {
+                                    throw IOException("Sequential stream resume failed: expected 206 Partial Content, got $code")
+                                }
                             }
                         } else {
                             if (!response.isSuccessful && code != 206) {
@@ -185,27 +244,28 @@ class SequentialStreamSession(
 
                         val finalUrl = response.request.url.toString()
                         resolvedUrl = finalUrl
-                        SequentialStreamManager.pinResolvedUrl(url, finalUrl)
+                        if (finalUrl.isNotBlank() && finalUrl != url) {
+                            SequentialStreamManager.pinResolvedUrl(url, finalUrl)
+                        }
 
                         val acceptRangesHeader = response.header("Accept-Ranges")
-                        acceptsRanges = (code == 206 || acceptRangesHeader?.equals("bytes", ignoreCase = true) == true)
+                        if (code == 206 || acceptRangesHeader?.equals("bytes", ignoreCase = true) == true) {
+                            acceptsRanges = true
+                        } else if (acceptRangesHeader?.equals("none", ignoreCase = true) == true) {
+                            acceptsRanges = false
+                        }
 
                         if (currentHwm == 0L) {
                             var cl = response.body?.contentLength() ?: -1L
                             if (cl <= 0L) {
                                 val crHeader = response.header("Content-Range")
                                 if (crHeader != null) {
-                                    val totalStr = crHeader.substringAfterLast('/', "")
-                                    totalStr.toLongOrNull()?.let { cl = it }
+                                    crHeader.substringAfterLast('/', "").toLongOrNull()?.let { cl = it }
                                 }
                             }
                             totalContentLength = cl
                         } else {
-                            val crHeader = response.header("Content-Range")
-                            if (crHeader != null && totalContentLength <= 0L) {
-                                val totalStr = crHeader.substringAfterLast('/', "")
-                                totalStr.toLongOrNull()?.let { totalContentLength = it }
-                            }
+                            updateTotalContentLengthFromContentRange(response.header("Content-Range"))
                         }
 
                         val inputStream = response.body?.byteStream()
@@ -213,7 +273,28 @@ class SequentialStreamSession(
 
                         val netBuffer = ByteArray(256 * 1024) // 256 KB network buffer
                         retryCount = 0 // Reset retries on successful connection
+                        retriedOriginalUrl = false
                         var firstChunkProcessed = (currentHwm > 0L)
+
+                        if (bytesToSkip > 0L) {
+                            var remainingToSkip = bytesToSkip
+                            while (remainingToSkip > 0L && isActive && !isClosed) {
+                                val chunk = min(remainingToSkip, netBuffer.size.toLong()).toInt()
+                                val skipped = inputStream.read(netBuffer, 0, chunk)
+                                if (skipped == -1) {
+                                    lock.withLock {
+                                        isEof = true
+                                        dataArrived.signalAll()
+                                    }
+                                    if (!containerCompletable.isCompleted) {
+                                        containerCompletable.complete(detectedContainer)
+                                    }
+                                    return@launch
+                                }
+                                remainingToSkip -= skipped
+                            }
+                            if (!isActive || isClosed) return@launch
+                        }
 
                         while (isActive && !isClosed) {
                             // Backpressure control: pause high-speed pulling if buffered far ahead
@@ -278,6 +359,9 @@ class SequentialStreamSession(
                             }
                         }
                     }
+                    if (shouldRetryImmediately) {
+                        continue
+                    }
                 } catch (e: IOException) {
                     try { activeRaf?.close() } catch (_: Throwable) {}
                     if (isClosed) return@launch
@@ -312,6 +396,14 @@ class SequentialStreamSession(
         }
     }
 
+    fun clearPendingSeekTarget() {
+        lock.withLock {
+            pendingTargetTimeUs = -1L
+            pendingTargetByteOffset = -1L
+            spaceAvailable.signalAll()
+        }
+    }
+
     /**
      * Blocks until [requestedOffset] is downloaded or until a Cluster covering [pendingTargetTimeUs]
      * is indexed. Returns the aligned byte offset to read from.
@@ -339,6 +431,9 @@ class SequentialStreamSession(
                         val floor = clusterIndex.findFloorCluster(targetTime)
                         if (floor != null) {
                             val resolved = floor.position
+                            if (isOffsetEvicted(resolved)) {
+                                throw EvictedOffsetException(resolved, evictionFloorOffset)
+                            }
                             currentReadOffset = resolved
                             return resolved
                         }
@@ -346,6 +441,9 @@ class SequentialStreamSession(
 
                     // Check byte offset if target offset is within downloaded stream
                     if (targetTime <= 0 && highWaterMark >= requestedOffset && (highWaterMark > 0L || isEof)) {
+                        if (isOffsetEvicted(requestedOffset)) {
+                            throw EvictedOffsetException(requestedOffset, evictionFloorOffset)
+                        }
                         _bridgeState.value = BridgeState.Idle
                         currentReadOffset = requestedOffset
                         return requestedOffset
@@ -400,7 +498,7 @@ class SequentialStreamSession(
         val chunkIdx = position / CHUNK_SIZE
         val chunkOffset = position % CHUNK_SIZE
         val chunkFile = chunkFiles[chunkIdx]
-            ?: throw IOException("Requested offset $position was evicted (floor=$evictionFloorOffset)")
+            ?: throw EvictedOffsetException(position, evictionFloorOffset)
 
         val availableInStream = highWaterMark - position
         val availableInChunk = CHUNK_SIZE - chunkOffset
@@ -434,7 +532,128 @@ class SequentialStreamSession(
     fun isOffsetBuffered(offset: Long): Boolean {
         if (offset < 0L) return false
         val minValidOffset = if (offset < CHUNK_SIZE) 0L else evictionFloorOffset
-        return offset in minValidOffset..highWaterMark
+        return offset in minValidOffset..highWaterMark &&
+            (offset < CHUNK_SIZE || offset >= highWaterMark || chunkFiles.containsKey(offset / CHUNK_SIZE))
+    }
+
+    internal fun isOffsetEvicted(offset: Long): Boolean {
+        if (offset < CHUNK_SIZE) return false
+        return offset < highWaterMark && !chunkFiles.containsKey(offset / CHUNK_SIZE)
+    }
+
+    internal fun updateTotalContentLengthFromContentRange(contentRangeHeader: String?) {
+        if (contentRangeHeader != null && totalContentLength <= 0L) {
+            contentRangeHeader.substringAfterLast('/', "").toLongOrNull()?.let { total ->
+                if (total > 0L) totalContentLength = total
+            }
+        }
+    }
+
+    /**
+     * Opens an HTTP Range response for [targetOffset], using any live pinned redirect URL first.
+     * Evicts stale pins and retries once against the original gateway [url] on HTTP
+     * 403/404/410/416/405/501 or 200-for-Range. Never permanently poisons [acceptsRanges] on a
+     * transient network error or single 416/403/404/410 response.
+     */
+    internal fun openRangeResponse(
+        targetOffset: Long,
+        length: Long = C.LENGTH_UNSET.toLong()
+    ): RangeOpenResult {
+        val initialTarget = SequentialStreamManager.getPinnedUrl(url) ?: url
+        val targets = if (initialTarget != url) listOf(initialTarget, url) else listOf(url)
+        val isRangeRequest = targetOffset > 0L
+        var lastStatus: Int? = null
+        var lastError: Throwable? = null
+
+        for ((attempt, targetUrl) in targets.withIndex()) {
+            val reqBuilder = Request.Builder().url(targetUrl)
+            headers.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+            if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                reqBuilder.header("User-Agent", com.euthopiar.core.network.AppUserAgent.get(context))
+            }
+            val rangeHeader = if (length != C.LENGTH_UNSET.toLong() && length > 0L) {
+                "bytes=$targetOffset-${targetOffset + length - 1}"
+            } else {
+                "bytes=$targetOffset-"
+            }
+            reqBuilder.header("Range", rangeHeader)
+
+            try {
+                val response = okHttpClient.newCall(reqBuilder.build()).execute()
+                val code = response.code
+                lastStatus = code
+
+                if (code == 206 || (code == 200 && targetOffset == 0L)) {
+                    val body = response.body
+                    if (body == null) {
+                        response.close()
+                        return RangeOpenResult.TransientFailure(statusCode = code)
+                    }
+                    val finalUrl = response.request.url.toString()
+                    resolvedUrl = finalUrl
+                    if (finalUrl.isNotBlank() && finalUrl != url) {
+                        SequentialStreamManager.pinResolvedUrl(url, finalUrl)
+                    }
+                    if (code == 206 || response.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true) {
+                        acceptsRanges = true
+                    }
+                    updateTotalContentLengthFromContentRange(response.header("Content-Range"))
+                    if (targetOffset == 0L && totalContentLength <= 0L && body.contentLength() > 0L) {
+                        totalContentLength = body.contentLength()
+                    }
+                    return RangeOpenResult.Opened(response, finalUrl)
+                }
+
+                response.close()
+
+                val shouldEvict = SequentialStreamManager.shouldEvictPinnedUrlForHttpStatus(code, isRangeRequest)
+                if (shouldEvict || code == 405 || code == 501) {
+                    SequentialStreamManager.evictPinnedUrl(url)
+                    if (attempt == 0 && targetUrl != url) {
+                        continue
+                    }
+                }
+
+                return if (code == 405 || code == 501 || (code == 200 && targetOffset > 0L)) {
+                    acceptsRanges = false
+                    RangeOpenResult.Unsupported(code)
+                } else {
+                    RangeOpenResult.TransientFailure(statusCode = code)
+                }
+            } catch (e: Exception) {
+                lastError = e
+                if (attempt == 0 && targetUrl != url) {
+                    SequentialStreamManager.evictPinnedUrl(url)
+                    continue
+                }
+                return RangeOpenResult.TransientFailure(error = e)
+            }
+        }
+
+        return RangeOpenResult.TransientFailure(statusCode = lastStatus, error = lastError)
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun markChunkEvictedForTesting(offset: Long) {
+        val chunkIdx = offset / CHUNK_SIZE
+        chunkFiles.remove(chunkIdx)?.delete()
+        if (offset >= CHUNK_SIZE) {
+            evictionFloorOffset = maxOf(evictionFloorOffset, (chunkIdx + 1) * CHUNK_SIZE)
+        }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun writeTestChunk(offset: Long, data: ByteArray) {
+        val chunkIdx = offset / CHUNK_SIZE
+        val chunkOffset = offset % CHUNK_SIZE
+        val file = getOrCreateChunkFile(chunkIdx)
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.seek(chunkOffset)
+            raf.write(data)
+        }
+        lock.withLock {
+            highWaterMark = maxOf(highWaterMark, offset + data.size)
+        }
     }
 
     private fun getOrCreateChunkFile(chunkIdx: Long): File {

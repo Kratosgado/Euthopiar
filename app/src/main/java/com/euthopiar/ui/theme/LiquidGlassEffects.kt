@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -1031,13 +1032,13 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
     val path = Path().apply { addOutline(outline) }
     val rimStrokePx = 1.05.dp.toPx()
     val innerLipPx = 1.55.dp.toPx()
-    val darkEdgePx = 0.55.dp.toPx()
+    val darkEdgePx = 0.60.dp.toPx()
 
     val domeBrush = Brush.verticalGradient(
         colors = listOf(
             Color.White.copy(
                 alpha = if (isSeparateWindow) {
-                    EuthopiarLiquidGlassTokens.DialogDomeTopAlpha + 0.025f
+                    (EuthopiarLiquidGlassTokens.DialogDomeTopAlpha + 0.01f).coerceAtMost(0.06f)
                 } else {
                     EuthopiarLiquidGlassTokens.DialogDomeTopAlpha
                 }
@@ -1045,7 +1046,7 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
             Color.Transparent
         ),
         startY = 0f,
-        endY = (h * 0.30f).coerceAtLeast(1f)
+        endY = (h * 0.28f).coerceAtLeast(1f)
     )
 
     val innerMeniscusBrush = Brush.verticalGradient(
@@ -1117,7 +1118,7 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
         clipPath(path) {
             drawPath(
                 path = path,
-                color = Color.Black.copy(alpha = 0.24f),
+                color = Color.Black.copy(alpha = 0.11f),
                 style = Stroke(width = rimStrokePx * 2f + darkEdgePx * 2f)
             )
             drawPath(
@@ -1135,18 +1136,22 @@ fun Modifier.liquidGlassDialogEdgeOverlay(
  */
 fun Modifier.liquidGlassSheetTopRim(
     isAmoled: Boolean = false,
-    lightState: LiquidLightState? = null
+    lightState: LiquidLightState? = null,
+    shape: Shape = ShapeSheet
 ): Modifier = drawWithCache {
     val w = size.width
     val h = size.height
     if (w < 2f || h < 2f) {
         return@drawWithCache onDrawWithContent { drawContent() }
     }
-    val strokePx = 1.05.dp.toPx()
-    val domeHeight = h.coerceAtMost(36.dp.toPx())
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val path = Path().apply { addOutline(outline) }
+    val strokePx = 1.0.dp.toPx()
+    val domeHeight = h.coerceAtMost(32.dp.toPx())
+    val rimClipHeight = h.coerceAtMost(34.dp.toPx())
     val domeBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = if (isAmoled) 0.065f else 0.09f),
+            Color.White.copy(alpha = if (isAmoled) 0.045f else 0.06f),
             Color.Transparent
         ),
         startY = 0f,
@@ -1157,18 +1162,28 @@ fun Modifier.liquidGlassSheetTopRim(
         val dirX = (lightState?.direction?.x ?: EuthopiarLiquidGlassTokens.KeyLightDirX).coerceIn(-0.85f, 0.85f)
         val peakFraction = (0.5f + dirX * 0.34f).coerceIn(0.14f, 0.86f)
         val topRimBrush = Brush.horizontalGradient(
-            0.00f to Color(0xFFDCEBFF).copy(alpha = if (isAmoled) 0.20f else 0.28f),
-            peakFraction to Color(0xFFEAF3FF).copy(alpha = if (isAmoled) 0.56f else 0.68f),
-            1.00f to Color(0xFFF3E8FF).copy(alpha = if (isAmoled) 0.18f else 0.26f)
+            0.00f to Color(0xFFDCEBFF).copy(alpha = if (isAmoled) 0.16f else 0.22f),
+            peakFraction to Color(0xFFEAF3FF).copy(alpha = if (isAmoled) 0.44f else 0.56f),
+            1.00f to Color(0xFFF3E8FF).copy(alpha = if (isAmoled) 0.14f else 0.20f)
         )
-        drawRect(brush = domeBrush, size = Size(w, domeHeight))
+        clipPath(path) {
+            drawRect(brush = domeBrush, size = Size(w, domeHeight))
+        }
         drawContent()
-        drawLine(
-            brush = topRimBrush,
-            start = Offset(0f, strokePx * 0.5f),
-            end = Offset(w, strokePx * 0.5f),
-            strokeWidth = strokePx
-        )
+        clipPath(path) {
+            clipRect(
+                left = 0f,
+                top = 0f,
+                right = w,
+                bottom = rimClipHeight
+            ) {
+                drawPath(
+                    path = path,
+                    brush = topRimBrush,
+                    style = Stroke(width = strokePx * 2f)
+                )
+            }
+        }
     }
 }
 

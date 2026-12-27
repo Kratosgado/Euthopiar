@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Pure obsidian base -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:offset="0.0" android:color="#111215" />
+                <item android:offset="0.45" android:color="#060608" />
+                <item android:offset="1.0" android:color="#030304" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft top-left smoked liquid-glass ambient sheen -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="22"
+                android:centerY="18"
+                android:gradientRadius="78">
+                <item android:offset="0.0" android:color="#26FFFFFF" />
+                <item android:offset="0.42" android:color="#0AFFFFFF" />
+                <item android:offset="1.0" android:color="#00000000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Curved diagonal smoked-glass reflection band matching the monochrome Play+E tile -->
+    <path android:pathData="M14,108 C42,84 78,60 108,34 L108,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="92"
+                android:endX="96"
+                android:endY="58">
+                <item android:offset="0.0" android:color="#00FFFFFF" />
+                <item android:offset="0.45" android:color="#0DFFFFFF" />
+                <item android:offset="0.72" android:color="#14FFFFFF" />
+                <item android:offset="1.0" android:color="#03FFFFFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle lower-edge glass depth reflection -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="84"
+                android:centerY="92"
+                android:gradientRadius="56">
+                <item android:offset="0.0" android:color="#14FFFFFF" />
+                <item android:offset="0.55" android:color="#05FFFFFF" />
+                <item android:offset="1.0" android:color="#00000000" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

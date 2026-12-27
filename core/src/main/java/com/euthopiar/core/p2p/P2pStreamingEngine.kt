@@ -87,6 +87,178 @@ private class LoopbackSocketFactory(
     }
 }
 
+internal data class P2pContentRange(
+    val start: Long?,
+    val end: Long?,
+    val total: Long,
+)
+
+internal data class LoopbackDrainResult(
+    val bytesReadTotal: Long,
+    val totalBytes: Long,
+)
+
+private val P2P_CONTENT_RANGE_REGEX =
+    Regex("""bytes\s+(\d+)\s*-\s*(\d+)\s*/\s*(\d+|\*)""", RegexOption.IGNORE_CASE)
+private val P2P_CONTENT_RANGE_UNSATISFIED_REGEX =
+    Regex("""bytes\s+\*/\s*(\d+)""", RegexOption.IGNORE_CASE)
+
+internal fun parseP2pContentRange(headerValue: String?): P2pContentRange? {
+    if (headerValue.isNullOrBlank()) return null
+    P2P_CONTENT_RANGE_REGEX.find(headerValue)?.let { match ->
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        val totalRaw = match.groupValues[3]
+        val total = if (totalRaw == "*") 0L else (totalRaw.toLongOrNull() ?: 0L)
+        return P2pContentRange(start = start, end = end, total = total)
+    }
+    P2P_CONTENT_RANGE_UNSATISFIED_REGEX.find(headerValue)?.let { match ->
+        val total = match.groupValues[1].toLongOrNull() ?: return null
+        return P2pContentRange(start = null, end = null, total = total)
+    }
+    return null
+}
+
+internal suspend fun drainLoopbackStream(
+    client: OkHttpClient,
+    streamUrl: String,
+    initialResponse: okhttp3.Response,
+    existingVerifiedBytes: Long,
+    streamFileSize: Long,
+    onProgress: (bytesDownloaded: Long, totalBytes: Long, percent: Float, speed: String) -> Unit,
+    isCancelled: () -> Boolean,
+    activeCallRef: AtomicReference<okhttp3.Call?> = AtomicReference(null),
+    maxLoopbackRetries: Int = 3,
+    retryDelayBaseMs: Long = 500L,
+): LoopbackDrainResult {
+    val initialIsPartial = initialResponse.code == 206
+    val initialRange = if (initialIsPartial) parseP2pContentRange(initialResponse.header("Content-Range")) else null
+    val initialContentLength = initialResponse.body?.contentLength() ?: -1L
+    var bytesReadTotal = when {
+        initialIsPartial && initialRange?.start != null -> initialRange.start
+        initialIsPartial && existingVerifiedBytes > 0L -> existingVerifiedBytes
+        else -> 0L
+    }
+    var totalBytes = when {
+        initialRange != null && initialRange.total > 0L -> initialRange.total
+        initialIsPartial && initialContentLength > 0L -> bytesReadTotal + initialContentLength
+        initialContentLength > 0L -> initialContentLength
+        streamFileSize > 0L -> streamFileSize
+        else -> 0L
+    }
+
+    var lastProgressUpdateMs = System.currentTimeMillis()
+    var bytesReadSinceLastUpdate = 0L
+    var currentResp: okhttp3.Response? = initialResponse
+    var loopbackRetries = 0
+    var drainComplete = false
+
+    while (!drainComplete && loopbackRetries < maxLoopbackRetries) {
+        var activeResponse: okhttp3.Response? = currentResp
+        currentResp = null
+        val isRetryResponse = activeResponse == null
+        try {
+            if (activeResponse == null) {
+                val retryReqBuilder = Request.Builder()
+                    .url(streamUrl)
+                    .header("User-Agent", "Euthopiar/1.0")
+                if (bytesReadTotal > 0L) {
+                    retryReqBuilder.header("Range", "bytes=$bytesReadTotal-")
+                }
+                val nextCall = client.newCall(retryReqBuilder.build())
+                activeCallRef.set(nextCall)
+                activeResponse = nextCall.execute()
+            }
+
+            val resp = activeResponse
+            if (isRetryResponse) {
+                if (!resp.isSuccessful && resp.code != 206) {
+                    throw java.io.IOException("Loopback retry failed with HTTP ${resp.code}")
+                }
+                val retryContentLength = resp.body?.contentLength() ?: -1L
+                if (resp.code == 206) {
+                    val retryRange = parseP2pContentRange(resp.header("Content-Range"))
+                    if (bytesReadTotal > 0L) {
+                        when (retryRange?.start) {
+                            bytesReadTotal -> Unit
+                            0L -> {
+                                bytesReadTotal = 0L
+                                bytesReadSinceLastUpdate = 0L
+                            }
+                            else -> throw java.io.IOException(
+                                "Invalid loopback Content-Range: ${resp.header("Content-Range") ?: "missing"}"
+                            )
+                        }
+                    } else if (retryRange?.start != null && retryRange.start > 0L) {
+                        throw java.io.IOException(
+                            "Unexpected loopback Content-Range start ${retryRange.start} for offset 0"
+                        )
+                    }
+                    val reportedTotal = when {
+                        retryRange != null && retryRange.total > 0L -> retryRange.total
+                        retryContentLength > 0L -> bytesReadTotal + retryContentLength
+                        else -> 0L
+                    }
+                    if (reportedTotal > 0L && (totalBytes <= 0L || reportedTotal > totalBytes)) {
+                        totalBytes = reportedTotal
+                    }
+                } else {
+                    // Server answered 200 OK (ignored Range) and restarted from byte 0.
+                    bytesReadTotal = 0L
+                    bytesReadSinceLastUpdate = 0L
+                    if (retryContentLength > 0L && (totalBytes <= 0L || retryContentLength > totalBytes)) {
+                        totalBytes = retryContentLength
+                    }
+                }
+            }
+
+            val activeBody = resp.body ?: throw java.io.IOException("Empty loopback body")
+            activeBody.byteStream().use { input ->
+                val buffer = ByteArray(512 * 1024)
+                var read: Int
+                while (input.read(buffer).also { read = it } != -1) {
+                    if (isCancelled()) {
+                        throw CancellationException("Download cancelled")
+                    }
+                    bytesReadTotal += read
+                    bytesReadSinceLastUpdate += read
+
+                    val now = System.currentTimeMillis()
+                    val elapsed = now - lastProgressUpdateMs
+                    if (elapsed >= 500L) {
+                        val speedBytesPerSec = if (elapsed > 0) (bytesReadSinceLastUpdate * 1000L) / elapsed else 0L
+                        val speedStr = formatP2pSpeed(speedBytesPerSec)
+                        val effectiveTotal = totalBytes.takeIf { it > 0L } ?: 0L
+                        val percent = if (effectiveTotal > 0L) {
+                            (bytesReadTotal.toFloat() / effectiveTotal * 100f).coerceIn(0f, 100f)
+                        } else 0f
+                        onProgress(bytesReadTotal, effectiveTotal, percent, speedStr)
+                        lastProgressUpdateMs = now
+                        bytesReadSinceLastUpdate = 0L
+                    }
+                }
+            }
+            if (totalBytes > 0L && bytesReadTotal < totalBytes) {
+                throw java.io.IOException("Loopback stream ended prematurely: $bytesReadTotal/$totalBytes bytes")
+            }
+            drainComplete = true
+        } catch (ioe: java.io.IOException) {
+            if (isCancelled()) throw CancellationException("Download cancelled")
+            loopbackRetries++
+            if (loopbackRetries >= maxLoopbackRetries) {
+                throw ioe
+            }
+            if (retryDelayBaseMs > 0L) {
+                delay(retryDelayBaseMs * loopbackRetries)
+            }
+        } finally {
+            try { activeResponse?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    return LoopbackDrainResult(bytesReadTotal = bytesReadTotal, totalBytes = totalBytes)
+}
+
 fun buildNuvioEngineConfig(
     stateDirectory: File,
     cacheDirectory: File,
@@ -410,83 +582,26 @@ object P2pStreamingEngine {
                 throw java.io.IOException("Direct download failed with HTTP $code")
             }
 
-            val body = resp.body ?: run {
+            if (resp.body == null) {
                 resp.close()
                 throw java.io.IOException("Direct download received empty body")
-            }
-
-            val isPartial = resp.code == 206
-            val contentLength = body.contentLength()
-            val totalBytes = if (isPartial && contentLength > 0) {
-                existingVerifiedBytes + contentLength
-            } else if (contentLength > 0) {
-                contentLength
-            } else {
-                stream.fileSize.takeIf { it > 0 } ?: 0L
             }
 
             // Zero-duplication single-write pipeline:
             // Libtorrent writes verified pieces directly to cacheDir/payload/<canonicalHash>/...
             // OkHttp drains the loopback socket to drive demands and compute real-time download speed.
-            var bytesReadTotal = if (isPartial && existingVerifiedBytes > 0L) existingVerifiedBytes else 0L
-            var lastProgressUpdateMs = System.currentTimeMillis()
-            var bytesReadSinceLastUpdate = 0L
-            var currentResp: okhttp3.Response? = resp
-            var loopbackRetries = 0
-            val maxLoopbackRetries = 3
-            var drainComplete = false
-
-            while (!drainComplete && loopbackRetries < maxLoopbackRetries) {
-                val activeResponse = currentResp ?: run {
-                    val retryReq = Request.Builder()
-                        .url(stream.url)
-                        .header("User-Agent", "Euthopiar/1.0")
-                        .header("Range", "bytes=$bytesReadTotal-")
-                        .build()
-                    val nextCall = client.newCall(retryReq)
-                    activeCallRef.set(nextCall)
-                    nextCall.execute()
-                }
-
-                try {
-                    val activeBody = activeResponse.body ?: throw java.io.IOException("Empty loopback body")
-                    activeBody.byteStream().use { input ->
-                        val buffer = ByteArray(512 * 1024)
-                        var read: Int
-                        while (input.read(buffer).also { read = it } != -1) {
-                            if (isCancelled()) {
-                                throw CancellationException("Download cancelled")
-                            }
-                            bytesReadTotal += read
-                            bytesReadSinceLastUpdate += read
-
-                            val now = System.currentTimeMillis()
-                            val elapsed = now - lastProgressUpdateMs
-                            if (elapsed >= 500L) {
-                                val speedBytesPerSec = if (elapsed > 0) (bytesReadSinceLastUpdate * 1000L) / elapsed else 0L
-                                val speedStr = formatP2pSpeed(speedBytesPerSec)
-                                val percent = if (totalBytes > 0L) {
-                                    (bytesReadTotal.toFloat() / totalBytes * 100f).coerceIn(0f, 100f)
-                                } else 0f
-                                onProgress(bytesReadTotal, totalBytes, percent, speedStr)
-                                lastProgressUpdateMs = now
-                                bytesReadSinceLastUpdate = 0L
-                            }
-                        }
-                    }
-                    drainComplete = true
-                } catch (ioe: java.io.IOException) {
-                    if (isCancelled()) throw CancellationException("Download cancelled")
-                    loopbackRetries++
-                    if (loopbackRetries >= maxLoopbackRetries) {
-                        throw ioe
-                    }
-                    delay(500L * loopbackRetries)
-                } finally {
-                    try { activeResponse.close() } catch (_: Throwable) {}
-                    currentResp = null
-                }
-            }
+            val drainResult = drainLoopbackStream(
+                client = client,
+                streamUrl = stream.url,
+                initialResponse = resp,
+                existingVerifiedBytes = existingVerifiedBytes,
+                streamFileSize = stream.fileSize,
+                onProgress = onProgress,
+                isCancelled = isCancelled,
+                activeCallRef = activeCallRef,
+            )
+            val totalBytes = drainResult.totalBytes
+            val bytesReadTotal = drainResult.bytesReadTotal
 
             onProgress(totalBytes.coerceAtLeast(bytesReadTotal), totalBytes.coerceAtLeast(bytesReadTotal), 100f, "0 KB/s")
 
@@ -509,8 +624,19 @@ object P2pStreamingEngine {
                 filenameHint = request.filename,
             ) ?: throw java.io.IOException("Completed P2P payload file could not be located in cache")
 
+            if (totalBytes > 0L && payloadFile.length() != totalBytes) {
+                throw java.io.IOException(
+                    "P2P download size mismatch: expected $totalBytes bytes, got ${payloadFile.length()}"
+                )
+            }
+
             // 4. Safely relocate to destination (atomic move with stream-copy fallback for SD cards/cross-mounts)
             safeRelocateFile(payloadFile, destinationFile)
+            if (totalBytes > 0L && destinationFile.length() != totalBytes) {
+                throw java.io.IOException(
+                    "P2P relocated file size mismatch: expected $totalBytes bytes, got ${destinationFile.length()}"
+                )
+            }
             downloadCompleted = true
 
             // 5. Clean up entire workDir to purge piece boundary spillover files completely
@@ -582,14 +708,22 @@ object P2pStreamingEngine {
 
         val renamed = source.renameTo(destination)
         if (!renamed) {
-            try {
-                java.nio.file.Files.move(
-                    source.toPath(),
-                    destination.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                )
-            } catch (_: Exception) {
-                // Cross-mount or SD card filesystem boundary fallback (EXDEV)
+            var moved = false
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                try {
+                    java.nio.file.Files.move(
+                        source.toPath(),
+                        destination.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                    )
+                    moved = true
+                } catch (_: LinkageError) {
+                    // Fall back to stream copy on runtimes missing File.toPath().
+                } catch (_: Exception) {
+                    // Cross-mount or SD card filesystem boundary fallback (EXDEV)
+                }
+            }
+            if (!moved) {
                 source.inputStream().buffered(256 * 1024).use { input ->
                     destination.outputStream().buffered(256 * 1024).use { output ->
                         input.copyTo(output)

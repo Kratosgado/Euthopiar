@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WifiOff
 import com.euthopiar.ui.icons.LucideIcons
 import androidx.compose.foundation.shape.CircleShape
@@ -254,6 +255,7 @@ fun PlayerScreen(
     DisposableEffect(viewModel, uiState.isPlaying, uiState.seekIntervalSeconds) {
         PipController.onTogglePlayPause = { viewModel.togglePlayPause() }
         PipController.onSeekRelative = { deltaMs -> viewModel.seekRelative(deltaMs) }
+        PipController.onPipDismissed = { viewModel.onPipDismissed() }
         PipController.seekIntervalMs = uiState.seekIntervalSeconds * 1000L
         PipController.isPlaying = { uiState.isPlaying }
         (activity as? MainActivity)?.updatePipActions(uiState.isPlaying)
@@ -267,7 +269,7 @@ fun PlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 if (!PipController.isInPipMode()) {
-                    viewModel.pause()
+                    viewModel.onAppStoppedWhileVisible()
                 }
             }
         }
@@ -1098,9 +1100,14 @@ fun PlayerScreen(
                 onSearchAudioSources = { viewModel.searchAudioSources() },
                 servers = uiState.availableServers,
                 selectedServer = uiState.selectedServer,
+                preferredAudioLanguage = uiState.preferredAudioLanguageCode,
+                preferredQualityLabel = uiState.preferredQualityLabel,
+                onlyCloudStreamsFound = uiState.onlyCloudStreamsFound,
                 onSelectServer = { server ->
                     viewModel.selectServer(server)
-                    viewModel.closeSidePanel()
+                    if (!server.isCloudStream) {
+                        viewModel.closeSidePanel()
+                    }
                 },
                 onDownloadServer = { server -> viewModel.downloadSource(server) },
                 qualities = uiState.availableQualities,
@@ -1111,6 +1118,9 @@ fun PlayerScreen(
                 videoDecoderMode = uiState.videoDecoderMode,
                 activeVideoDecoderName = uiState.activeVideoDecoderName,
                 onSelectVideoDecoderMode = { mode -> viewModel.setVideoDecoderMode(mode) },
+                audioDecoderMode = uiState.audioDecoderMode,
+                activeAudioDecoderName = uiState.activeAudioDecoderName,
+                onSelectAudioDecoderMode = { mode -> viewModel.setAudioDecoderMode(mode) },
                 onOpenSleepTimer = { viewModel.openSidePanel(PlayerSidePanelType.SLEEP_TIMER) },
                 isPipSupported = isPipSupported,
                 onEnterPip = {
@@ -1173,7 +1183,7 @@ fun PlayerScreen(
             ResumeNoticeSnackbar(
                 resumeNotice = if (isEpisodeOverlayActive) null else uiState.resumeNotice,
                 onStartOver = {
-                    viewModel.seekTo(0L)
+                    viewModel.restartFromBeginning()
                     viewModel.dismissResumeNotice()
                 },
                 modifier = Modifier
@@ -1212,6 +1222,20 @@ fun PlayerScreen(
                     icon = Icons.Outlined.WifiOff,
                     onConfirm = { viewModel.confirmSwitchToRecommendedQuality() },
                     onDismiss = { viewModel.continueAnywayWithConflictQuality() }
+                )
+            }
+
+            // Layer 12.7: Deliberate Cloud Download Stream Confirmation Dialog
+            uiState.pendingCloudStreamWarning?.let { pendingCloud ->
+                VelvetAlertDialog(
+                    onDismissRequest = { viewModel.dismissCloudStreamWarning() },
+                    title = "Cloud download stream",
+                    message = "\"${pendingCloud.serverName}\" is hosted on a download-style server that may not support skipping or seeking. Playback position may not resume reliably here, though your previously saved progress stays protected.",
+                    confirmText = "Play anyway",
+                    dismissText = "Cancel",
+                    icon = Icons.Outlined.WarningAmber,
+                    onConfirm = { viewModel.confirmPlayPendingCloudStream() },
+                    onDismiss = { viewModel.dismissCloudStreamWarning() }
                 )
             }
 
@@ -1332,6 +1356,7 @@ fun PlayerScreen(
                     com.euthopiar.ui.tv.TvCompanionSheet(
                         pendingHandoff = currentHandoffContext,
                         preselectedTv = preselectedTvForSheet,
+                        isOverVideo = true,
                         onHandoffSent = { viewModel.pause() },
                         onDismiss = {
                             preselectedTvForSheet = null

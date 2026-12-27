@@ -142,11 +142,15 @@ fun TvCompanionSheet(
     episodePlaybackMap: Map<Pair<Int, Int>, PlaybackHistoryEntity> = emptyMap(),
     preselectedTv: TvDevice? = null,
     onHandoffSent: (() -> Unit)? = null,
+    isOverVideo: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val snackbarController = LocalSnackbarController.current
 
-    AppBottomSheet(onDismissRequest = onDismiss) {
+    AppBottomSheet(
+        onDismissRequest = onDismiss,
+        isOverVideo = isOverVideo
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

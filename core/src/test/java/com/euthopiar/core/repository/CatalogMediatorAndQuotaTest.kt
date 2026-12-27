@@ -4,6 +4,7 @@ import com.euthopiar.core.addons.AddonHttpResult
 import com.euthopiar.core.addons.CatalogMetadataMediator
 import com.euthopiar.core.model.CatalogRow
 import com.euthopiar.core.model.ContentRegionPreset
+import com.euthopiar.core.model.MediaDetail
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.model.MediaType
 import com.euthopiar.core.registry.PluginRegistry
@@ -438,8 +439,7 @@ class CatalogMediatorAndQuotaTest {
         assertEquals("Timothée Chalamet", numericDetail.cast.first().name)
         assertEquals("Paul Atreides", numericDetail.cast.first().character)
         assertNotNull(numericDetail.cast.first().profileUrl)
-        assertTrue(numericDetail.recommendations.isNotEmpty())
-        assertEquals("157336", numericDetail.recommendations.first().id)
+        assertTrue("Online Nuvio details must not be poisoned by local pool fallback", numericDetail.recommendations.isEmpty())
         assertEquals(0, vaultCalls.get())
         assertTrue(requestedMetaUrls.any { it.endsWith("/meta/movie/tmdb:693134.json") })
 
@@ -448,8 +448,10 @@ class CatalogMediatorAndQuotaTest {
         assertEquals("tt15239678", imdbDetail.imdbId)
         assertEquals("UA", imdbDetail.contentRating)
         assertNotNull(imdbDetail.cast.first().profileUrl)
-        assertEquals("157336", imdbDetail.recommendations.first().id)
+        assertTrue(imdbDetail.recommendations.isEmpty())
         assertEquals(0, vaultCalls.get())
+        val localRelated = CatalogMetadataMediator.buildLocalRelatedItems(numericDetail, limit = 12)
+        assertEquals("157336", localRelated.first().id)
     }
 
     @Test
@@ -591,5 +593,465 @@ class CatalogMediatorAndQuotaTest {
         val missing = repo.resolveLogoUrlZeroCloudflare(mediaId = "9999999", isTv = false)
         assertNull(missing)
         assertEquals(0, vaultCalls.get())
+    }
+
+    @Test
+    fun searchGlobalProgressive_autoCorrectsMisspelledQueryViaImdbAndNuvio_withZeroCloudflareCalls() = runBlocking {
+        val vaultCalls = AtomicInteger(0)
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.host.contains("euthopiar-vault")) {
+                    vaultCalls.incrementAndGet()
+                }
+                jsonResponse(chain, 404, "{}")
+            }
+            .build()
+
+        val nuvioBreakingBadSeries = """
+            {
+              "metas": [
+                {
+                  "id": "tt0903747",
+                  "type": "series",
+                  "name": "Breaking Bad",
+                  "releaseInfo": "2008",
+                  "imdbRating": "9.5",
+                  "poster": "https://image.tmdb.org/t/p/w500/bb.jpg",
+                  "genres": ["Drama", "Crime"]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val imdbSuggestionPayload = """
+            {
+              "d": [
+                {
+                  "id": "tt0903747",
+                  "l": "Breaking Bad",
+                  "qid": "tvSeries",
+                  "y": 2008,
+                  "i": { "imageUrl": "https://m.media-amazon.com/images/M/bb._V1_.jpg" }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val repo = ProviderRepository(PluginRegistry()).apply {
+            clearSearchAndMetaCachesForTesting()
+            metadataClientFactory = { mockClient }
+            addonHttpGet = { url ->
+                when {
+                    url.contains("search=braking", ignoreCase = true) -> AddonHttpResult(200, """{"metas":[]}""")
+                    url.contains("/catalog/series/") && url.contains("Breaking%20Bad", ignoreCase = true) ->
+                        AddonHttpResult(200, nuvioBreakingBadSeries)
+                    else -> AddonHttpResult(200, """{"metas":[]}""")
+                }
+            }
+            suggestionHttpGet = { _ -> AddonHttpResult(200, imdbSuggestionPayload) }
+        }
+
+        val finalSnapshot = repo.searchGlobalProgressive("braking bad").toList().last()
+        assertFalse(finalSnapshot.isRefining)
+        assertFalse(finalSnapshot.usedDeepCatalog)
+        assertEquals("Breaking Bad", finalSnapshot.correctedQuery)
+        assertTrue(finalSnapshot.items.any { it.id == "tt0903747" && it.rating == "9.5" })
+        assertEquals("Typo search must resolve via IMDb + Nuvio with 0 Cloudflare calls", 0, vaultCalls.get())
+    }
+
+    @Test
+    fun nuvioSeriesMeta_extractsSeasonPostersRuntimesAndTmdbLink_andMarksSeasonLoaded() = runBlocking {
+        val vaultCalls = AtomicInteger(0)
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.host.contains("euthopiar-vault")) {
+                    vaultCalls.incrementAndGet()
+                }
+                jsonResponse(chain, 404, "{}")
+            }
+            .build()
+
+        val esrefNuvioPayload = """
+            {
+              "meta": {
+                "id": "tt47723123",
+                "type": "series",
+                "name": "Eshref Tek",
+                "poster": "https://image.tmdb.org/t/p/w500/esref.jpg",
+                "background": "https://image.tmdb.org/t/p/w1280/esref_bg.jpg",
+                "description": "Crime drama.",
+                "links": [
+                  { "name": "TMDB", "category": "source", "url": "https://www.themoviedb.org/tv/337372" }
+                ],
+                "app_extras": {
+                  "seasonPosters": [
+                    "https://image.tmdb.org/t/p/w500/esref_s1.jpg"
+                  ]
+                },
+                "videos": [
+                  {
+                    "id": "tt47723123:1:1",
+                    "title": "Episode 1",
+                    "season": 1,
+                    "episode": 1,
+                    "rating": "9.6",
+                    "runtime": "1h53min",
+                    "thumbnail": "https://image.tmdb.org/t/p/w500/ep1.jpg",
+                    "seasonPoster": "https://image.tmdb.org/t/p/w500/esref_s1.jpg"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val repo = ProviderRepository(PluginRegistry()).apply {
+            clearSearchAndMetaCachesForTesting()
+            metadataClientFactory = { mockClient }
+            addonHttpGet = { url ->
+                if (url.endsWith("/meta/series/tmdb:337372.json")) {
+                    AddonHttpResult(200, esrefNuvioPayload)
+                } else {
+                    AddonHttpResult(404, "")
+                }
+            }
+        }
+
+        val detail = repo.getDetails(mediaId = "337372", type = MediaType.TV_SERIES, providerName = "tmdb")
+        assertEquals("https://image.tmdb.org/t/p/w500/esref_s1.jpg", detail.seasonPosters[1])
+        assertEquals("9.6", detail.episodes.first().rating)
+        assertEquals("1h53min", detail.episodes.first().duration)
+        assertEquals("337372", TmdbBridge.getCachedTmdbIdByImdb("tt47723123"))
+        assertTrue("Addon-delivered episodes with ratings/stills must count as loaded", repo.isSeasonLoaded(detail, 1))
+        assertEquals(0, vaultCalls.get())
+    }
+
+    @Test
+    fun buildLocalRelatedItems_returnsEmptyWhenCandidatesHaveNoGenreOverlapOrEmptyGenres() {
+        CatalogMetadataMediator.registerMediaItems(
+            listOf(
+                MediaItem(
+                    id = "101",
+                    title = "Top Rated RomCom",
+                    url = "tmdb://101",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/romcom.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2024,
+                    rating = "9.4",
+                    genres = listOf("Romance", "Comedy")
+                ),
+                MediaItem(
+                    id = "102",
+                    title = "Genreless Classic",
+                    url = "tmdb://102",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/classic.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2023,
+                    rating = "9.8",
+                    genres = emptyList()
+                )
+            )
+        )
+
+        val horrorDetail = MediaDetail(
+            id = "900",
+            title = "Night Terror",
+            url = "tmdb://900",
+            posterUrl = "https://image.tmdb.org/t/p/w780/horror.jpg",
+            backdropUrl = null,
+            type = MediaType.MOVIE,
+            year = 2024,
+            synopsis = "A haunted house horror.",
+            genres = listOf("Horror", "Thriller")
+        )
+
+        assertTrue(CatalogMetadataMediator.buildLocalRelatedItems(horrorDetail, limit = 12).isEmpty())
+
+        val genrelessDetail = horrorDetail.copy(genres = emptyList())
+        assertTrue(CatalogMetadataMediator.buildLocalRelatedItems(genrelessDetail, limit = 12).isEmpty())
+    }
+
+    @Test
+    fun buildLocalRelatedItems_normalizesSciFiSynonymsAndCompoundGenres() {
+        CatalogMetadataMediator.registerMediaItems(
+            listOf(
+                MediaItem(
+                    id = "201",
+                    title = "Star Voyage",
+                    url = "tmdb://201",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/sv.jpg",
+                    type = MediaType.TV_SERIES,
+                    year = 2023,
+                    rating = "8.1",
+                    genres = listOf("Sci-Fi & Fantasy", "Action & Adventure")
+                ),
+                MediaItem(
+                    id = "202",
+                    title = "City Courtroom",
+                    url = "tmdb://202",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/court.jpg",
+                    type = MediaType.TV_SERIES,
+                    year = 2024,
+                    rating = "9.5",
+                    genres = listOf("Drama", "Crime")
+                )
+            )
+        )
+
+        val detail = MediaDetail(
+            id = "200",
+            title = "Galaxy Bound",
+            url = "tmdb://200",
+            posterUrl = "https://image.tmdb.org/t/p/w780/gb.jpg",
+            backdropUrl = null,
+            type = MediaType.TV_SERIES,
+            year = 2024,
+            synopsis = "Space exploration.",
+            genres = listOf("Science Fiction", "Adventure")
+        )
+
+        val recs = CatalogMetadataMediator.buildLocalRelatedItems(detail, limit = 12)
+        assertEquals(listOf("201"), recs.map { it.id })
+    }
+
+    @Test
+    fun buildLocalRelatedItems_separatesAnimeFromLiveActionTvSeries() {
+        CatalogMetadataMediator.registerMediaItems(
+            listOf(
+                MediaItem(
+                    id = "301",
+                    title = "Shonen Blade",
+                    url = "tmdb://301",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/anime1.jpg",
+                    type = MediaType.ANIME,
+                    year = 2023,
+                    rating = "9.1",
+                    genres = listOf("Animation", "Action", "Drama")
+                ),
+                MediaItem(
+                    id = "302",
+                    title = "Live Action Precinct",
+                    url = "tmdb://302",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/tv1.jpg",
+                    type = MediaType.TV_SERIES,
+                    year = 2024,
+                    rating = "8.7",
+                    genres = listOf("Action", "Drama")
+                )
+            )
+        )
+
+        val liveTv = MediaDetail(
+            id = "300",
+            title = "Wire Unit",
+            url = "tmdb://300",
+            posterUrl = "https://image.tmdb.org/t/p/w780/wire.jpg",
+            backdropUrl = null,
+            type = MediaType.TV_SERIES,
+            year = 2024,
+            synopsis = "Police series.",
+            genres = listOf("Action", "Drama")
+        )
+        assertEquals(listOf("302"), CatalogMetadataMediator.buildLocalRelatedItems(liveTv).map { it.id })
+
+        val animeDetail = MediaDetail(
+            id = "303",
+            title = "Spirit Quest",
+            url = "tmdb://303",
+            posterUrl = "https://image.tmdb.org/t/p/w780/sq.jpg",
+            backdropUrl = null,
+            type = MediaType.ANIME,
+            year = 2024,
+            synopsis = "Anime quest.",
+            genres = listOf("Animation", "Action")
+        )
+        assertEquals(listOf("301"), CatalogMetadataMediator.buildLocalRelatedItems(animeDetail).map { it.id })
+    }
+
+    @Test
+    fun buildLocalRelatedItems_rejectsToneConflictsAndRanksJaccardAboveHighRatedSingleOverlap() {
+        CatalogMetadataMediator.registerMediaItems(
+            listOf(
+                MediaItem(
+                    id = "401",
+                    title = "Puppy Adventure",
+                    url = "tmdb://401",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/puppy.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2024,
+                    rating = "9.3",
+                    genres = listOf("Family", "Drama")
+                ),
+                MediaItem(
+                    id = "402",
+                    title = "Bloated Drama Hit",
+                    url = "tmdb://402",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/bloated.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2024,
+                    rating = "9.8",
+                    genres = listOf("Drama", "Comedy", "Romance", "Music")
+                ),
+                MediaItem(
+                    id = "403",
+                    title = "True Crime Doc",
+                    url = "tmdb://403",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/doc.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2023,
+                    rating = "8.9",
+                    genres = listOf("Documentary", "Horror")
+                ),
+                MediaItem(
+                    id = "404",
+                    title = "Haunted Cabin",
+                    url = "tmdb://404",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/cabin.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2022,
+                    rating = "7.4",
+                    genres = listOf("Horror", "Drama")
+                ),
+                MediaItem(
+                    id = "405",
+                    title = "Midnight Asylum",
+                    url = "tmdb://405",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/asylum.jpg",
+                    type = MediaType.MOVIE,
+                    year = 2023,
+                    rating = "7.1",
+                    genres = listOf("Horror")
+                )
+            )
+        )
+
+        val horrorDetail = MediaDetail(
+            id = "400",
+            title = "Quiet Dread",
+            url = "tmdb://400",
+            posterUrl = "https://image.tmdb.org/t/p/w780/dread.jpg",
+            backdropUrl = null,
+            type = MediaType.MOVIE,
+            year = 2024,
+            synopsis = "Psychological horror drama.",
+            genres = listOf("Horror", "Drama")
+        )
+
+        val recs = CatalogMetadataMediator.buildLocalRelatedItems(horrorDetail, limit = 12)
+        val ids = recs.map { it.id }
+        assertFalse("Family + Drama must not match Horror + Drama on lone Drama", ids.contains("401"))
+        assertFalse("Documentary must not match fiction on overlap < 2", ids.contains("403"))
+        assertEquals("404", ids.first())
+        assertTrue("Focused single-genre Horror match must beat bloated high-rated Drama mismatch", ids.indexOf("405") < ids.indexOf("402"))
+    }
+
+    @Test
+    fun fetchPrimaryAddonMeta_leavesRecommendationsEmptySoCachedTmdbRecommendationsWin() = runBlocking {
+        val vaultCalls = AtomicInteger(0)
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.host.contains("euthopiar-vault")) {
+                    vaultCalls.incrementAndGet()
+                    val body = """
+                        {
+                          "id": 777001,
+                          "name": "Interstellar Echoes",
+                          "first_air_date": "2024-01-01",
+                          "poster_path": "/p.jpg",
+                          "backdrop_path": "/b.jpg",
+                          "overview": "Sci-fi journey.",
+                          "vote_average": 8.4,
+                          "genres": [{"id": 10765, "name": "Sci-Fi & Fantasy"}],
+                          "seasons": [{"season_number": 1, "episode_count": 8, "name": "Season 1"}],
+                          "external_ids": {"imdb_id": "tt7770001"},
+                          "credits": {"cast": [], "crew": []},
+                          "videos": {"results": []},
+                          "images": {"logos": []},
+                          "recommendations": {
+                            "results": [
+                              {
+                                "id": 888001,
+                                "media_type": "tv",
+                                "name": "TMDB Curated Pick",
+                                "poster_path": "/rec.jpg",
+                                "first_air_date": "2023-05-01",
+                                "vote_average": 8.0,
+                                "vote_count": 200,
+                                "genre_ids": [10765]
+                              }
+                            ]
+                          }
+                        }
+                    """.trimIndent()
+                    jsonResponse(chain, 200, body)
+                } else {
+                    jsonResponse(chain, 404, "{}")
+                }
+            }
+            .build()
+
+        // Seed TMDB enriched cache without caching Season 1 so ProviderRepository falls through
+        // to CatalogMetadataMediator.fetchPrimaryAddonMeta + mergeAddonWithEnriched(primaryDetail, cachedSupp).
+        val seeded = TmdbBridge.fetchEnrichedDetails(mockClient, "777001", isTv = true, providerName = "tmdb", apiKey = "")
+        assertNotNull(seeded)
+        assertEquals(listOf("888001"), seeded!!.recommendations.map { it.id })
+        assertEquals(1, vaultCalls.get())
+
+        // Register a local pool item that would have previously poisoned metaCache before mergeAddonWithEnriched
+        CatalogMetadataMediator.registerMediaItems(
+            listOf(
+                MediaItem(
+                    id = "999111",
+                    title = "Local Pool Filler",
+                    url = "tmdb://999111",
+                    posterUrl = "https://image.tmdb.org/t/p/w780/local.jpg",
+                    type = MediaType.TV_SERIES,
+                    year = 2024,
+                    rating = "9.0",
+                    genres = listOf("Sci-Fi & Fantasy")
+                )
+            )
+        )
+
+        val addonPayload = """
+            {
+              "meta": {
+                "id": "tt7770001",
+                "imdb_id": "tt7770001",
+                "type": "series",
+                "name": "Interstellar Echoes",
+                "poster": "https://images.metahub.space/poster/small/tt7770001/img",
+                "background": "https://images.metahub.space/background/medium/tt7770001/img",
+                "description": "Sci-fi journey.",
+                "releaseInfo": "2024",
+                "genres": ["Sci-Fi & Fantasy"],
+                "videos": [
+                  {
+                    "id": "tt7770001:1:1",
+                    "title": "Pilot",
+                    "season": 1,
+                    "episode": 1
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val pureAddonMeta = CatalogMetadataMediator.fetchPrimaryAddonMeta(
+            baseId = "777001",
+            isTv = true,
+            enabledAddons = emptyList(),
+            httpGet = { AddonHttpResult(200, addonPayload) }
+        )
+        assertNotNull(pureAddonMeta)
+        assertTrue("fetchPrimaryAddonMeta must store pure addon metadata with empty recommendations", pureAddonMeta!!.recommendations.isEmpty())
+
+        val repo = ProviderRepository(PluginRegistry()).apply {
+            clearSearchAndMetaCachesForTesting()
+            metadataClientFactory = { mockClient }
+            addonHttpGet = { AddonHttpResult(200, addonPayload) }
+        }
+        val merged = repo.getDetails(mediaId = "777001", type = MediaType.TV_SERIES, providerName = "tmdb")
+        assertTrue("ProviderRepository must not inject unversioned TmdbBridge or local-pool recs onto addon details", merged.recommendations.isEmpty())
+        assertEquals("No extra Cloudflare calls allowed", 1, vaultCalls.get())
     }
 }

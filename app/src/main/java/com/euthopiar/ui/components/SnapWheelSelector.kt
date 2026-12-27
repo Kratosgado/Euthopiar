@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.LocalHapticFeedbackEnabled
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -89,6 +90,7 @@ fun SnapWheelSelector(
     val reduceMotion = LocalReduceMotion.current
     val coroutineScope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
+    val hapticsEnabled = LocalHapticFeedbackEnabled.current
     val view = LocalView.current
 
     val initialIndex = remember { selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)) }
@@ -118,14 +120,16 @@ fun SnapWheelSelector(
     LaunchedEffect(centeredIndex, lazyListState.isScrollInProgress) {
         if (lazyListState.isScrollInProgress && centeredIndex != lastHapticIndex) {
             lastHapticIndex = centeredIndex
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
-                try {
-                    view.performHapticFeedback(android.view.HapticFeedbackConstants.SEGMENT_TICK)
-                } catch (_: Throwable) {
+            if (hapticsEnabled) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    try {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.SEGMENT_TICK)
+                    } catch (_: Throwable) {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                } else {
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
-            } else {
-                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
         }
     }
@@ -331,6 +335,7 @@ fun SnapWheelSelector(
                         Text(
                             text = option,
                             style = TextStyle(
+                                fontFamily = com.euthopiar.ui.theme.AppFontFamily,
                                 fontSize = 20.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White

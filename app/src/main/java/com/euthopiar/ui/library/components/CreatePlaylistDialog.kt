@@ -1,33 +1,17 @@
 package com.euthopiar.ui.library.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -37,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,8 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -61,21 +42,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.euthopiar.data.repository.Playlist
+import com.euthopiar.ui.components.EuthopiarSlideUpSheet
 import com.euthopiar.ui.navigation.LocalNavbarVisible
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarDialogTokens
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.EuthopiarSlideUpTokens
 import com.euthopiar.ui.theme.LocalReduceMotion
-import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeCard
-import com.euthopiar.ui.theme.ShapeSheet
-import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
-import com.euthopiar.ui.theme.euthopiarGlassCard
 import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.tabularNumbers
 import dev.chrisbanes.haze.HazeState
@@ -100,7 +79,6 @@ fun CreatePlaylistDialog(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
     val reduceMotion = LocalReduceMotion.current
-    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -113,42 +91,6 @@ fun CreatePlaylistDialog(
         }
     }
 
-    val sheetProgress = remember { Animatable(if (reduceMotion) 1f else 0f) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var isDismissing by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (reduceMotion) {
-            sheetProgress.snapTo(1f)
-        } else {
-            sheetProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = Motion.DurationSheetEnter, easing = Motion.EaseOutQuint)
-            )
-        }
-    }
-
-    val dismissWithAnim: (onComplete: (() -> Unit)?) -> Unit = { onComplete ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch {
-                if (reduceMotion) {
-                    onComplete?.invoke()
-                    onDismiss()
-                } else {
-                    sheetProgress.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(durationMillis = Motion.DurationSheetExit, easing = Motion.DrawerCurve)
-                    )
-                    onComplete?.invoke()
-                    onDismiss()
-                }
-            }
-        }
-    }
-
-    BackHandler { dismissWithAnim(null) }
-
     LaunchedEffect(Unit) {
         delay(120)
         try { focusRequester.requestFocus() } catch (_: Exception) {}
@@ -160,7 +102,7 @@ fun CreatePlaylistDialog(
         trimmed.isNotEmpty() && existingPlaylists.any { it.title.equals(trimmed, ignoreCase = true) }
     }
 
-    val shakeAmplitudePx = with(density) { 10.dp.toPx() }
+    val shakeAmplitudePx = with(density) { EuthopiarDialogTokens.ErrorShakeAmplitudeDp.toPx() }
 
     fun triggerShake() {
         if (!reduceMotion) {
@@ -173,252 +115,156 @@ fun CreatePlaylistDialog(
                 shakeOffset.snapTo(0f)
                 shakeOffset.animateTo(
                     targetValue = 0f,
-                    animationSpec = keyframes {
-                        durationMillis = 220
-                        0f at 0
-                        -shakeAmplitudePx at 35
-                        shakeAmplitudePx at 75
-                        (-shakeAmplitudePx * 0.65f) at 115
-                        (shakeAmplitudePx * 0.45f) at 155
-                        (-shakeAmplitudePx * 0.2f) at 190
-                        0f at 220
-                    }
+                    animationSpec = EuthopiarDialogTokens.errorShakeSpec(shakeAmplitudePx, reduceMotion = false)
                 )
             }
         }
     }
 
-    val animValue = sheetProgress.value
-    val maxSheetHeight = (configuration.screenHeightDp * 0.85f).dp
-    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
-
-    val scrimAlpha = if (reduceMotion) EuthopiarGlassTokens.ScrimAlpha else (EuthopiarGlassTokens.ScrimAlpha * animValue).coerceIn(0f, EuthopiarGlassTokens.ScrimAlpha)
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .zIndex(100f)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { dismissWithAnim(null) }
-            )
-    ) {
-        // Scrim
-        Box(
+    EuthopiarSlideUpSheet(
+        onDismiss = onDismiss,
+        modifier = modifier,
+        heightRatio = 0.85f,
+        hazeState = hazeState,
+        paneTitleText = "New playlist"
+    ) { sheetScope ->
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-        )
-
-        // Sheet Container: slides up from bottom strictly on GPU layer
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .adaptiveHorizontalSafePadding(includeRailClearance = false)
-                .widthIn(max = Dimens.maxSheetWidth)
                 .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
-                .onGloballyPositioned { coordinates ->
-                    sheetHeightPx = coordinates.size.height.toFloat()
-                }
-                .graphicsLayer {
-                    val slideDistance = if (sheetHeightPx > 0f) sheetHeightPx else with(density) { maxSheetHeight.toPx() }
-                    translationY = (1f - animValue) * slideDistance + dragOffsetY
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { /* prevent click through */ }
-                )
-                .draggable(
-                    state = rememberDraggableState { delta ->
-                        if (delta > 0 || dragOffsetY > 0) {
-                            dragOffsetY = (dragOffsetY + delta).coerceAtLeast(0f)
-                        }
-                    },
-                    orientation = Orientation.Vertical,
-                    onDragStopped = {
-                        if (dragOffsetY > 120f) {
-                            dismissWithAnim(null)
-                        } else {
-                            scope.launch {
-                                Animatable(dragOffsetY).animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = if (reduceMotion) {
-                                        tween(0)
-                                    } else {
-                                        spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        )
-                                    }
-                                ) {
-                                    dragOffsetY = value
-                                }
-                            }
-                        }
-                    }
-                )
-                .euthopiarGlassCard(
-                    shape = ShapeSheet,
-                    hazeState = hazeState
-                )
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = EuthopiarSlideUpTokens.HorizontalPadding)
+                .padding(bottom = EuthopiarSlideUpTokens.BottomContentPadding)
         ) {
-            Column(
+            Text(
+                text = "New playlist",
+                style = AppGlassTypography.sheetTitle
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacing16))
+
+            // Glass Text Field (48dp tall, 16dp radius, 0.5dp hairline border)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = Dimens.spacing20)
-                    .padding(bottom = Dimens.spacing24)
-            ) {
-                // Drag handle: 36 x 4dp
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Dimens.spacing12, bottom = Dimens.spacing12),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = Dimens.dragHandleWidth, height = Dimens.dragHandleHeight)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.28f))
+                    .graphicsLayer { translationX = shakeOffset.value }
+                    .height(Dimens.buttonHeight)
+                    .clip(ShapeCard)
+                    .background(EuthopiarColors.SurfaceSubtle)
+                    .border(
+                        width = EuthopiarGlassTokens.HairlineWidth,
+                        color = if (errorMessage != null) EuthopiarColors.DestructiveText else EuthopiarGlassTokens.HairlineBorder,
+                        shape = ShapeCard
                     )
-                }
-
-                Text(
-                    text = "New playlist",
-                    style = AppGlassTypography.sheetTitle
-                )
-
-                Spacer(modifier = Modifier.height(Dimens.spacing16))
-
-                // Glass Text Field (48dp tall, 16dp radius, 0.5dp hairline border)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { translationX = shakeOffset.value }
-                        .height(Dimens.buttonHeight)
-                        .clip(ShapeCard)
-                        .background(EuthopiarColors.SurfaceSubtle)
-                        .border(
-                            width = EuthopiarGlassTokens.HairlineWidth,
-                            color = if (errorMessage != null) EuthopiarColors.DestructiveText else EuthopiarGlassTokens.HairlineBorder,
-                            shape = ShapeCard
-                        )
-                        .padding(horizontal = Dimens.spacing16),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (title.isEmpty()) {
-                        Text(
-                            text = "Playlist name",
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 14.5.sp,
-                                color = EuthopiarColors.TextWhite42
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    BasicTextField(
-                        value = title,
-                        onValueChange = {
-                            if (it.length <= 40) {
-                                title = it
-                                errorMessage = null
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(
+                    .padding(horizontal = Dimens.spacing16),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (title.isEmpty()) {
+                    Text(
+                        text = "Playlist name",
+                        style = TextStyle(
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Normal,
                             fontSize = 14.5.sp,
-                            color = Color.White
+                            color = EuthopiarColors.TextWhite42
                         ),
-                        cursorBrush = SolidColor(Color.White),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                    )
-                }
-
-                // Inline error message and live tabular character counter
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Dimens.spacing8, start = Dimens.spacing4, end = Dimens.spacing4),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (errorMessage != null) {
-                        Text(
-                            text = errorMessage!!,
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontSize = 12.sp,
-                                color = EuthopiarColors.DestructiveText
-                            ),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
-                    }
-
-                    Spacer(modifier = Modifier.width(Dimens.spacing8))
-
-                    Text(
-                        text = "${title.length}/40",
-                        style = AppGlassTypography.caption.copy(
-                            fontSize = 11.sp,
-                            color = EuthopiarColors.TextWhite45
-                        ).tabularNumbers()
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(Dimens.spacing20))
-
-                // Primary Action Button: 48dp Solid White Pill with press recoil
-                val isButtonActive = trimmed.isNotEmpty() && !isDuplicate
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(Dimens.buttonHeight)
-                        .pressable(
-                            scaleDown = EuthopiarMotionTokens.PressScaleLarge,
-                            role = Role.Button,
-                            onClick = {
-                                if (trimmed.isEmpty()) {
-                                    errorMessage = "Enter a name"
-                                    triggerShake()
-                                } else if (isDuplicate) {
-                                    errorMessage = "You already have a playlist with that name"
-                                    triggerShake()
-                                } else {
-                                    dismissWithAnim {
-                                        onConfirm(trimmed)
-                                    }
-                                }
-                            }
-                        )
-                        .clip(CircleShape)
-                        .background(if (isButtonActive) Color.White else Color.White.copy(alpha = 0.35f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Create playlist",
-                        style = AppGlassTypography.primaryButton,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                BasicTextField(
+                    value = title,
+                    onValueChange = {
+                        if (it.length <= 40) {
+                            title = it
+                            errorMessage = null
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 14.5.sp,
+                        color = Color.White
+                    ),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                )
+            }
+
+            // Inline error message and live tabular character counter
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = Dimens.spacing8, start = Dimens.spacing4, end = Dimens.spacing4),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage!!,
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 12.sp,
+                            color = EuthopiarColors.DestructiveText
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+
+                Spacer(modifier = Modifier.width(Dimens.spacing8))
+
+                Text(
+                    text = "${title.length}/40",
+                    style = AppGlassTypography.caption.copy(
+                        fontSize = 11.sp,
+                        color = EuthopiarColors.TextWhite45
+                    ).tabularNumbers()
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacing20))
+
+            // Primary Action Button: 48dp Solid White Pill with press recoil
+            val isButtonActive = trimmed.isNotEmpty() && !isDuplicate
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(Dimens.buttonHeight)
+                    .pressable(
+                        scaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                        role = Role.Button,
+                        onClick = {
+                            if (trimmed.isEmpty()) {
+                                errorMessage = "Enter a name"
+                                triggerShake()
+                            } else if (isDuplicate) {
+                                errorMessage = "You already have a playlist with that name"
+                                triggerShake()
+                            } else {
+                                sheetScope.dismiss {
+                                    onConfirm(trimmed)
+                                    onDismiss()
+                                }
+                            }
+                        }
+                    )
+                    .clip(CircleShape)
+                    .background(if (isButtonActive) Color.White else Color.White.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Create playlist",
+                    style = AppGlassTypography.primaryButton,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

@@ -93,9 +93,15 @@ import com.euthopiar.ui.theme.liquidButtonIconMotion
 import com.euthopiar.ui.theme.liquidGlassPressable
 import com.euthopiar.ui.theme.rememberLiquidPressState
 import com.euthopiar.ui.theme.rememberWindowDimensions
+import dev.chrisbanes.haze.HazeInputScale
+import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 
 /**
  * Shared Top Header Bar surface implementing Euthopiar's canonical Home Header design tokens:
@@ -110,6 +116,7 @@ fun BoxScope.EuthopiarHeaderBackdrop(
     liquidBackdropController: LiquidBackdropController? = null,
     showArtworkScrim: Boolean = false,
     pixelBannerKey: String? = null,
+    useProgressiveEdgeBlur: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -117,11 +124,14 @@ fun BoxScope.EuthopiarHeaderBackdrop(
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val reduceMotion = LocalReduceMotion.current
     val glassStyle = LocalGlassStyle.current
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val isLiquidGlass = glassStyle == GlassStyle.LIQUID
     val isLowEnd = remember(context) { context.isLowEndHardware() }
     val fallbackColor = EuthopiarHeaderHazeTokens.fallbackColor(isAmoled)
 
     val canUseHeaderLiquidGpu = isLiquidGlass &&
+        !useProgressiveEdgeBlur &&
+        !glassPerfMode &&
         uiBlurEnabled &&
         !isLowEnd &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -132,19 +142,26 @@ fun BoxScope.EuthopiarHeaderBackdrop(
         derivedStateOf { glassFraction().coerceIn(0f, 1f) > EuthopiarHeaderTokens.GlassActivationThreshold }
     }
 
-    if (showArtworkScrim) {
+    if (showArtworkScrim || useProgressiveEdgeBlur) {
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .drawBehind {
                     val currentFraction = glassFraction().coerceIn(0f, 1f)
-                    val topScrimAlpha = (1f - currentFraction).coerceIn(0f, 1f) * EuthopiarHeaderTokens.ArtworkScrimMaxAlpha
+                    val artworkAlpha = if (showArtworkScrim) {
+                        (1f - currentFraction).coerceIn(0f, 1f) * EuthopiarHeaderTokens.ArtworkScrimMaxAlpha
+                    } else {
+                        0f
+                    }
+                    // Retain gentle top contrast scrim when tintless progressive blur is active over bright posters
+                    val progressiveMinAlpha = if (useProgressiveEdgeBlur) currentFraction * 0.62f else 0f
+                    val topScrimAlpha = maxOf(artworkAlpha, progressiveMinAlpha)
                     if (topScrimAlpha > 0.002f) {
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = topScrimAlpha),
-                                EuthopiarHeaderTokens.ArtworkScrimMidStop to Color.Black.copy(
-                                    alpha = topScrimAlpha * EuthopiarHeaderTokens.ArtworkScrimMidAlphaFactor
+                                0.58f to Color.Black.copy(
+                                    alpha = topScrimAlpha * 0.56f
                                 ),
                                 1.0f to Color.Transparent
                             )
@@ -192,11 +209,47 @@ fun BoxScope.EuthopiarHeaderBackdrop(
                         }
                         .clip(RectangleShape)
                         .then(
-                            if (isUsingHaze) {
+                            if (isUsingHaze && useProgressiveEdgeBlur) {
+                                // Tintless progressive scroll-edge blur (avoids API 36 Brush-tint bug)
+                                // feathered softly at the lower boundary with an offscreen DstIn mask.
+                                Modifier
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0.00f to Color.Black,
+                                                0.62f to Color.Black,
+                                                0.78f to Color.Black.copy(alpha = 0.56f),
+                                                0.90f to Color.Black.copy(alpha = 0.18f),
+                                                1.00f to Color.Transparent
+                                            ),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    }
+                                    .hazeEffect(state = hazeState!!) {
+                                        backgroundColor = EuthopiarGlassTokens.backdropBaseColor(isAmoled)
+                                        blurRadius = EuthopiarHeaderHazeTokens.BlurRadius
+                                        tints = emptyList()
+                                        progressive = HazeProgressive.verticalGradient(
+                                            easing = EaseInOut,
+                                            startIntensity = 1f,
+                                            endIntensity = 0f
+                                        )
+                                        inputScale = HazeInputScale.Fixed(
+                                            EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                                        )
+                                        noiseFactor = 0f
+                                        fallbackTint = HazeTint(fallbackColor)
+                                    }
+                            } else if (isUsingHaze) {
                                 Modifier.hazeEffect(state = hazeState!!) {
                                     backgroundColor = EuthopiarGlassTokens.backdropBaseColor(isAmoled)
                                     blurRadius = EuthopiarHeaderHazeTokens.BlurRadius
                                     tints = EuthopiarHeaderHazeTokens.tints(isAmoled)
+                                    inputScale = HazeInputScale.Fixed(
+                                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                                    )
                                     noiseFactor = EuthopiarHeaderHazeTokens.NoiseFactor
                                     fallbackTint = HazeTint(fallbackColor)
                                 }
@@ -212,13 +265,13 @@ fun BoxScope.EuthopiarHeaderBackdrop(
                     topScrimAlpha = 0.56f,
                     bottomScrimAlpha = 0.36f,
                     horizontalLeftScrimAlpha = 0.78f,
-                    showBottomAccentHairline = true,
+                    showBottomAccentHairline = !useProgressiveEdgeBlur,
                     modifier = Modifier
                         .matchParentSize()
-                        .graphicsLayer { alpha = 0.46f }
+                        .graphicsLayer { alpha = if (useProgressiveEdgeBlur) 0.30f else 0.46f }
                 )
             }
-            if (!canUseHeaderLiquidGpu) {
+            if (!canUseHeaderLiquidGpu && !useProgressiveEdgeBlur) {
                 Box(
                     modifier = Modifier
                         .matchParentSize()
@@ -248,6 +301,7 @@ fun EuthopiarStickyHeaderBar(
     liquidBackdropController: LiquidBackdropController? = null,
     showArtworkScrim: Boolean = false,
     pixelBannerKey: String? = null,
+    useProgressiveEdgeBlur: Boolean = com.euthopiar.ui.theme.LocalProgressiveTopBlur.current,
     horizontalBasePadding: Dp? = null,
     includeRailClearance: Boolean = true,
     maxContentWidth: Dp = Dp.Unspecified,
@@ -287,7 +341,8 @@ fun EuthopiarStickyHeaderBar(
             hazeState = hazeState,
             liquidBackdropController = liquidBackdropController,
             showArtworkScrim = showArtworkScrim,
-            pixelBannerKey = pixelBannerKey
+            pixelBannerKey = pixelBannerKey,
+            useProgressiveEdgeBlur = useProgressiveEdgeBlur
         )
 
         Column(
@@ -349,7 +404,6 @@ fun TopHeaderBar(
     val density = LocalDensity.current
     val profileManager = remember { com.euthopiar.data.profile.ProfileManager.getInstance(context) }
     val activeProfile by profileManager.activeProfile.collectAsState()
-    var showProfileSheet by remember { mutableStateOf(false) }
     val isIgnitionActive by AppLaunchCoordinator.isIgnitionActive.collectAsState()
     val isHeaderRevealReady by AppLaunchCoordinator.isHeaderRevealReady.collectAsState()
 
@@ -462,60 +516,8 @@ fun TopHeaderBar(
                         )
                     }
                 }
-
-                val headerEntitlements = com.euthopiar.data.gifts.LocalEntitlements.current
-                val hasCollectorLook = (activeProfile.avatarId.startsWith("gift:") &&
-                    headerEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.AVATAR_PRESET, activeProfile.avatarId)) ||
-                    (activeProfile.equippedPixelBannerKey()?.let { key ->
-                        headerEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, key)
-                    } == true)
-
-                HeaderGlassActionButton(
-                    onClickLabel = "Profile: ${activeProfile.name}",
-                    onClick = { showProfileSheet = true },
-                    floatingOverArtwork = isButtonsFloatingOverArtwork,
-                    hazeState = hazeState,
-                    isAmoled = isAmoled,
-                    reduceMotion = reduceMotion,
-                    innerPadding = Dimens.spacing2
-                ) { pressProgress ->
-                    val innerAvatarSize = EuthopiarHeaderTokens.ActionButtonSize - Dimens.spacing4
-                    com.euthopiar.ui.profile.ProfileAvatarImage(
-                        avatarId = activeProfile.avatarId,
-                        size = innerAvatarSize,
-                        modifier = Modifier
-                            .size(innerAvatarSize)
-                            .aspectRatio(1f)
-                            .liquidButtonIconMotion(
-                                pressProgress = pressProgress,
-                                scaleBoost = 0.05f,
-                                reduceMotion = reduceMotion
-                            ),
-                        borderColor = if (hasCollectorLook) GoldAccent.copy(alpha = 0.72f) else Color.Transparent,
-                        borderWidth = if (hasCollectorLook) 1.25.dp else 0.dp,
-                        contentDescription = "Profile: ${activeProfile.name}"
-                    )
-                }
             }
         }
-    }
-
-    var showProfileManagement by remember { mutableStateOf(false) }
-
-    if (showProfileSheet) {
-        com.euthopiar.ui.profile.QuickProfileSwitcherDialog(
-            onDismissRequest = { showProfileSheet = false },
-            onManageProfilesClick = {
-                showProfileSheet = false
-                showProfileManagement = true
-            }
-        )
-    }
-
-    if (showProfileManagement) {
-        com.euthopiar.ui.profile.ProfileManagementSheet(
-            onDismiss = { showProfileManagement = false }
-        )
     }
 }
 
@@ -538,6 +540,7 @@ fun HeaderGlassActionButton(
     cornerRadius: Dp = EuthopiarHeaderTokens.ActionButtonCornerRadius,
     size: Dp = EuthopiarHeaderTokens.ActionButtonSize,
     innerPadding: Dp = 0.dp,
+    scrollDockFraction: Float? = null,
     content: @Composable BoxScope.(Float) -> Unit
 ) {
     val pressState = rememberLiquidPressState()
@@ -545,11 +548,27 @@ fun HeaderGlassActionButton(
         isPressed = pressState.isPressed,
         enabled = enabled
     )
+    val clampedDock = scrollDockFraction?.coerceIn(0f, 1f)
+    val resolvedElevation = if (clampedDock != null) {
+        EuthopiarHeaderTokens.ActionButtonElevationAlpha +
+            (0.05f - EuthopiarHeaderTokens.ActionButtonElevationAlpha) * clampedDock
+    } else if (floatingOverArtwork) {
+        EuthopiarHeaderTokens.ActionButtonElevationAlpha
+    } else {
+        0.05f
+    }
+    val resolvedCustomFill = clampedDock?.let { frac ->
+        lerp(
+            EuthopiarGlassTokens.appleDarkFillColor(EuthopiarGlassTokens.AppleHazeMaterial.ULTRA_THIN, isAmoled),
+            EuthopiarGlassTokens.appleDarkFillColor(EuthopiarGlassTokens.AppleHazeMaterial.THIN, isAmoled),
+            frac
+        )
+    }
 
     val buttonSurface = Modifier
         .glassElevationShadow(
             cornerRadius = cornerRadius,
-            elevationAlpha = if (floatingOverArtwork) EuthopiarHeaderTokens.ActionButtonElevationAlpha else 0.05f
+            elevationAlpha = resolvedElevation
         )
         .adaptiveGlassSurface(
             shape = shape,
@@ -563,7 +582,8 @@ fun HeaderGlassActionButton(
             pressProgress = pressProgress,
             isAmoled = isAmoled,
             touchPointNormalized = pressState.touchNormalized,
-            pressState = pressState
+            pressState = pressState,
+            customFillColor = resolvedCustomFill
         )
 
     Box(

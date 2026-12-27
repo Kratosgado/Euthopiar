@@ -1,6 +1,7 @@
 package com.euthopiar.data.cache
 
 import android.content.Context
+import android.os.Build
 import coil3.SingletonImageLoader
 import com.euthopiar.core.network.DohDns
 import com.euthopiar.core.p2p.P2pCacheSize
@@ -456,7 +457,7 @@ object AppCacheManager {
         val updatesDir = File(cacheRoot, DIR_UPDATES)
         if (updatesDir.exists() && updatesDir.isDirectory) {
             updatesDir.listFiles()?.forEach { file ->
-                if (file.isFile && !Files.isSymbolicLink(file.toPath()) &&
+                if (file.isFile && checkSymbolicLink(file) == false &&
                     !isExcludedCanonical(file, excludedCanonicalPaths) &&
                     file.lastModified() < staleApkCutoff
                 ) {
@@ -636,7 +637,7 @@ object AppCacheManager {
         val visitedDirs = mutableSetOf<String>()
         fun walk(node: File) {
             try {
-                if (!node.exists() || Files.isSymbolicLink(node.toPath())) return
+                if (!node.exists() || checkSymbolicLink(node) != false) return
                 if (node.isDirectory) {
                     val canonicalPath = node.canonicalPath
                     if (excludedCanonicalPaths.any { canonicalPath.startsWith(it) }) return
@@ -656,7 +657,7 @@ object AppCacheManager {
     private fun pruneEmptyChildDirs(root: File, excludedCanonicalPaths: Set<String>) {
         if (!root.exists() || !root.isDirectory || isExcludedCanonical(root, excludedCanonicalPaths)) return
         root.listFiles()?.forEach { child ->
-            if (child.isDirectory && !Files.isSymbolicLink(child.toPath())) {
+            if (child.isDirectory && checkSymbolicLink(child) == false) {
                 pruneEmptyChildDirs(child, excludedCanonicalPaths)
                 if (!isExcludedCanonical(child, excludedCanonicalPaths) && child.listFiles()?.isEmpty() == true) {
                     child.delete()
@@ -676,6 +677,38 @@ object AppCacheManager {
     }
 
     /**
+     * Checks whether [file] is a symbolic link without crashing on runtimes missing `File.toPath()`.
+     * Returns `null` if the check failed with an unexpected error so callers can fail safely.
+     */
+    internal fun checkSymbolicLink(file: File): Boolean? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                return Api26SymlinkHelper.isSymbolicLink(file)
+            } catch (_: LinkageError) {
+                // Fall back to canonical-parent comparison on runtimes missing File.toPath().
+            } catch (_: Exception) {
+                return null
+            }
+        }
+        return checkSymbolicLinkLegacy(file)
+    }
+
+    internal fun checkSymbolicLinkLegacy(file: File): Boolean? {
+        return try {
+            val parent = file.parentFile ?: return false
+            val canonicalParent = parent.canonicalFile
+            val fileInCanonicalParent = File(canonicalParent, file.name)
+            fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private object Api26SymlinkHelper {
+        fun isSymbolicLink(file: File): Boolean = Files.isSymbolicLink(file.toPath())
+    }
+
+    /**
      * Fast, symlink-safe directory sizing. Validates canonical boundary on directories once
      * rather than running `realpath()` on thousands of individual cached poster files.
      */
@@ -685,7 +718,7 @@ object AppCacheManager {
         excludeCanonical: Set<String>
     ): Long {
         if (dir == null || !dir.exists()) return 0L
-        if (try { Files.isSymbolicLink(dir.toPath()) } catch (_: Exception) { true }) return 0L
+        if (checkSymbolicLink(dir) != false) return 0L
         val canonical = try { dir.canonicalFile } catch (_: Exception) { return 0L }
         val canonicalPath = canonical.absolutePath
         if (!visitedCanonical.add(canonicalPath)) return 0L
@@ -721,7 +754,12 @@ object AppCacheManager {
         val files = dir.listFiles() ?: return true
         for (file in files) {
             try {
-                if (Files.isSymbolicLink(file.toPath())) {
+                val isSymlink = checkSymbolicLink(file)
+                if (isSymlink == null) {
+                    allDeleted = false
+                    continue
+                }
+                if (isSymlink) {
                     file.delete()
                     continue
                 }

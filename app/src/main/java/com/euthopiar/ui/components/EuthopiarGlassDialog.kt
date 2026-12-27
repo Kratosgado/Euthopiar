@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.unit.Constraints
+import com.euthopiar.ui.theme.EuthopiarDialogTokens
+import com.euthopiar.ui.theme.destructiveDialogPill
+import com.euthopiar.ui.theme.dialogContentMorph
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -101,8 +108,10 @@ import kotlinx.coroutines.launch
  * - Body: 13.5sp Normal, 72% white, line height 19sp.
  * - Item row (optional): Bounded between two 0.5dp hairlines (white 10%) with 12dp vertical padding.
  * - Buttons: 48dp height pills (CircleShape), 12dp gap.
- *   - Cancel on the LEFT: Solid white pill, dark text (#0B0B0F), initial D-pad focus.
- *   - Confirm on the RIGHT: Frosted glass pill, 0.5dp hairline, white text. NEVER RED.
+ *   - Cancel on the LEFT: Solid white pill (safe default, initial D-pad focus) when `isDestructive = true`,
+ *     or frosted glass secondary pill when `isDestructive = false`.
+ *   - Confirm on the RIGHT: Solid white primary pill when `isDestructive = false`,
+ *     or muted destructive glass pill when `isDestructive = true`.
  *   - Single-button info mode: Full-width solid white pill when dismissText is null or blank.
  */
 @Composable
@@ -128,7 +137,9 @@ fun EuthopiarGlassDialog(
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val reduceMotion = LocalReduceMotion.current
-    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassStyle = LocalGlassStyle.current
+    val motionSpec = EuthopiarDialogTokens.motionFor(glassStyle)
+    val isLiquidGlass = glassStyle == GlassStyle.LIQUID
     val density = LocalDensity.current
     val isLowEnd = remember(context) { context.isLowEndHardware() }
 
@@ -141,11 +152,7 @@ fun EuthopiarGlassDialog(
         } else {
             dialogProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = if (isLiquidGlass) {
-                    EuthopiarMotionTokens.SpringLiquidDialogEnter
-                } else {
-                    EuthopiarMotionTokens.SpringDialogScale
-                }
+                animationSpec = motionSpec.enterSpring
             )
         }
         try {
@@ -162,7 +169,7 @@ fun EuthopiarGlassDialog(
                 coroutineScope.launch {
                     dialogProgress.animateTo(
                         targetValue = 0f,
-                        animationSpec = tween(durationMillis = Motion.DurationExit, easing = HudExitEasing)
+                        animationSpec = tween(durationMillis = motionSpec.exitDurationMs, easing = EuthopiarDialogTokens.ExitEasing)
                     )
                     action()
                 }
@@ -170,33 +177,15 @@ fun EuthopiarGlassDialog(
         }
     }
 
-    val animValue = dialogProgress.value.coerceIn(0f, 1.05f)
-    val initialScale = if (isLiquidGlass) {
-        EuthopiarMotionTokens.LiquidDialogInitialScale
-    } else {
-        EuthopiarMotionTokens.DialogInitialScale
-    }
-    val cardScale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animValue
-    val cardTranslationY = if (reduceMotion || !isLiquidGlass) 0f else {
-        (1f - animValue).coerceIn(0f, 1f) * with(density) { 12.dp.toPx() }
-    }
-    val cardAlpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f)
-    val targetScrimAlpha = if (isLiquidGlass) {
-        EuthopiarLiquidGlassTokens.DialogScrimAlpha
-    } else {
-        EuthopiarGlassTokens.ScrimAlpha
-    }
-    val scrimColor = if (isLiquidGlass) EuthopiarLiquidGlassTokens.DialogScrimTint else Color.Black
-    val scrimAlpha = if (reduceMotion) targetScrimAlpha else {
-        (targetScrimAlpha * animValue).coerceIn(0f, targetScrimAlpha)
-    }
+    val enterLiftPx = with(density) { motionSpec.enterLiftDp.toPx() }
+    val initialScale = motionSpec.initialScale
 
     val renderModalBody: @Composable (HazeState?) -> Unit = { activeHazeState ->
-        val cardShape = ShapeDialog
-        Box(
+        val cardShape = EuthopiarDialogTokens.ShapeModal
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(scrimColor.copy(alpha = scrimAlpha))
+                .imePadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -204,18 +193,37 @@ fun EuthopiarGlassDialog(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            val windowDims = rememberWindowDimensions()
+            val overlayDepth = if (activeHazeState == null) 0 else LocalOverlayDepth.current
+            val spotlightRadiusPx = with(density) { maxOf(maxWidth, maxHeight).toPx() * 0.65f }
+            val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth) {
+                EuthopiarDialogTokens.spotlightScrimBrush(glassStyle, spotlightRadiusPx, overlayDepth = overlayDepth)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = if (reduceMotion) 1f else dialogProgress.value.coerceIn(0f, 1f)
+                    }
+                    .background(spotlightBrush)
+            )
+            val resolvedMaxHeight = EuthopiarDialogTokens.maxDialogHeight(
+                availableHeight = maxHeight,
+                isCuratedHero = false,
+                imeVisible = false
+            )
             Box(
                 modifier = modifier
                     .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
                     .widthIn(max = Dimens.maxDialogWidth)
                     .fillMaxWidth()
-                    .heightIn(max = windowDims.dialogMaxHeight())
+                    .heightIn(max = resolvedMaxHeight)
                     .graphicsLayer {
-                        scaleX = cardScale
-                        scaleY = cardScale
-                        translationY = cardTranslationY
-                        alpha = cardAlpha
+                        val animValue = dialogProgress.value.coerceIn(0f, 1.05f)
+                        val scale = if (reduceMotion) 1f else initialScale + (1f - initialScale) * animValue
+                        scaleX = scale
+                        scaleY = scale
+                        translationY = if (reduceMotion) 0f else (1f - animValue).coerceIn(0f, 1f) * enterLiftPx
+                        alpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f)
                     }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -223,7 +231,7 @@ fun EuthopiarGlassDialog(
                         onClick = {} // Intercept clicks inside card
                     )
                     .glassElevationShadow(
-                        cornerRadius = EuthopiarGlassTokens.RadiusDialog,
+                        cornerRadius = EuthopiarDialogTokens.RadiusModal,
                         elevationAlpha = if (isLiquidGlass) 0.36f else 0.24f,
                         ambientBlur = 20.dp,
                         ambientDrop = 10.dp
@@ -233,8 +241,10 @@ fun EuthopiarGlassDialog(
                         hazeState = activeHazeState ?: hazeState,
                         isAmoled = isAmoled,
                         blurRadius = EuthopiarGlassTokens.AppleFrostBlurRadius,
-                        useSpecularBrush = true
+                        useSpecularBrush = true,
+                        scrimBacked = true
                     )
+                    .dialogContentMorph(reduceMotion = reduceMotion)
                     .padding(Dimens.spacing24)
             ) {
                 Column(
@@ -316,15 +326,15 @@ fun EuthopiarGlassDialog(
                             confirmPressState.isPressed,
                             enabled = isLiquidGlass
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
-                        ) {
-                            // Safe Solid White Cancel Pill on the LEFT (initial D-pad focus)
+                        val cancelPressProgress = animateLiquidPressProgress(
+                            cancelPressState.isPressed,
+                            enabled = isLiquidGlass && !isDestructive
+                        )
+                        val cancelBtn: @Composable (Modifier) -> Unit = { btnMod ->
                             val cancelPressModifier = if (isLiquidGlass) {
                                 Modifier.liquidGlassPressable(
                                     pressState = cancelPressState,
-                                    swellScale = 1.03f,
+                                    swellScale = motionSpec.modalButtonSwellScale,
                                     onClickLabel = dismissText,
                                     onClick = { dismissWithAnim(onDismiss) }
                                 )
@@ -340,13 +350,9 @@ fun EuthopiarGlassDialog(
                                     }
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(Dimens.buttonHeight)
-                                    .focusRequester(cancelFocusRequester)
-                                    .clip(ShapeFull)
-                                    .background(if (isLiquidGlass) Color.White.copy(alpha = 0.95f) else Color.White)
+                            val cancelSurface = if (isDestructive) {
+                                Modifier
+                                    .background(EuthopiarDialogTokens.primaryButtonBg(glassStyle))
                                     .then(
                                         if (isLiquidGlass) {
                                             Modifier.border(
@@ -356,10 +362,31 @@ fun EuthopiarGlassDialog(
                                                 ),
                                                 ShapeFull
                                             )
-                                        } else {
-                                            Modifier
-                                        }
+                                        } else Modifier
                                     )
+                            } else {
+                                if (isLiquidGlass) {
+                                    Modifier
+                                        .background(EuthopiarDialogTokens.secondaryButtonBg(glassStyle))
+                                        .liquidGlassButtonEdgeOverlay(
+                                            shape = ShapeFull,
+                                            isAmoled = isAmoled,
+                                            pressProgress = cancelPressProgress,
+                                            touchNormalized = cancelPressState.touchNormalized,
+                                            lightState = lightState
+                                        )
+                                } else {
+                                    Modifier
+                                        .background(EuthopiarDialogTokens.secondaryButtonBg(glassStyle))
+                                        .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeFull)
+                                }
+                            }
+                            Box(
+                                modifier = btnMod
+                                    .height(EuthopiarDialogTokens.ButtonHeight)
+                                    .focusRequester(cancelFocusRequester)
+                                    .clip(ShapeFull)
+                                    .then(cancelSurface)
                                     .then(cancelPressModifier)
                                     .tvFocusable(shape = ShapeFull, focusedScale = 1.02f)
                                     .padding(horizontal = Dimens.spacing12),
@@ -367,18 +394,20 @@ fun EuthopiarGlassDialog(
                             ) {
                                 Text(
                                     text = dismissText!!,
-                                    style = AppGlassTypography.primaryButton,
+                                    style = if (isDestructive) AppGlassTypography.primaryButton else AppGlassTypography.secondaryButton,
+                                    color = if (isDestructive) EuthopiarDialogTokens.PrimaryButtonFg else EuthopiarDialogTokens.SecondaryButtonFg,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
 
-                            // Frosted / Liquid Crystal Action Pill on the RIGHT (strictly NEVER red)
+                        val confirmBtn: @Composable (Modifier) -> Unit = { btnMod ->
                             val confirmPressModifier = if (isLiquidGlass) {
                                 Modifier.liquidGlassPressable(
                                     pressState = confirmPressState,
-                                    swellScale = 1.03f,
+                                    swellScale = motionSpec.modalButtonSwellScale,
                                     onClickLabel = confirmText,
                                     onClick = { dismissWithAnim(onConfirm) }
                                 )
@@ -394,29 +423,26 @@ fun EuthopiarGlassDialog(
                                     }
                                 )
                             }
-                            val confirmSurfaceModifier = if (isLiquidGlass) {
-                                Modifier
-                                    .background(Color.White.copy(alpha = 0.11f))
-                                    .liquidGlassButtonEdgeOverlay(
-                                        shape = ShapeFull,
-                                        isAmoled = isAmoled,
-                                        pressProgress = confirmPressProgress,
-                                        touchNormalized = confirmPressState.touchNormalized,
-                                        lightState = lightState
-                                    )
+                            val confirmSurfaceModifier = if (isDestructive) {
+                                Modifier.destructiveDialogPill(ShapeFull)
                             } else {
                                 Modifier
-                                    .background(EuthopiarColors.SurfaceSubtle)
-                                    .border(
-                                        Dimens.HairlineWidth,
-                                        EuthopiarColors.HairlineBorder,
-                                        ShapeFull
+                                    .background(EuthopiarDialogTokens.primaryButtonBg(glassStyle))
+                                    .then(
+                                        if (isLiquidGlass) {
+                                            Modifier.border(
+                                                0.5.dp,
+                                                Brush.verticalGradient(
+                                                    listOf(Color.White, Color.White.copy(alpha = 0.72f))
+                                                ),
+                                                ShapeFull
+                                            )
+                                        } else Modifier
                                     )
                             }
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(Dimens.buttonHeight)
+                                modifier = btnMod
+                                    .height(EuthopiarDialogTokens.ButtonHeight)
                                     .clip(ShapeFull)
                                     .then(confirmSurfaceModifier)
                                     .then(confirmPressModifier)
@@ -426,13 +452,54 @@ fun EuthopiarGlassDialog(
                             ) {
                                 Text(
                                     text = confirmText,
-                                    style = AppGlassTypography.secondaryButton,
-                                    color = EuthopiarColors.TextWhite96,
+                                    style = if (isDestructive) AppGlassTypography.secondaryButton else AppGlassTypography.primaryButton,
+                                    color = if (isDestructive) EuthopiarDialogTokens.DestructiveTextColor else EuthopiarDialogTokens.PrimaryButtonFg,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                        }
+
+                        // Auto-stack full-width when translated/large-font labels won't fit comfortably side-by-side.
+                        SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
+                            val gapPx = EuthopiarDialogTokens.ButtonGap.roundToPx()
+                            val stackGapPx = EuthopiarDialogTokens.StackedButtonGap.roundToPx()
+                            val maxW = constraints.maxWidth
+                            val halfW = ((maxW - gapPx) / 2).coerceAtLeast(0)
+                            val padPx = Dimens.spacing12.roundToPx() * 2
+
+                            val cancelProbe = subcompose("cancelProbe") {
+                                Text(dismissText!!, style = if (isDestructive) AppGlassTypography.primaryButton else AppGlassTypography.secondaryButton, maxLines = 1, softWrap = false)
+                            }.first().measure(Constraints())
+                            val confirmProbe = subcompose("confirmProbe") {
+                                Text(confirmText, style = if (isDestructive) AppGlassTypography.secondaryButton else AppGlassTypography.primaryButton, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                            }.first().measure(Constraints())
+
+                            val shouldStack = maxOf(cancelProbe.width, confirmProbe.width) + padPx > halfW
+                            if (!shouldStack) {
+                                val rowConstraints = Constraints.fixedWidth(halfW)
+                                val cancelPlace = subcompose("cancelRow") { cancelBtn(Modifier) }.first().measure(rowConstraints)
+                                val confirmPlace = subcompose("confirmRow") { confirmBtn(Modifier) }.first().measure(rowConstraints)
+                                val h = maxOf(cancelPlace.height, confirmPlace.height)
+                                layout(maxW, h) {
+                                    cancelPlace.placeRelative(0, 0)
+                                    confirmPlace.placeRelative(halfW + gapPx, 0)
+                                }
+                            } else {
+                                val fullConstraints = Constraints.fixedWidth(maxW)
+                                val topPlace = subcompose("topBtn") {
+                                    if (isDestructive) cancelBtn(Modifier.fillMaxWidth()) else confirmBtn(Modifier.fillMaxWidth())
+                                }.first().measure(fullConstraints)
+                                val botPlace = subcompose("botBtn") {
+                                    if (isDestructive) confirmBtn(Modifier.fillMaxWidth()) else cancelBtn(Modifier.fillMaxWidth())
+                                }.first().measure(fullConstraints)
+                                val h = topPlace.height + stackGapPx + botPlace.height
+                                layout(maxW, h) {
+                                    topPlace.placeRelative(0, 0)
+                                    botPlace.placeRelative(0, topPlace.height + stackGapPx)
+                                }
                             }
                         }
                     } else {

@@ -60,7 +60,8 @@ fun DownloadSourceRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    fallbackEstimate: String = "2.00 GB"
+    fallbackEstimate: String = "2.00 GB",
+    matchedBadges: List<com.euthopiar.core.streams.MatchedStreamBadge> = emptyList(),
 ) {
     val reduceMotion = isReduceMotion()
     val isDirect = !stream.isTorrentStream
@@ -187,7 +188,14 @@ fun DownloadSourceRow(
                 )
             }
 
-            if (metadataPills.isNotEmpty()) {
+            if (matchedBadges.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(Dimens.spacing4))
+                com.euthopiar.ui.badges.MatchedStreamBadgesFlow(
+                    badges = matchedBadges,
+                    badgeHeight = 17.dp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else if (metadataPills.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(Dimens.spacing4))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4),
@@ -222,14 +230,17 @@ fun DownloadSourceRow(
                     )
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                val torrentMetaLabel = if (sourceLabel.isNotBlank()) "seeds · $sourceLabel" else "seeds"
                 Text(
-                    text = "seeds",
+                    text = torrentMetaLabel,
                     style = TextStyle(
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 11.sp,
                         color = DownloadTokens.textMuted
-                    )
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             } else {
                 Text(

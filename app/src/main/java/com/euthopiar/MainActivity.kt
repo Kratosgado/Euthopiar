@@ -167,8 +167,25 @@ class MainActivity : ComponentActivity() {
             try {
                 com.euthopiar.data.sync.MediaSyncManager.getInstance(applicationContext).syncAll()
             } catch (_: Exception) {}
+            try {
+            } catch (_: Exception) {}
         }
         setContent {
+            val preferencesRepository = remember { PreferencesRepository.getInstance(applicationContext) }
+            val preferredRefreshRateHz by preferencesRepository.preferredRefreshRateHz.collectAsState(initial = -1)
+            val baseConfigForDisplay = LocalConfiguration.current
+            androidx.compose.runtime.LaunchedEffect(
+                preferredRefreshRateHz,
+                baseConfigForDisplay.screenWidthDp,
+                baseConfigForDisplay.screenHeightDp
+            ) {
+                if (preferredRefreshRateHz >= 0) {
+                    com.euthopiar.ui.util.DisplayRefreshRates.applyRefreshRate(
+                        activity = this@MainActivity,
+                        targetHz = preferredRefreshRateHz
+                    )
+                }
+            }
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
                     appLanguageTag = "en",
@@ -253,6 +270,8 @@ class MainActivity : ComponentActivity() {
         PipController.setInPipMode(isInPictureInPictureMode)
         if (isInPictureInPictureMode) {
             updatePipActions(PipController.isPlaying())
+        } else if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            PipController.onPipDismissed?.invoke()
         }
     }
 

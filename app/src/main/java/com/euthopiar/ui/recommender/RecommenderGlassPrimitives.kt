@@ -279,97 +279,29 @@ fun <T> RecommenderSegmentedGlassBar(
     optionLabel: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    height: Dp = 40.dp,
-    trackCornerRadius: Dp = 13.dp,
+    @Suppress("UNUSED_PARAMETER") height: Dp = 40.dp,
+    @Suppress("UNUSED_PARAMETER") trackCornerRadius: Dp = 13.dp,
     @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null
 ) {
     if (options.isEmpty()) return
-    val reduceMotion = LocalReduceMotion.current
-    val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val selectedIdx = options.indexOf(selected).coerceAtLeast(0)
-
-    val animatedIndex by animateFloatAsState(
-        targetValue = selectedIdx.toFloat(),
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringNavbarLiquidSlide,
-        label = "segmentedSlideIndex"
-    )
-
-    val trackShape = RoundedCornerShape(trackCornerRadius)
-    val innerRadius = (trackCornerRadius - 3.dp).coerceAtLeast(8.dp)
-    val plateShape = RoundedCornerShape(innerRadius)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .recommenderAtmosphericGlass(
-                shape = trackShape,
-                cornerRadius = trackCornerRadius,
-                variant = LiquidGlassVariant.DARK_CRYSTAL
+    val mapped = remember(options) {
+        options.map { opt ->
+            com.euthopiar.ui.components.EuthopiarSegmentOption(
+                value = opt,
+                label = optionLabel(opt)
             )
-            .padding(3.dp)
-    ) {
-        val segmentWidth = maxWidth / options.size.toFloat()
-        val segmentWidthPx = with(density) { segmentWidth.toPx() }
-
-        // Sliding luminous glass selection plate
-        Box(
-            modifier = Modifier
-                .width(segmentWidth)
-                .fillMaxHeight()
-                .graphicsLayer {
-                    translationX = animatedIndex * segmentWidthPx
-                }
-                .clip(plateShape)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.94f),
-                        1.0f to Color(0xFFE7EAF0).copy(alpha = 0.88f)
-                    )
-                )
-                .border(0.6.dp, Color.White.copy(alpha = 0.95f), plateShape)
-        )
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            options.forEachIndexed { idx, opt ->
-                val active = idx == selectedIdx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(plateShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.RadioButton,
-                            onClickLabel = optionLabel(opt),
-                            onClick = {
-                                if (!active) {
-                                    try {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    } catch (_: Exception) {}
-                                    onSelect(opt)
-                                }
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = optionLabel(opt),
-                        style = AppTypography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (active) Color(0xFF0A0B0E) else EuthopiarColors.TextWhite72
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-            }
         }
     }
+    com.euthopiar.ui.components.EuthopiarSegmentedControl(
+        options = mapped,
+        selectedValue = selected,
+        onSelect = onSelect,
+        modifier = modifier,
+        shape = com.euthopiar.ui.components.EuthopiarSegmentShape.ROUNDED,
+        size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+        equalWidth = true,
+        selectionRole = Role.RadioButton
+    )
 }
 
 /**

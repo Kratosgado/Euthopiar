@@ -32,6 +32,12 @@ object GeminiModelCatalog {
         "veo",
         "tts",
         "audio",
+        "transcribe",
+        "stt",
+        "speech",
+        "whisper",
+        "diariz",
+        "translate",
         "live",
         "robotics",
         "computer-use",
@@ -45,6 +51,11 @@ object GeminiModelCatalog {
         "image-generation",
         "-image"
     )
+
+    fun isAllowedRecommendationModelId(modelId: String): Boolean {
+        val lower = modelId.removePrefix("models/").trim().lowercase(Locale.US)
+        return lower.startsWith("gemini-") && EXCLUDED_KEYWORDS.none { lower.contains(it) }
+    }
 
     data class RawApiModel(
         val rawName: String,
@@ -92,8 +103,7 @@ object GeminiModelCatalog {
             val id = raw.rawName.removePrefix("models/").trim()
             val lower = id.lowercase(Locale.US)
 
-            if (!lower.startsWith("gemini-")) return@mapNotNull null
-            if (EXCLUDED_KEYWORDS.any { lower.contains(it) }) return@mapNotNull null
+            if (!isAllowedRecommendationModelId(id)) return@mapNotNull null
 
             // Only drop pinned `-001` / `-002` / dated `-05-20` snapshots if the cleaner unpinned base ID also exists!
             val unpinned = lower

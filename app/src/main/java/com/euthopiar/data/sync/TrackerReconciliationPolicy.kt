@@ -31,7 +31,11 @@ object TrackerReconciliationPolicy {
     ): WatchlistPullAction {
         if (local == null) return WatchlistPullAction.INSERT_LOCAL
         if (local.isDeleted) {
-            return if (remoteAddedAtMs != null && remoteAddedAtMs > local.clientUpdatedAtMs + CLOCK_SKEW_GUARD_MS) {
+            if (remoteAddedAtMs == null) {
+                // Unknown remote timestamp: never delete remote data blindly.
+                return WatchlistPullAction.KEEP_LOCAL
+            }
+            return if (remoteAddedAtMs > local.clientUpdatedAtMs + CLOCK_SKEW_GUARD_MS) {
                 WatchlistPullAction.RESURRECT_REMOTE_NEWER
             } else {
                 WatchlistPullAction.SKIP_LOCAL_TOMBSTONE_AND_REMOVE_REMOTE
@@ -53,7 +57,7 @@ object TrackerReconciliationPolicy {
         val deletedRows = localRowsForMedia.filter { it.isDeleted }
         if (deletedRows.isNotEmpty()) {
             val maxDeletedTs = deletedRows.maxOf { maxOf(it.clientUpdatedAtMs, it.lastWatchedTimestamp) }
-            if (remoteEventTsMs == null || maxDeletedTs >= remoteEventTsMs) {
+            if (remoteEventTsMs == null || maxDeletedTs + CLOCK_SKEW_GUARD_MS >= remoteEventTsMs) {
                 return PlaybackPullAction.SKIP_LOCAL_DELETED_OR_DISMISSED
             }
         }
@@ -66,7 +70,7 @@ object TrackerReconciliationPolicy {
             val dismissedRows = activeRows.filter { it.isDismissedFromContinueWatching }
             if (dismissedRows.isNotEmpty()) {
                 val maxDismissedTs = dismissedRows.maxOf { maxOf(it.clientUpdatedAtMs, it.lastWatchedTimestamp) }
-                if (remoteEventTsMs == null || maxDismissedTs >= remoteEventTsMs) {
+                if (remoteEventTsMs == null || maxDismissedTs + CLOCK_SKEW_GUARD_MS >= remoteEventTsMs) {
                     return PlaybackPullAction.SKIP_LOCAL_DELETED_OR_DISMISSED
                 }
             }
@@ -83,6 +87,27 @@ object TrackerReconciliationPolicy {
 
         return PlaybackPullAction.APPLY_REMOTE
     }
+
+    fun hasNewerOrLaterEpisodeLocally(
+        localRowsForShow: List<PlaybackHistoryEntity>,
+        remoteSeason: Int,
+        remoteEpisode: Int,
+        remoteEventTsMs: Long?
+    ): Boolean {
+        val remoteTs = remoteEventTsMs ?: 0L
+        return localRowsForShow.any { row ->
+            if (row.isDeleted) return@any false
+            val rs = row.seasonNumber ?: 0
+            val re = row.episodeNumber ?: 0
+            val isLaterEpisode = rs > remoteSeason || (rs == remoteSeason && re > remoteEpisode)
+            isLaterEpisode && row.lastWatchedTimestamp >= remoteTs
+        }
+    }
+
+    fun preserveClientTimestamp(
+        existingClientUpdatedAtMs: Long,
+        remoteWatchedEpochMs: Long
+    ): Long = maxOf(existingClientUpdatedAtMs, remoteWatchedEpochMs)
 
     fun shouldSyncTrackersForProfile(profileType: ProfileType?): Boolean =
         profileType != ProfileType.KIDS && profileType != ProfileType.GUEST

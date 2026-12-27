@@ -6,6 +6,9 @@
 -keep class com.quickjs.** { *; }
 -keep class app.cash.quickjs.** { *; }
 
+# Keep Media3 FFmpeg audio extension renderer constructor & class name for reflection and ordering checks
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+
 # Kotlinx Serialization (@Serializable models across app & core)
 -keepattributes RuntimeVisibleAnnotations, AnnotationDefault
 -keepclassmembers class kotlinx.serialization.json.** {
@@ -35,6 +38,9 @@
 
 # Keep official open-core vault bridge loaded via reflection
 -keep class com.euthopiar.official.** { *; }
+
+# Keep crash reporting & feedback telemetry DTOs intact under R8 minification
+-keep class com.euthopiar.core.telemetry.** { *; }
 
 # Suppress benign OkHttp / Conscrypt /BouncyCastle / JSR-305 warnings
 -dontwarn org.conscrypt.**

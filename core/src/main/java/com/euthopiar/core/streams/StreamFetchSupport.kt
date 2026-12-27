@@ -115,7 +115,7 @@ fun PluginRuntimeResult.toStreamItem(
     val (detectedStreamType, detectedContainer) = if (isTorrent) {
         Pair("torrent", StreamContainer.P2P)
     } else {
-        StreamParser.detectContainer(cleanStreamUrl, rawTitle, effectiveTypeHint, format)
+        StreamParser.detectContainer(cleanStreamUrl, rawTitle, effectiveTypeHint, format, "$title ${name.orEmpty()} ${finalDescription.orEmpty()}")
     }
 
     val magnet = if (cleanStreamUrl.startsWith("magnet:", ignoreCase = true)) {
@@ -129,10 +129,20 @@ fun PluginRuntimeResult.toStreamItem(
         if (raw.isNotEmpty()) "magnet:?xt=urn:btih:$raw" else null
     } else null
 
-    val audioLangs = AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(
-        listOfNotNull(title, name, description, language, size).joinToString(" "),
+    val structuredLangs = buildList {
+        audioLanguages.orEmpty().forEach { add(it) }
+        audioTag?.let { add(it) }
+        audioPrimary?.let { add(it) }
+        audioBadge?.let { b -> AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(b, originalLanguage).forEach { add(it) } }
+    }.mapNotNull { AudioLanguageDiscovery.normalizeLanguageCode(it) }
+    val discoveredLangs = AudioLanguageDiscovery.parseAudioLanguagesFromMetadata(
+        listOfNotNull(title, name, description, language, audioBadge, audioPrimary, audioTag, size).joinToString(" "),
         originalLanguage
     )
+    val audioLangs = (structuredLangs + discoveredLangs).distinct()
+    val effectiveIsMultiAudio = (isMultiAudio == true) ||
+        audioLangs.any { it == "MULTI" || it == "DUAL" } ||
+        audioLangs.count { it != "MULTI" && it != "DUAL" && it != "VOSTFR" } >= 2
 
     val displayName = listOfNotNull(
         server?.trim()?.takeIf { it.isNotBlank() },
@@ -170,7 +180,9 @@ fun PluginRuntimeResult.toStreamItem(
         audioFormat = audioFormat?.trim()?.takeIf { it.isNotBlank() },
         sourceType = sourceType?.trim()?.takeIf { it.isNotBlank() },
         tags = tags.orEmpty(),
-        isOfficialProvider = scraper.isOfficialEuthopiar
+        isOfficialProvider = scraper.isOfficialEuthopiar,
+        isSequential = isSequential,
+        isMultiAudio = effectiveIsMultiAudio
     )
 }
 

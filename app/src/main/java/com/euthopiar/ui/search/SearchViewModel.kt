@@ -95,8 +95,11 @@ class SearchViewModel(
     // Background refinement indicator for live debounce without flashing skeletons
     val isRefining = MutableStateFlow(false)
 
-    // True when primary addon search finished with results and Cloudflare deep search hasn't run yet
+    // True when primary addon search finished and Cloudflare deep search hasn't run yet
     val canExpandSearch = MutableStateFlow(false)
+
+    // Non-null when typo/spacing auto-correction resolved results for a canonical title
+    val correctedQuery = MutableStateFlow<String?>(null)
 
     // Three core filter dropdowns + Sort
     val selectedTypeFilter = MutableStateFlow<MediaType?>(null)
@@ -249,6 +252,7 @@ class SearchViewModel(
         currentQuery.value = trimmed
         isResultsActive.value = true
         canExpandSearch.value = false
+        correctedQuery.value = null
         searchJob?.cancel()
         commitSearch(trimmed)
         searchJob = launchGlobalSearch(query = trimmed, debounceMs = 0L)
@@ -262,6 +266,7 @@ class SearchViewModel(
         if (clean.isBlank()) {
             isRefining.value = false
             canExpandSearch.value = false
+            correctedQuery.value = null
             _localMatches.value = emptyList()
             if (isResultsActive.value) {
                 _uiState.value = SearchUiState.Results("", emptyList())
@@ -313,7 +318,8 @@ class SearchViewModel(
                 includeAdult = includeAdultResults()
             ).collect { snapshot ->
                 isRefining.value = snapshot.isRefining
-                canExpandSearch.value = snapshot.items.isNotEmpty() && !snapshot.isRefining && !snapshot.usedDeepCatalog
+                correctedQuery.value = snapshot.correctedQuery
+                canExpandSearch.value = !snapshot.isRefining && !snapshot.usedDeepCatalog
                 when {
                     snapshot.items.isNotEmpty() -> {
                         _uiState.value = SearchUiState.Results(query, snapshot.items)
@@ -327,6 +333,7 @@ class SearchViewModel(
             if (e is kotlinx.coroutines.CancellationException) throw e
             isRefining.value = false
             canExpandSearch.value = false
+            correctedQuery.value = null
             android.util.Log.w("SearchViewModel", "Search failed for query '$query'", e)
             _uiState.value = SearchUiState.Error(
                 error = e.toUserError(),
@@ -336,7 +343,8 @@ class SearchViewModel(
     }
 
     fun expandSearchDeeper() {
-        val activeQuery = (_submittedQuery.value.ifBlank { currentQuery.value }).trim()
+        val activeQuery = (correctedQuery.value?.takeIf { it.isNotBlank() }
+            ?: _submittedQuery.value.ifBlank { currentQuery.value }).trim()
         if (activeQuery.isBlank() || !canExpandSearch.value) return
         searchJob?.cancel()
         canExpandSearch.value = false
@@ -347,7 +355,12 @@ class SearchViewModel(
                     isRefining.value = snapshot.isRefining
                     canExpandSearch.value = false
                     if (snapshot.items.isNotEmpty()) {
-                        _uiState.value = SearchUiState.Results(activeQuery, snapshot.items)
+                        _uiState.value = SearchUiState.Results(
+                            _submittedQuery.value.ifBlank { activeQuery },
+                            snapshot.items
+                        )
+                    } else if (!snapshot.isRefining && _uiState.value !is SearchUiState.Results) {
+                        _uiState.value = SearchUiState.Empty(_submittedQuery.value.ifBlank { activeQuery })
                     }
                 }
             } catch (e: Exception) {
@@ -361,6 +374,7 @@ class SearchViewModel(
         searchJob?.cancel()
         isRefining.value = false
         canExpandSearch.value = false
+        correctedQuery.value = null
         _localMatches.value = emptyList()
         isResultsActive.value = false
         if (currentQuery.value.isBlank()) {
@@ -372,6 +386,7 @@ class SearchViewModel(
         searchJob?.cancel()
         isRefining.value = false
         canExpandSearch.value = false
+        correctedQuery.value = null
         _localMatches.value = emptyList()
         _submittedQuery.value = ""
         currentQuery.value = ""
@@ -392,6 +407,7 @@ class SearchViewModel(
         searchJob?.cancel()
         isRefining.value = false
         canExpandSearch.value = false
+        correctedQuery.value = null
         _localMatches.value = emptyList()
         _submittedQuery.value = ""
         currentQuery.value = ""

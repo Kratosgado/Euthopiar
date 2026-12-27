@@ -130,6 +130,7 @@ fun Modifier.frostedGlassSurface(
     val context = LocalContext.current
     val isAmoled = LocalAmoledMode.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val canBlur = uiBlurEnabled &&
         !context.isLowEndHardware() &&
@@ -161,6 +162,9 @@ fun Modifier.frostedGlassSurface(
                         )
                     }
                     fallbackTint = HazeTint(resolvedFallback)
+                    inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                    )
                     noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.AppleFrostNoiseFactor
                 }
             } else {
@@ -192,6 +196,7 @@ fun Modifier.longPressOpticalGlassSurface(
     val context = LocalContext.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val lightState = LocalLiquidLightState.current
     val resolvedHaze = hazeState ?: com.euthopiar.ui.components.LocalActiveHazeState.current
     val canBlur = uiBlurEnabled &&
@@ -229,6 +234,9 @@ fun Modifier.longPressOpticalGlassSurface(
                     } else {
                         EuthopiarGlassTokens.AppleFrostNoiseFactor
                     }
+                    inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                        EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                    )
                     fallbackTint = HazeTint(fallbackColor)
                 }
             } else {
@@ -541,13 +549,14 @@ fun SharedScrim(
     val isAmoled = LocalAmoledMode.current
     val uiBlurEnabled = LocalUiBlurEnabled.current
     val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
+    val glassPerfMode = com.euthopiar.ui.theme.LocalGlassPerformanceMode.current
     val resolvedHazeState = hazeState ?: com.euthopiar.ui.components.LocalActiveHazeState.current
     val clampedProgress = progress.coerceIn(0f, 1f)
     val isBlurSupported = uiBlurEnabled &&
         !context.isLowEndHardware() &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
         resolvedHazeState != null
-    val fallbackAlpha = if (isAmoled) 0.90f else 0.85f
+    val fallbackAlpha = if (isAmoled) 0.74f else 0.68f
     val blurDimAlpha = if (isLiquidGlass) {
         (scrimAlpha * 0.48f).coerceIn(0.28f, 0.44f)
     } else {
@@ -571,6 +580,9 @@ fun SharedScrim(
                         }
                         tints = listOf(HazeTint(Color.Black.copy(alpha = blurDimAlpha)))
                         noiseFactor = if (isLiquidGlass) 0f else EuthopiarGlassTokens.AppleFrostNoiseFactor
+                        inputScale = dev.chrisbanes.haze.HazeInputScale.Fixed(
+                            EuthopiarGlassTokens.effectiveHazeInputScale(glassPerfMode)
+                        )
                         fallbackTint = HazeTint(Color.Black.copy(alpha = fallbackAlpha))
                     }
                 } else {

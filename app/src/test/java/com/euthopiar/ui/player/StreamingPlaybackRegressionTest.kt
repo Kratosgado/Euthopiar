@@ -409,7 +409,25 @@ class StreamingPlaybackRegressionTest {
             )
         )
 
-        assertTrue("High-match 1080p HTTP stream should be prime candidate", vm.isPrimeCandidate(primeOpt, hasDebrid = false, prefHeight = 1080))
+        val primeOptEn = primeOpt.copy(
+            id = "prime_en",
+            label = "Fast 1080p English Direct HLS",
+            audioLanguages = listOf("en"),
+            streamSource = primeOpt.streamSource.copy(audioLanguages = listOf("en"))
+        )
+
+        assertTrue(
+            "High-match 1080p HTTP stream should be prime candidate when audio preference is auto",
+            vm.isPrimeCandidate(primeOpt, hasDebrid = false, prefHeight = 1080, preferredAudioLanguage = "auto")
+        )
+        assertFalse(
+            "Unlabeled 1080p HTTP stream should wait for readiness window when explicit language 'en' is preferred",
+            vm.isPrimeCandidate(primeOpt, hasDebrid = false, prefHeight = 1080, preferredAudioLanguage = "en")
+        )
+        assertTrue(
+            "English-labeled 1080p HTTP stream should be prime candidate when 'en' is preferred",
+            vm.isPrimeCandidate(primeOptEn, hasDebrid = false, prefHeight = 1080, preferredAudioLanguage = "en")
+        )
         assertFalse("Raw P2P without debrid should not be prime candidate for 0ms start", vm.isPrimeCandidate(rawP2pOpt, hasDebrid = false, prefHeight = 1080))
     }
 

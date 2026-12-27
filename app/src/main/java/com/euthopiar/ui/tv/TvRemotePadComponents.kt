@@ -572,53 +572,22 @@ fun TvRemoteModeToggle(
     onModeSelected: (TvRemoteMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val reduceMotion = LocalReduceMotion.current
-    val options = listOf(TvRemoteMode.DPAD to "D-Pad", TvRemoteMode.TOUCHPAD to "Touchpad")
-
-    Row(
-        modifier = modifier
-            .height(38.dp)
-            .clip(CircleShape)
-            .background(EuthopiarColors.SurfaceSubtle)
-            .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        options.forEach { (itemMode, label) ->
-            val selected = mode == itemMode
-            val bg by animateColorAsState(
-                targetValue = if (selected) Color.White else Color.Transparent,
-                animationSpec = if (reduceMotion) snap() else tween(Motion.DurationEnter, easing = Motion.EaseOutQuint),
-                label = "remoteModeBg"
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(bg, CircleShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = { onModeSelected(itemMode) }
-                    )
-                    .padding(horizontal = Dimens.spacing16),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = if (selected) EuthopiarColors.TextDark else EuthopiarColors.TextWhite72
-                    ),
-                    maxLines = 1
-                )
-            }
-        }
+    val options = remember {
+        listOf(
+            com.euthopiar.ui.components.EuthopiarSegmentOption(value = TvRemoteMode.DPAD, label = "D-Pad"),
+            com.euthopiar.ui.components.EuthopiarSegmentOption(value = TvRemoteMode.TOUCHPAD, label = "Touchpad")
+        )
     }
+    com.euthopiar.ui.components.EuthopiarSegmentedControl(
+        options = options,
+        selectedValue = mode,
+        onSelect = onModeSelected,
+        modifier = modifier.width(208.dp),
+        shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
+        size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+        equalWidth = true,
+        selectionRole = Role.Tab
+    )
 }
 
 @Composable

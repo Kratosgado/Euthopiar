@@ -10,11 +10,18 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
+import com.euthopiar.data.preferences.AppFontManager
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.PreferencesRepository
+import com.euthopiar.data.preferences.TypographyPreferencesState
 import com.euthopiar.ui.util.findActivity
 import kotlinx.coroutines.flow.flowOf
 
@@ -57,13 +64,20 @@ fun EuthopiarTheme(
     val view = LocalView.current
     val context = LocalContext.current
 
+    val initialUserReduceMotion = remember(context) {
+        try {
+            PreferencesRepository.readReduceMotionSync(context.applicationContext)
+        } catch (_: Exception) {
+            false
+        }
+    }
     val userReduceMotion by remember(context) {
         try {
             PreferencesRepository.getInstance(context.applicationContext).reduceMotion
         } catch (_: Exception) {
-            flowOf(false)
+            flowOf(initialUserReduceMotion)
         }
-    }.collectAsState(initial = false)
+    }.collectAsState(initial = initialUserReduceMotion)
 
     val systemReduceMotion = remember(context) {
         try {
@@ -109,6 +123,83 @@ fun EuthopiarTheme(
         }
     }.collectAsState(initial = GlassStyle.LIQUID)
 
+    val preferenceGlassPerformanceMode by remember(context) {
+        try {
+            PreferencesRepository.getInstance(context.applicationContext).glassPerformanceMode
+        } catch (_: Exception) {
+            flowOf(false)
+        }
+    }.collectAsState(initial = false)
+
+    val preferenceProgressiveTopBlur by remember(context) {
+        try {
+            PreferencesRepository.getInstance(context.applicationContext).progressiveTopBlur
+        } catch (_: Exception) {
+            flowOf(false)
+        }
+    }.collectAsState(initial = false)
+
+    val preferenceHapticsEnabled by remember(context) {
+        try {
+            PreferencesRepository.getInstance(context.applicationContext).hapticFeedbackEnabled
+        } catch (_: Exception) {
+            flowOf(true)
+        }
+    }.collectAsState(initial = true)
+
+    val initialTypographyState = remember(context) {
+        try {
+            AppFontManager.readSyncState(context.applicationContext)
+        } catch (_: Exception) {
+            TypographyPreferencesState()
+        }
+    }
+    val typographyState by remember(context) {
+        try {
+            PreferencesRepository.getInstance(context.applicationContext).typographyState
+        } catch (_: Exception) {
+            flowOf(initialTypographyState)
+        }
+    }.collectAsState(initial = initialTypographyState)
+
+    remember(typographyState) {
+        try {
+            AppFontManager.applyTypography(context.applicationContext, typographyState)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    val baseDensity = LocalDensity.current
+    val effectiveDensity = remember(baseDensity, typographyState.textScale, typographyState.displayNormalizeEnabled) {
+        val sysScale = if (typographyState.displayNormalizeEnabled) {
+            baseDensity.fontScale.coerceIn(0.92f, 1.15f)
+        } else {
+            baseDensity.fontScale.coerceIn(0.85f, 1.6f)
+        }
+        Density(
+            density = baseDensity.density,
+            fontScale = (sysScale * typographyState.textScale.factor).coerceIn(0.82f, 1.65f)
+        )
+    }
+    // Observe fontGeneration so MaterialTheme.typography recomputes live on font switch.
+    val windowDimensions = rememberWindowDimensions()
+    val fontGen = AppFontRuntime.fontGeneration
+    val resolvedTypography = remember(windowDimensions.isTV, fontGen) {
+        AdaptiveTypography.getTypography(windowDimensions.isTV)
+    }
+
+    val platformHaptics = LocalHapticFeedback.current
+    val effectiveHaptics = remember(preferenceHapticsEnabled, platformHaptics) {
+        if (preferenceHapticsEnabled) {
+            platformHaptics
+        } else {
+            object : HapticFeedback {
+                override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+            }
+        }
+    }
+
     val isAmoled = amoled ?: preferenceAmoled
     val colorScheme = if (isAmoled) DarkColorScheme.toAmoled() else DarkColorScheme
 
@@ -141,18 +232,22 @@ fun EuthopiarTheme(
         }
     }
 
-    val windowDimensions = rememberWindowDimensions()
-
     CompositionLocalProvider(
         LocalReduceMotion provides reduceMotion,
         LocalAmoledMode provides isAmoled,
         LocalUiBlurEnabled provides preferenceUiBlur,
         LocalGlassStyle provides preferenceGlassStyle,
-        LocalAppSurfaces provides surfaces
+        LocalGlassPerformanceMode provides preferenceGlassPerformanceMode,
+        LocalProgressiveTopBlur provides preferenceProgressiveTopBlur,
+        LocalHapticFeedbackEnabled provides preferenceHapticsEnabled,
+        LocalHapticFeedback provides effectiveHaptics,
+        LocalAppSurfaces provides surfaces,
+        LocalWindowDimensions provides windowDimensions,
+        LocalDensity provides effectiveDensity
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = AdaptiveTypography.getTypography(windowDimensions.isTV),
+            typography = resolvedTypography,
             shapes = AppShapes,
             content = content
         )
