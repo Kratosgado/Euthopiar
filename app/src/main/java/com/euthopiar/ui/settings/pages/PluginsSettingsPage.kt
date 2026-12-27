@@ -114,7 +114,6 @@ fun PluginsSettingsPage(
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val testingIds by viewModel.testingPluginIds.collectAsState()
     val healthMap by viewModel.pluginHealthMap.collectAsState()
-    val searchPluginsAndAddons by viewModel.searchPluginsAndAddons.collectAsState()
     val includeAdultResults by viewModel.includeAdultResults.collectAsState()
     val tmdbDirectEnabled by viewModel.tmdbDirectEnabled.collectAsState()
     val tmdbApiKey by viewModel.tmdbApiKey.collectAsState()
@@ -619,23 +618,6 @@ fun PluginsSettingsPage(
                                 }
                             }
 
-                            // Search Sources: include plugins & addons in global search (TMDB only by default)
-                            item {
-                                SearchPreferenceToggleCard(
-                                    title = "Search plugins & addons",
-                                    subtitle = if (searchPluginsAndAddons) {
-                                        "Search queries TMDB plus installed plugins & addons (slower)"
-                                    } else {
-                                        "Search uses TMDB only; plugins & addons still provide streams"
-                                    },
-                                    checked = searchPluginsAndAddons,
-                                    onToggle = { enabled ->
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                        viewModel.setSearchPluginsAndAddons(enabled)
-                                    }
-                                )
-                            }
-
                             // Search: include adult titles in TMDB results (off by default, hidden for kids)
                             if (!isKidsProfile) item {
                                 SearchPreferenceToggleCard(
@@ -973,23 +955,6 @@ fun PluginsSettingsPage(
                                         }
                                     )
                                 }
-                            }
-
-                            // Search Sources: include plugins & addons in global search (TMDB only by default)
-                            item {
-                                SearchPreferenceToggleCard(
-                                    title = "Search plugins & addons",
-                                    subtitle = if (searchPluginsAndAddons) {
-                                        "Search queries TMDB plus installed plugins & addons (slower)"
-                                    } else {
-                                        "Search uses TMDB only; plugins & addons still provide streams"
-                                    },
-                                    checked = searchPluginsAndAddons,
-                                    onToggle = { enabled ->
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                        viewModel.setSearchPluginsAndAddons(enabled)
-                                    }
-                                )
                             }
 
                             // Search: include adult titles in TMDB results (off by default, hidden for kids)

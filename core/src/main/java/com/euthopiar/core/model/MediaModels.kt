@@ -137,7 +137,8 @@ data class EpisodeItem(
     val description: String? = null,
     val duration: String? = null,
     val audioType: AudioReleaseType = AudioReleaseType.SUB,
-    val availableLanguages: List<String> = emptyList()
+    val availableLanguages: List<String> = emptyList(),
+    val releaseDate: String? = null
 )
 
 enum class StreamContainer {

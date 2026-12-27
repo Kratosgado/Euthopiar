@@ -124,7 +124,7 @@ class SearchViewModelTest {
     fun testOnQueryChangeDoesNotSearchOnlineUntilSubmitted() = runBlocking {
         val searchCalls = java.util.concurrent.atomic.AtomicInteger(0)
         val fakeRepo = object : com.euthopiar.core.repository.ProviderRepository(com.euthopiar.core.registry.PluginRegistry()) {
-            override fun searchGlobalProgressive(query: String, includePluginsAndAddons: Boolean, includeAdult: Boolean): kotlinx.coroutines.flow.Flow<com.euthopiar.core.repository.GlobalSearchSnapshot> {
+            override fun searchGlobalProgressive(query: String, includeAdult: Boolean): kotlinx.coroutines.flow.Flow<com.euthopiar.core.repository.GlobalSearchSnapshot> {
                 searchCalls.incrementAndGet()
                 return kotlinx.coroutines.flow.flowOf(
                     com.euthopiar.core.repository.GlobalSearchSnapshot(

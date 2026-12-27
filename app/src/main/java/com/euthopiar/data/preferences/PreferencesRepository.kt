@@ -142,7 +142,6 @@ class PreferencesRepository private constructor(private val context: Context) {
         val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
         val DISABLED_PLUGINS = stringSetPreferencesKey("disabled_plugins")
         val EXTRA_CONTENT_ENABLED = booleanPreferencesKey("extra_content_enabled")
-        val SEARCH_PLUGINS_AND_ADDONS = booleanPreferencesKey("search_plugins_and_addons")
         val INCLUDE_ADULT_RESULTS = booleanPreferencesKey("include_adult_results")
         val TMDB_DIRECT_ENABLED = booleanPreferencesKey("tmdb_direct_enabled")
         val TMDB_API_KEY = stringPreferencesKey("tmdb_api_key")
@@ -242,22 +241,6 @@ class PreferencesRepository private constructor(private val context: Context) {
 
     /** P2P streaming is always on. */
     val p2pStreamsEnabled: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(true)
-
-    /** When false (default), global search queries TMDB only; plugins and addons are skipped. */
-    val searchPluginsAndAddons: Flow<Boolean> = context.preferencesDataStore.data
-        .catch { exception ->
-            if (exception is IOException) emit(emptyPreferences()) else throw exception
-        }
-        .map { preferences ->
-            preferences[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS] ?: false
-        }
-        .distinctUntilChanged()
-
-    suspend fun setSearchPluginsAndAddons(enabled: Boolean) {
-        context.preferencesDataStore.edit { preferences ->
-            preferences[PreferencesKeys.SEARCH_PLUGINS_AND_ADDONS] = enabled
-        }
-    }
 
     /** When true, TMDB search is queried with `include_adult=true`. Off by default. */
     val includeAdultResults: Flow<Boolean> = context.preferencesDataStore.data

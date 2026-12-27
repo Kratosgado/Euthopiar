@@ -1269,7 +1269,8 @@ fun AppNavHost(
                             launchSingleTop = true
                             restoreState = true
                         }
-                    }
+                    },
+                    onOpenCalendar = { navController.navigateSafely("calendar") }
                 )
             }
 
@@ -1386,7 +1387,24 @@ fun AppNavHost(
                             restoreState = true
                         }
                     },
+                    onOpenCalendar = { navController.navigateSafely("calendar") },
                     initialFilter = initialFilter
+                )
+            }
+
+            composable("calendar") {
+                com.euthopiar.ui.calendar.CalendarScreen(
+                    modifier = Modifier.then(navbarHazeModifier),
+                    onBack = { navController.popBackStack() },
+                    onOpenShow = { show ->
+                        navController.navigateSafely(
+                            buildDetailsRoute(
+                                mediaId = show.mediaId,
+                                provider = show.provider ?: registry.activePlugin.value.name,
+                                type = show.type.name
+                            )
+                        )
+                    }
                 )
             }
 

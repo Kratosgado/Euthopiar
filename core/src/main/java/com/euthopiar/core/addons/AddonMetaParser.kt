@@ -166,7 +166,8 @@ object AddonMetaParser {
                     episodeNumber = epNum,
                     data = videoId,
                     thumbnail = epThumbnail,
-                    description = epOverview
+                    description = epOverview,
+                    releaseDate = vObj.string("released") ?: vObj.string("firstAired")
                 )
             }
 

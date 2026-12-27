@@ -90,13 +90,6 @@ class PluginManagerViewModel(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
-    val searchPluginsAndAddons: StateFlow<Boolean> = preferencesRepository.searchPluginsAndAddons
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    fun setSearchPluginsAndAddons(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setSearchPluginsAndAddons(enabled) }
-    }
-
     val includeAdultResults: StateFlow<Boolean> = preferencesRepository.includeAdultResults
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 

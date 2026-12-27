@@ -422,6 +422,7 @@
     <string name="search_sort_newest">Newest</string>
     <string name="search_sort_a_to_z">A to Z</string>
     <string name="search_no_results_hint">Check the spelling or try fewer filters.</string>
+    <string name="search_source_all">All sources</string>
     <string name="search_clear_filters">Clear filters</string>
     <string name="search_error_offline">You appear to be offline</string>
     <string name="search_error_timeout">Search timed out</string>
@@ -724,4 +725,14 @@
     <string name="support_provider_razorpay_soon">Coming soon — UPI &amp; Indian cards</string>
     <string name="support_copy_email_hint">Signed-in email: %1$s</string>
     <string name="support_claim_id_hint">Support ID or Razorpay Payment ID (pay_...)</string>
+    <string name="calendar_title">Calendar</string>
+    <string name="calendar_view_month">Month</string>
+    <string name="calendar_view_agenda">Agenda</string>
+    <string name="calendar_today">Today</string>
+    <string name="calendar_previous_month">Previous month</string>
+    <string name="calendar_next_month">Next month</string>
+    <string name="calendar_watched">Watched</string>
+    <string name="calendar_empty">No episodes scheduled. Save or watch a series and its episodes show up here.</string>
+    <string name="calendar_day_empty">Nothing airs on this day.</string>
+    <string name="action_back">Back</string>
 </resources>

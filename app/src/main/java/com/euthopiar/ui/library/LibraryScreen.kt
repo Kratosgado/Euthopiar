@@ -112,6 +112,7 @@ fun LibraryScreen(
     onMediaClick: (mediaId: String, type: MediaType, provider: String?) -> Unit,
     onPlayMedia: (mediaId: String, title: String, epTitle: String?, season: Int?, episode: Int?, type: MediaType) -> Unit,
     onExploreClick: (() -> Unit)? = null,
+    onOpenCalendar: (() -> Unit)? = null,
     initialFilter: LibraryFilter? = null,
     viewModel: LibraryViewModel = viewModel(),
     modifier: Modifier = Modifier
@@ -123,6 +124,7 @@ fun LibraryScreen(
         },
         onPlayDownload = null,
         onExploreClick = onExploreClick,
+        onOpenCalendar = onOpenCalendar,
         initialFilter = initialFilter,
         viewModel = viewModel,
         modifier = modifier
@@ -135,6 +137,7 @@ fun LibraryScreen(
     onPlayMedia: (mediaId: String, title: String, epTitle: String?, season: Int?, episode: Int?, type: MediaType, provider: String?, episodeData: String?) -> Unit,
     onPlayDownload: ((DownloadItem) -> Unit)? = null,
     onExploreClick: (() -> Unit)? = null,
+    onOpenCalendar: (() -> Unit)? = null,
     initialFilter: LibraryFilter? = null,
     viewModel: LibraryViewModel = viewModel(),
     modifier: Modifier = Modifier
@@ -402,6 +405,15 @@ fun LibraryScreen(
                                         .weight(1f, fill = false)
                                         .semantics { heading() }
                                 )
+
+                                if (onOpenCalendar != null) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    LibraryGlassPill(
+                                        text = stringResource(R.string.calendar_title),
+                                        onClick = onOpenCalendar,
+                                        hazeState = hazeState
+                                    )
+                                }
 
                                 // Select action pill (Downloads and Saved only)
                                 if (canSelect) {

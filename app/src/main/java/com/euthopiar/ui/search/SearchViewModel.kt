@@ -3,6 +3,9 @@ package com.euthopiar.ui.search
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.euthopiar.core.addons.AddonRepository
+import com.euthopiar.core.addons.ManagedAddon
+import com.euthopiar.core.addons.buildSearchCatalogDefinitions
 import com.euthopiar.core.model.MediaItem
 import com.euthopiar.core.model.MediaType
 import com.euthopiar.core.repository.ProviderRepository
@@ -17,9 +20,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -55,9 +58,6 @@ class SearchViewModel(
     private val preferencesRepository = PreferencesRepository.getInstance(application)
     private val profileManager = ProfileManager.getInstance(application)
 
-    private suspend fun searchPluginsAndAddons(): Boolean =
-        preferencesRepository.searchPluginsAndAddons.first()
-
     /** Kids profiles never get adult results, regardless of the shared setting. */
     private suspend fun includeAdultResults(): Boolean =
         !profileManager.activeProfile.value.isKidsProfile &&
@@ -74,22 +74,15 @@ class SearchViewModel(
             emptyList()
         )
 
-    val availableProviders: StateFlow<List<String>> = combine(
-        repository.registry.plugins,
-        repository.registry.disabledPlugins
-    ) { plugins, disabled ->
-        plugins
-            .filter { plugin ->
-                plugin.name.isNotBlank() &&
-                plugin.name != "No Provider" &&
-                !disabled.any { it.equals(plugin.name, ignoreCase = true) }
-            }
-            .map { it.name }
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        emptyList()
-    )
+    private val addonRepository = AddonRepository.getInstance(application)
+
+    /** Installed addons that can be searched by title, offered as search sources. */
+    val searchSources: StateFlow<List<String>> = addonRepository.uiState
+        .map { searchableAddonNames(it.addons) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private fun searchableAddonNames(addons: List<ManagedAddon>): List<String> =
+        buildSearchCatalogDefinitions(addons).map { it.addonName }.distinct()
 
     private val _uiState = MutableStateFlow<SearchUiState>(SearchUiState.Trending(items = emptyList(), isLoading = true))
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -111,9 +104,8 @@ class SearchViewModel(
     val selectedYearFilter = MutableStateFlow<String?>(null)
     val selectedSort = MutableStateFlow(SearchSortOption.BEST_MATCH)
 
-    // Kept for backward compatibility
-    val selectedProviderFilter = MutableStateFlow<String?>(null)
-    val selectedQualityFilter = MutableStateFlow<String?>(null)
+    /** Addon to search exclusively; null searches every source. */
+    val selectedSourceFilter = MutableStateFlow<String?>(null)
 
     // Cached trending items for suggestions during No Results
     private val _cachedTrendingItems = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -151,17 +143,22 @@ class SearchViewModel(
         selectedTypeFilter.value = null
         selectedGenreFilter.value = null
         selectedYearFilter.value = null
-        selectedProviderFilter.value = null
-        selectedQualityFilter.value = null
+        setSourceFilter(null)
         // Note: Preserves selectedSort so user preference remains intact
     }
 
-    fun setProviderFilter(provider: String?) {
-        selectedProviderFilter.value = provider
-    }
+    fun setSourceFilter(source: String?) {
+        val next = source?.takeUnless { it == "All sources" }
+        if (selectedSourceFilter.value == next) return
+        selectedSourceFilter.value = next
 
-    fun setQualityFilter(quality: String?) {
-        selectedQualityFilter.value = quality
+        val query = _submittedQuery.value
+        if (!isResultsActive.value || query.isBlank()) return
+        searchJob?.cancel()
+        isRefining.value = false
+        canExpandSearch.value = false
+        _uiState.value = SearchUiState.Searching
+        searchJob = launchGlobalSearch(query = query, debounceMs = 0L)
     }
 
     fun addRecentSearch(query: String) {
@@ -296,9 +293,23 @@ class SearchViewModel(
             _uiState.value = SearchUiState.Searching
         }
         try {
+            // Drop a selection left over from a removed addon or another profile.
+            val source = selectedSourceFilter.value
+                ?.takeIf { it in searchableAddonNames(addonRepository.uiState.value.addons) }
+            selectedSourceFilter.value = source
+            if (source != null) {
+                val items = repository.searchAddon(query, source)
+                isRefining.value = false
+                canExpandSearch.value = false
+                _uiState.value = if (items.isEmpty()) {
+                    SearchUiState.Empty(query)
+                } else {
+                    SearchUiState.Results(query, items)
+                }
+                return@launch
+            }
             repository.searchGlobalProgressive(
                 query,
-                includePluginsAndAddons = searchPluginsAndAddons(),
                 includeAdult = includeAdultResults()
             ).collect { snapshot ->
                 isRefining.value = snapshot.isRefining

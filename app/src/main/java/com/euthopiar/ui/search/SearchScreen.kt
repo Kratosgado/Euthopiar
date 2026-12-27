@@ -134,6 +134,8 @@ fun SearchScreen(
     val selectedGenre by viewModel.selectedGenreFilter.collectAsState()
     val selectedYear by viewModel.selectedYearFilter.collectAsState()
     val selectedSort by viewModel.selectedSort.collectAsState()
+    val selectedSource by viewModel.selectedSourceFilter.collectAsState()
+    val searchSources by viewModel.searchSources.collectAsState()
     val cachedTrending by viewModel.cachedTrendingItems.collectAsState()
     val localMatches by viewModel.localMatches.collectAsState()
     val submittedQuery by viewModel.submittedQuery.collectAsState()
@@ -154,7 +156,7 @@ fun SearchScreen(
     val revealedKeys = remember { mutableSetOf<Any>() }
 
     // Dropdown popover state (only one open at a time)
-    var openDropdown by remember { mutableStateOf<String?>(null) } // "type", "genre", "year", "sort", null
+    var openDropdown by remember { mutableStateOf<String?>(null) } // "source", "type", "genre", "year", "sort", null
 
     // Search input focus state for border highlight
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -607,6 +609,23 @@ fun SearchScreen(
                         "Any year" to stringResource(R.string.search_year_any),
                         "Classic" to stringResource(R.string.search_year_classic)
                     )
+                    // Source: search every source, or only one addon's catalog
+                    if (searchSources.isNotEmpty()) {
+                        val allSourcesLabel = stringResource(R.string.search_source_all)
+                        SearchGlassDropdown(
+                            label = allSourcesLabel,
+                            selectedValue = selectedSource,
+                            options = listOf("All sources") + searchSources,
+                            onSelect = { option -> viewModel.setSourceFilter(option) },
+                            isExpanded = openDropdown == "source",
+                            onToggleExpand = { openDropdown = if (openDropdown == "source") null else "source" },
+                            onDismiss = { if (openDropdown == "source") openDropdown = null },
+                            hazeState = searchHazeState,
+                            displayMapper = { if (it == "All sources") allSourcesLabel else it },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
@@ -1270,7 +1289,7 @@ fun SearchScreen(
                                                     style = AppTypography.bodyMedium.copy(fontSize = 13.sp, color = SearchTokens.TextMuted)
                                                 )
 
-                                                val hasActiveFilter = selectedType != null || !selectedGenre.isNullOrBlank() || !selectedYear.isNullOrBlank()
+                                                val hasActiveFilter = selectedSource != null || selectedType != null || !selectedGenre.isNullOrBlank() || !selectedYear.isNullOrBlank()
                                                 if (hasActiveFilter) {
                                                     val clearFiltersLabel = stringResource(R.string.search_clear_filters)
                                                     Spacer(modifier = Modifier.height(Dimens.spacing16))
@@ -1409,7 +1428,7 @@ fun SearchScreen(
                                                         style = AppTypography.bodyMedium.copy(fontSize = 13.sp, color = SearchTokens.TextMuted)
                                                     )
 
-                                                    val hasActiveFilter = selectedType != null || !selectedGenre.isNullOrBlank() || !selectedYear.isNullOrBlank()
+                                                    val hasActiveFilter = selectedSource != null || selectedType != null || !selectedGenre.isNullOrBlank() || !selectedYear.isNullOrBlank()
                                                     if (hasActiveFilter && activeQuery.isNotBlank()) {
                                                         val clearFiltersLabel = stringResource(R.string.search_clear_filters)
                                                         Spacer(modifier = Modifier.height(Dimens.spacing16))

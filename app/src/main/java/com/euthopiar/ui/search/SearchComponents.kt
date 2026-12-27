@@ -353,6 +353,7 @@ fun SearchGlassDropdown(
     val isFiltered = !selectedValue.isNullOrBlank() &&
             selectedValue != "All" &&
             selectedValue != "All types" &&
+            selectedValue != "All sources" &&
             selectedValue != "All genres" &&
             selectedValue != "Any year"
     val displayLabel = if (isFiltered) displayMapper(selectedValue!!) else label
@@ -506,7 +507,7 @@ fun SearchGlassDropdown(
                     ) {
                         options.forEachIndexed { index, option ->
                             val isChosen = if (selectedValue == null) {
-                                option == "All" || option == "All types" || option == "All genres" || option == "Any year"
+                                option == "All" || option == "All sources" || option == "All types" || option == "All genres" || option == "Any year"
                             } else {
                                 option.equals(selectedValue, ignoreCase = true)
                             }

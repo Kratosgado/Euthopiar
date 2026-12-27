@@ -10,6 +10,13 @@ import com.euthopiar.data.preferences.PreferencesRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -17,7 +24,6 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -38,11 +44,12 @@ class DownloadEngine(private val context: Context) {
     private val client = com.euthopiar.core.network.PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .cookieJar(com.euthopiar.core.network.WebViewCookieJar())
         .addInterceptor { chain ->
             val req = chain.request()
             val b = req.newBuilder()
             if (req.header("User-Agent").isNullOrBlank()) {
-                b.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                b.header("User-Agent", com.euthopiar.core.network.AppUserAgent.get(context))
             }
             if (req.header("Accept-Encoding").isNullOrBlank()) {
                 b.header("Accept-Encoding", "identity")
@@ -234,6 +241,52 @@ class DownloadEngine(private val context: Context) {
          * Ensures a local HLS playlist uses VOD semantics with `#EXT-X-ENDLIST` and without
          * negative live-edge `#EXT-X-START` offsets so downloaded HLS videos seek freely.
          */
+        private val JSON_URL_KEYS = listOf("url", "streamUrl", "stream_url", "downloadUrl", "download_url", "link", "file", "src")
+        private val JSON_WRAPPER_KEYS = listOf("data", "result", "stream", "streams", "source", "sources")
+
+        /** The first http(s) media URL inside a JSON reply, or null if it carries none. */
+        internal fun extractMediaUrlFromJson(text: String): String? {
+            fun find(element: JsonElement?, depth: Int): String? = when {
+                element == null || depth > 4 -> null
+                element is JsonArray -> element.firstNotNullOfOrNull { find(it, depth + 1) }
+                element is JsonObject -> JSON_URL_KEYS.firstNotNullOfOrNull { key ->
+                    (element[key] as? JsonPrimitive)?.contentOrNull?.trim()
+                        ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                } ?: (JSON_URL_KEYS + JSON_WRAPPER_KEYS).firstNotNullOfOrNull { find(element[it], depth + 1) }
+                element is JsonPrimitive && element.isString ->
+                    element.content.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                else -> null
+            }
+            return find(runCatching { Json.parseToJsonElement(text) }.getOrNull(), 0)
+        }
+
+        internal fun describeJsonError(text: String): String {
+            val root = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
+            val reason = listOf("error", "message", "msg", "detail").firstNotNullOfOrNull { key ->
+                (root?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+            } ?: text.replace(Regex("\\s+"), " ")
+            return "Source returned JSON instead of video: ${reason.take(120)}"
+        }
+
+        internal fun resolveHlsUrl(playlistUrl: String, reference: String): String =
+            playlistUrl.toHttpUrlOrNull()?.resolve(reference)?.toString() ?: reference
+
+        /** Adds the query parameters of [parentUrl] that [url] does not already set. */
+        internal fun withInheritedQuery(url: String, parentUrl: String): String {
+            val target = url.toHttpUrlOrNull() ?: return url
+            val parent = parentUrl.toHttpUrlOrNull() ?: return url
+            val missing = parent.queryParameterNames - target.queryParameterNames
+            if (missing.isEmpty()) return url
+            val builder = target.newBuilder()
+            missing.forEach { name ->
+                parent.queryParameterValues(name).forEach { builder.addQueryParameter(name, it) }
+            }
+            return builder.build().toString()
+        }
+
+        private fun isTokenRejection(playlistText: String?): Boolean =
+            playlistText != null && (playlistText.startsWith("HTTP_ERR:401") || playlistText.startsWith("HTTP_ERR:403"))
+
         internal fun normalizeDownloadedHlsPlaylistToVod(rawContent: String): String {
             val normalizedLines = mutableListOf<String>()
             var seenHeader = false
@@ -414,6 +467,7 @@ class DownloadEngine(private val context: Context) {
             var authoritativeTotalBytes = 0L
             var skipRangeOnNextRequest = false
             var isDownloadComplete = false
+            var jsonHops = 0
 
             var lastProgressUpdateMs = System.currentTimeMillis()
             var bytesReadSinceLastUpdate = 0L
@@ -428,7 +482,6 @@ class DownloadEngine(private val context: Context) {
 
                 val requestBuilder = Request.Builder()
                     .url(currentUrl)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                     .header("Accept-Encoding", "identity")
 
                 applyHeaders(requestBuilder, currentUrl, item.headers)
@@ -537,8 +590,31 @@ class DownloadEngine(private val context: Context) {
                     return@withPermit
                 }
 
-                // Safety check: If server responded with an HLS playlist instead of direct media
                 val contentType = resp.header("Content-Type")?.lowercase() ?: ""
+
+                // Some sources answer with JSON that points at the video (or explains why there is none).
+                val jsonText = try {
+                    val head = resp.peekBody(64 * 1024L).string().trimStart()
+                    head.takeIf { contentType.contains("json") || it.startsWith("{") }
+                } catch (_: Exception) { null }
+
+                if (jsonText != null) {
+                    resp.close()
+                    val nextUrl = extractMediaUrlFromJson(jsonText)?.let { sanitizeUrl(it) }
+                    if (nextUrl == null || nextUrl == currentUrl || jsonHops >= 3) {
+                        onError(describeJsonError(jsonText))
+                        return@withPermit
+                    }
+                    jsonHops++
+                    currentUrl = nextUrl
+                    if (isHlsStream(nextUrl, item.headers)) {
+                        downloadHlsStream(item, nextUrl, onProgress, onCompleted, onError)
+                        return@withPermit
+                    }
+                    continue
+                }
+
+                // Safety check: If server responded with an HLS playlist instead of direct media
                 val isPlaylistResponse = contentType.contains("mpegurl") ||
                         contentType.contains("application/x-mpegurl") ||
                         try {
@@ -772,8 +848,6 @@ class DownloadEngine(private val context: Context) {
             return@withContext
         }
 
-        val baseUri = try { URI(resolvedPlaylistUrl) } catch (_: Exception) { null }
-
         // 2. If master playlist, resolve sub-playlist based on requested quality
         val (mediaPlaylistUrl, subPlaylistText) = if (playlistText.contains("#EXT-X-STREAM-INF")) {
             val lines = playlistText.lines()
@@ -795,7 +869,7 @@ class DownloadEngine(private val context: Context) {
                     for (j in (i + 1) until lines.size) {
                         val subLine = lines[j].trim()
                         if (subLine.isNotBlank() && !subLine.startsWith("#")) {
-                            subLineUrl = try { baseUri?.resolve(subLine)?.toString() ?: subLine } catch (_: Exception) { subLine }
+                            subLineUrl = resolveHlsUrl(resolvedPlaylistUrl, subLine)
                             break
                         }
                     }
@@ -810,7 +884,11 @@ class DownloadEngine(private val context: Context) {
                 }
             }
             val targetSubUrl = selectedSubUrl ?: resolvedPlaylistUrl
-            val subPlaylistFetch = fetchTextWithRetry(item, targetSubUrl)
+            var subPlaylistFetch = fetchTextWithRetry(item, targetSubUrl)
+            val tokenUrl = withInheritedQuery(targetSubUrl, resolvedPlaylistUrl)
+            if (tokenUrl != targetSubUrl && isTokenRejection(subPlaylistFetch?.second)) {
+                subPlaylistFetch = fetchTextWithRetry(item, tokenUrl)
+            }
             if (subPlaylistFetch == null) {
                 onError(if (!isNetworkAvailable()) "Waiting for network" else "Download interrupted: connection lost")
                 return@withContext
@@ -842,7 +920,6 @@ class DownloadEngine(private val context: Context) {
         val segExt = if (isFmp4) "m4s" else "ts"
 
         // 3. Build offline playlist and extract media assets
-        val subUri = try { URI(mediaPlaylistUrl) } catch (_: Exception) { null }
         val outPlaylist = StringBuilder()
         val segmentEntries = mutableListOf<Pair<String, String>>()
         var initMapUrl: String? = null
@@ -860,7 +937,7 @@ class DownloadEngine(private val context: Context) {
                     val match = uriAttr.find(trimmed)
                     if (match != null) {
                         val rawKeyUri = match.groupValues[1]
-                        val resolvedKeyUrl = try { subUri?.resolve(rawKeyUri)?.toString() ?: rawKeyUri } catch (_: Exception) { rawKeyUri }
+                        val resolvedKeyUrl = resolveHlsUrl(mediaPlaylistUrl, rawKeyUri)
                         val localKeyName = "key_$keyCounter.bin"
                         keyCounter++
                         keyEntries.add(resolvedKeyUrl to localKeyName)
@@ -873,7 +950,7 @@ class DownloadEngine(private val context: Context) {
                     val match = uriAttr.find(trimmed)
                     if (match != null) {
                         val rawMapUri = match.groupValues[1]
-                        val resolvedMapUrl = try { subUri?.resolve(rawMapUri)?.toString() ?: rawMapUri } catch (_: Exception) { rawMapUri }
+                        val resolvedMapUrl = resolveHlsUrl(mediaPlaylistUrl, rawMapUri)
                         initMapUrl = resolvedMapUrl
                         val localMapName = "init_${mapCounter++}.mp4"
                         outPlaylist.appendLine(trimmed.replace(rawMapUri, localMapName))
@@ -891,7 +968,7 @@ class DownloadEngine(private val context: Context) {
                     outPlaylist.appendLine(trimmed)
                 }
                 else -> {
-                    val resolvedSegUrl = try { subUri?.resolve(trimmed)?.toString() ?: trimmed } catch (_: Exception) { trimmed }
+                    val resolvedSegUrl = resolveHlsUrl(mediaPlaylistUrl, trimmed)
                     val localSegName = "seg_%05d.$segExt".format(segCounter++)
                     segmentEntries.add(resolvedSegUrl to localSegName)
                     outPlaylist.appendLine(localSegName)
@@ -970,7 +1047,7 @@ class DownloadEngine(private val context: Context) {
                     semaphore.withPermit {
                         if (!isActive || errorSignal.get() != null) return@withPermit
 
-                        val segUrl = sanitizeUrl(rawSegUrl)
+                        var segUrl = sanitizeUrl(rawSegUrl)
                         var attempts = 0
                         var success = false
 
@@ -998,7 +1075,12 @@ class DownloadEngine(private val context: Context) {
                                             throw java.io.IOException("Empty segment file")
                                         }
                                     } else {
-                                        throw java.io.IOException("HTTP ${segResp.code} fetching segment $idx from $segUrl")
+                                        val failedUrl = segUrl
+                                        // Some CDNs expect the playlist's token on each segment.
+                                        if (segResp.code == 401 || segResp.code == 403) {
+                                            segUrl = withInheritedQuery(segUrl, mediaPlaylistUrl)
+                                        }
+                                        throw java.io.IOException("HTTP ${segResp.code} fetching segment $idx from $failedUrl")
                                     }
                                 }
                             } catch (e: Exception) {
@@ -1076,7 +1158,7 @@ class DownloadEngine(private val context: Context) {
         val stripAuth = com.euthopiar.core.network.PlayerPlaybackNetworking.shouldStripAuthorization(url)
 
         // Ensure default User-Agent
-        builder.header("User-Agent", itemHeaders["User-Agent"] ?: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        builder.header("User-Agent", itemHeaders["User-Agent"] ?: com.euthopiar.core.network.AppUserAgent.get(context))
 
         if (isPreSignedCloud || stripAuth) {
             // Cloudflare R2, AWS S3, and GCS pre-signed URLs break with HTTP 403/400 when unsolicited Referer, Origin, or Authorization headers are attached
@@ -1357,7 +1439,7 @@ class DownloadEngine(private val context: Context) {
                 client.newCall(req.build()).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val body = resp.body?.string() ?: ""
-                        return currentUrl to body
+                        return resp.request.url.toString() to body
                     }
                     val code = resp.code
                     lastHttpError = code to resp.message

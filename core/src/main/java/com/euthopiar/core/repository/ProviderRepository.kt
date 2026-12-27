@@ -27,6 +27,7 @@ import kotlin.coroutines.resume
 private const val GLOBAL_TMDB_SEARCH_TIMEOUT_MS = 4_800L
 private const val GLOBAL_PLUGIN_SEARCH_TIMEOUT_MS = 3_500L
 private const val GLOBAL_ADDON_SEARCH_TIMEOUT_MS = 4_000L
+private const val SCOPED_ADDON_SEARCH_TIMEOUT_MS = 12_000L
 private const val GLOBAL_SECONDARY_SEARCH_CAP_MS = 4_500L
 private const val SEARCH_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
 private const val MAX_SEARCH_CACHE_ENTRIES = 160
@@ -336,7 +337,6 @@ open class ProviderRepository(
     suspend fun search(
         query: String,
         isGlobal: Boolean = false,
-        includePluginsAndAddons: Boolean = true,
         includeAdult: Boolean = false,
     ): List<MediaItem> = withContext(Dispatchers.IO) {
         if (!isGlobal) {
@@ -359,7 +359,7 @@ open class ProviderRepository(
             val primaryDeferred = async {
                 CatalogMetadataMediator.searchPrimaryAddon(clean, enabledAddons, addonHttpGet)
             }
-            val secondaryDeferred = launchSecondaryGlobalSearches(clean, skipNuvioCatalog = true, includePluginsAndAddons = includePluginsAndAddons)
+            val secondaryDeferred = launchSecondaryGlobalSearches(clean)
 
             val primaryResult = primaryDeferred.await()
             val elapsedMs = System.currentTimeMillis() - startedMs
@@ -396,7 +396,6 @@ open class ProviderRepository(
      */
     open fun searchGlobalProgressive(
         query: String,
-        includePluginsAndAddons: Boolean = true,
         includeAdult: Boolean = false,
     ): Flow<GlobalSearchSnapshot> = channelFlow {
         val clean = query.trim()
@@ -470,7 +469,7 @@ open class ProviderRepository(
                 val primaryDeferred = async {
                     CatalogMetadataMediator.searchPrimaryAddon(clean, enabledAddons, addonHttpGet)
                 }
-                val secondaryDeferred = launchSecondaryGlobalSearches(clean, skipNuvioCatalog = true, includePluginsAndAddons = includePluginsAndAddons)
+                val secondaryDeferred = launchSecondaryGlobalSearches(clean)
 
                 val primaryResult = primaryDeferred.await()
                 val elapsedMs = System.currentTimeMillis() - startedMs
@@ -590,10 +589,54 @@ open class ProviderRepository(
         }
     }
 
+    /**
+     * Searches only the installed addon titled [addonName]: no TMDB, other addons or plugins.
+     * Throws [IOException] when none of the addon's search catalogs could be reached.
+     */
+    open suspend fun searchAddon(query: String, addonName: String): List<MediaItem> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.isBlank()) return@withContext emptyList()
+        val responses = getSearchCatalogDefinitions()
+            .filter { it.addonName == addonName }
+            .map { def -> async { fetchSearchCatalog(def, clean, SCOPED_ADDON_SEARCH_TIMEOUT_MS) } }
+            .awaitAll()
+        if (responses.isNotEmpty() && responses.all { it == null }) {
+            throw IOException("Addon search failed: $addonName")
+        }
+        deduplicateSearchResults(responses.filterNotNull().flatten())
+    }
+
+    private fun getSearchCatalogDefinitions(): List<HomeCatalogDefinition> =
+        com.euthopiar.core.addons.buildSearchCatalogDefinitions(getEnabledAddonsSnapshot())
+
+    /** Returns null when the request fails or times out, as opposed to matching nothing. */
+    private suspend fun fetchSearchCatalog(
+        def: HomeCatalogDefinition,
+        query: String,
+        timeoutMs: Long,
+    ): List<MediaItem>? =
+        try {
+            withTimeoutOrNull(timeoutMs) {
+                val url = def.buildCatalogUrl(search = query)
+                val response = com.euthopiar.core.js.network.httpRequestRaw("GET", url, emptyMap(), "", followRedirects = true)
+                if (response.status in 200..299 && response.body.isNotBlank()) {
+                    com.euthopiar.core.addons.HomeCatalogParser.parseCatalog(
+                        payload = response.body,
+                        addonName = def.addonName
+                    )
+                } else null
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
+        }
+
     private fun searchCacheKeys(cleanQuery: String): Pair<String, String> {
         val norm = normalizeSearchTitle(cleanQuery)
         val localeSegment = "${CatalogMetadataMediator.activeLanguageTag}:${CatalogMetadataMediator.activeRegionCode}"
-        return "std:$localeSegment:$norm" to "deep:$localeSegment:$norm"
+        // Installing or removing an addon must not serve results cached without it.
+        val addonSegment = getEnabledAddonsSnapshot().map { it.manifestUrl }.hashCode()
+        return "std:$localeSegment:$addonSegment:$norm" to "deep:$localeSegment:$addonSegment:$norm"
     }
 
     private fun getFreshSearchCache(key: String): CachedSearchEntry? {
@@ -682,12 +725,9 @@ open class ProviderRepository(
 
     private fun CoroutineScope.launchSecondaryGlobalSearches(
         query: String,
-        skipNuvioCatalog: Boolean = true,
-        includePluginsAndAddons: Boolean = true,
     ): Deferred<List<MediaItem>> =
         async(Dispatchers.IO) {
-            if (!includePluginsAndAddons) return@async emptyList()
-            val registered = registry.plugins.value
+            val registered = registry.getEnabledPlugins()
             val pluginDeferreds = registered.map { plugin ->
                 async(Dispatchers.IO) {
                     searchGate.withPermit {
@@ -705,34 +745,14 @@ open class ProviderRepository(
                 }
             }
 
-            val allSearchDefs = com.euthopiar.core.addons.AddonRepository.getInstanceOrNull()?.let { repo ->
-                com.euthopiar.core.addons.buildSearchCatalogDefinitions(repo.uiState.value.addons)
-            } ?: emptyList()
-            val searchDefs = if (skipNuvioCatalog) {
-                allSearchDefs.filterNot { it.manifestUrl.contains("catalog.nuvio.tv", ignoreCase = true) }
-            } else {
-                allSearchDefs
-            }
-
-            val stremioDeferreds = searchDefs.map { def ->
-                async(Dispatchers.IO) {
-                    try {
-                        withTimeoutOrNull(GLOBAL_ADDON_SEARCH_TIMEOUT_MS) {
-                            val url = def.buildCatalogUrl(search = query)
-                            val response = com.euthopiar.core.js.network.httpRequestRaw("GET", url, emptyMap(), "", followRedirects = true)
-                            if (response.status in 200..299 && response.body.isNotBlank()) {
-                                com.euthopiar.core.addons.HomeCatalogParser.parseCatalog(
-                                    payload = response.body,
-                                    addonName = def.addonName
-                                )
-                            } else emptyList()
-                        } ?: emptyList()
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        emptyList()
+            // The primary catalog addon is queried separately, so skip it here.
+            val stremioDeferreds = getSearchCatalogDefinitions()
+                .filterNot { it.manifestUrl.contains("catalog.nuvio.tv", ignoreCase = true) }
+                .map { def ->
+                    async(Dispatchers.IO) {
+                        fetchSearchCatalog(def, query, GLOBAL_ADDON_SEARCH_TIMEOUT_MS).orEmpty()
                     }
                 }
-            }
 
             stremioDeferreds.awaitAll().flatten() + pluginDeferreds.awaitAll().flatten()
         }
@@ -789,6 +809,25 @@ open class ProviderRepository(
             enabledAddons = getEnabledAddonsSnapshot(),
             httpGet = addonHttpGet
         )?.logoUrl?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Details of a series with per-episode air dates, for the calendar. Asks the primary catalog
+     * addon first (cached, never Cloudflare) and falls back to [getDetails] for other ids.
+     */
+    suspend fun getEpisodeSchedule(mediaItem: MediaItem): MediaDetail? = withContext(Dispatchers.IO) {
+        try {
+            val primary = CatalogMetadataMediator.fetchPrimaryAddonMeta(
+                baseId = mediaItem.id,
+                isTv = true,
+                enabledAddons = getEnabledAddonsSnapshot(),
+                httpGet = addonHttpGet
+            )
+            primary ?: getDetails(mediaItem)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            null
+        }
     }
 
     /**

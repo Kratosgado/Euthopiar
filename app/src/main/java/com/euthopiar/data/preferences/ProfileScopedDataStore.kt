@@ -136,7 +136,6 @@ internal class ProfileScopedDataStore(private val delegate: DataStore<Preference
         "active_provider",
         "disabled_plugins",
         "extra_content_enabled",
-        "search_plugins_and_addons",
         "include_adult_results",
         "tmdb_direct_enabled",
         "tmdb_api_key",
