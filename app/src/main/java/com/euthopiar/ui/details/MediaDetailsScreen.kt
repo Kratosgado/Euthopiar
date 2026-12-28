@@ -746,6 +746,7 @@ fun MediaDetailsScreen(
                                                 context = context,
                                                 title = detail.title,
                                                 year = detail.year,
+                                                synopsis = detail.synopsis,
                                                 posterUrl = detail.posterUrl ?: detail.backdropUrl,
                                                 trailerUrl = detail.trailerUrl,
                                             )
@@ -1302,6 +1303,7 @@ fun MediaDetailsScreen(
                                                     context = context,
                                                     title = detail.title,
                                                     year = detail.year,
+                                                    synopsis = detail.synopsis,
                                                     posterUrl = detail.posterUrl ?: detail.backdropUrl,
                                                     trailerUrl = detail.trailerUrl,
                                                 )

@@ -22,12 +22,15 @@ private const val SHARE_DIR = "shared"
 private const val POSTER_LOAD_TIMEOUT_MS = 5_000L
 
 /**
- * Builds the share text for a title, including the trailer link when available.
+ * Builds the share text for a title: name, synopsis and trailer link, whichever are available.
  */
-fun buildMediaShareText(title: String, year: Int?, trailerUrl: String?): String {
+fun buildMediaShareText(title: String, year: Int?, synopsis: String?, trailerUrl: String?): String {
     val yearSuffix = if (year != null && year != 0) " ($year)" else ""
     return buildString {
-        append("Watch ").append(title).append(yearSuffix).append(" on Euthopiar")
+        append(title).append(yearSuffix)
+        if (!synopsis.isNullOrBlank()) {
+            append("\n\n").append(synopsis.trim())
+        }
         if (!trailerUrl.isNullOrBlank()) {
             append("\n\nTrailer: ").append(trailerUrl)
         }
@@ -35,18 +38,19 @@ fun buildMediaShareText(title: String, year: Int?, trailerUrl: String?): String 
 }
 
 /**
- * Opens the system share sheet for a title: poster attached, trailer link in the text.
+ * Opens the system share sheet for a title: poster attached, synopsis and trailer link in the text.
  */
 suspend fun shareMedia(
     context: Context,
     title: String,
     year: Int?,
+    synopsis: String?,
     posterUrl: String?,
     trailerUrl: String?,
 ) = shareWithImage(
     context = context,
     title = title,
-    text = buildMediaShareText(title, year, trailerUrl),
+    text = buildMediaShareText(title, year, synopsis, trailerUrl),
     imageUrl = posterUrl,
 )
 

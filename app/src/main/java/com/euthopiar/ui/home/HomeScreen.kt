@@ -41,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import com.euthopiar.R
 import com.euthopiar.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.euthopiar.ui.theme.rememberWindowDimensions
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -286,6 +287,8 @@ fun HomeScreen(
     val navLayout = LocalNavigationLayout.current
     val isIgnitionActive by com.euthopiar.ui.splash.AppLaunchCoordinator.isIgnitionActive.collectAsState()
     val revealedRowKeys = remember { mutableSetOf<Any>() }
+
+    val shareScope = androidx.compose.runtime.rememberCoroutineScope()
 
     CompositionLocalProvider(LocalLongPressHazeState provides homeHazeState) {
         Box(
@@ -967,17 +970,22 @@ fun HomeScreen(
             },
             onShare = {
                 quickActionItem = null
-                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_SUBJECT, item.title)
-                    putExtra(android.content.Intent.EXTRA_TEXT, context.getString(R.string.home_share_text, item.title))
-                }
-                context.startActivity(
-                    android.content.Intent.createChooser(
-                        shareIntent,
-                        context.getString(R.string.home_share_chooser, item.title)
+                shareScope.launch {
+                    // Cards carry no synopsis, so look it up; share without it if that is slow or fails.
+                    val detail = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                        runCatching {
+                            com.euthopiar.core.repository.ProviderRepository.Default.getDetails(item)
+                        }.getOrNull()
+                    }
+                    com.euthopiar.ui.util.shareMedia(
+                        context = context,
+                        title = item.title,
+                        year = detail?.year ?: item.year,
+                        synopsis = detail?.synopsis,
+                        posterUrl = item.posterUrl ?: detail?.posterUrl,
+                        trailerUrl = detail?.trailerUrl,
                     )
-                )
+                }
             },
             onDownload = {
                 quickActionItem = null
