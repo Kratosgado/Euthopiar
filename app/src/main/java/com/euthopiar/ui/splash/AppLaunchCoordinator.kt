@@ -35,8 +35,15 @@ object AppLaunchCoordinator {
     private val _wordmarkTargetOffset = MutableStateFlow<Offset?>(null)
     val wordmarkTargetOffset: StateFlow<Offset?> = _wordmarkTargetOffset.asStateFlow()
 
+    private val _retryRequestCount = MutableStateFlow(0)
+    val retryRequestCount: StateFlow<Int> = _retryRequestCount.asStateFlow()
+
     var hasCompletedInitialLaunch: Boolean = false
         private set
+
+    fun requestCatalogRetry() {
+        _retryRequestCount.value += 1
+    }
 
     fun notifyHomeDataReady() {
         _isHomeDataReady.value = true
@@ -79,6 +86,7 @@ object AppLaunchCoordinator {
         homeRevealFraction.floatValue = 0f
         _destinationMode.value = LaunchDestinationMode.UNKNOWN
         _wordmarkTargetOffset.value = null
+        _retryRequestCount.value = 0
         hasCompletedInitialLaunch = false
     }
 }

@@ -123,6 +123,13 @@ class GiftManager private constructor(private val context: Context) {
         _openSupportersWallEvents.tryEmit(Unit)
     }
 
+    private val _openSupportEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val openSupportEvents: SharedFlow<Unit> = _openSupportEvents.asSharedFlow()
+
+    fun requestOpenSupport() {
+        _openSupportEvents.tryEmit(Unit)
+    }
+
     private val _supportersWall = MutableStateFlow<BmacSupportersWallResponse?>(null)
     val supportersWall: StateFlow<BmacSupportersWallResponse?> = _supportersWall.asStateFlow()
 

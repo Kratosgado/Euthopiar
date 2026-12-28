@@ -90,16 +90,36 @@ class GiftBoxAndFeatureGateTest {
             "pixel.alpine_station" to "banners/pixel_alpine_station_180x40_24f.png",
             "pixel.zen_courtyard" to "banners/pixel_zen_courtyard_180x40_24f.png",
         )
-        assertEquals(animatedAssets.size, PixelArtCatalog.bundledBannerKeys.size)
+        val scenicAssets = mapOf(
+            "scene.coastal_lighthouse" to "banners/scenic/coastal_lighthouse.webp",
+            "scene.summer_meadow" to "banners/scenic/summer_meadow.webp",
+            "scene.midnight_viaduct" to "banners/scenic/midnight_viaduct.webp",
+            "scene.rooftop_friends" to "banners/scenic/rooftop_friends.webp",
+            "scene.coastal_friends" to "banners/scenic/coastal_friends.webp",
+            "scene.twilight_station" to "banners/scenic/twilight_station.webp",
+            "scene.lantern_festival" to "banners/scenic/lantern_festival.webp",
+            "scene.sakura_shrine" to "banners/scenic/sakura_shrine.webp",
+            "scene.cosmic_mirror" to "banners/scenic/cosmic_mirror.webp",
+        )
+        assertEquals(animatedAssets.size + scenicAssets.size, PixelArtCatalog.bundledBannerKeys.size)
         assertTrue(animatedAssets.keys.all { it in PixelArtCatalog.bundledBannerKeys })
-        PixelArtCatalog.bundledBannerKeys.forEach { key ->
+        assertTrue(scenicAssets.keys.all { it in PixelArtCatalog.bundledBannerKeys })
+        animatedAssets.forEach { (key, expectedAsset) ->
             val banner = PixelArtCatalog.resolveBanner(key)
-            val expectedAsset = animatedAssets[key]
-            assertNotNull(expectedAsset)
             assertEquals(180, banner.bitmap.width)
             assertEquals(40, banner.bitmap.height)
             assertEquals(24, banner.frameCount)
             assertEquals(100, banner.frameDurationMs)
+            assertEquals(expectedAsset, banner.spriteSheetAssetPath)
+            assertFalse(banner.isSmoothArtwork)
+            assertNotNull(banner.title)
+        }
+        scenicAssets.forEach { (key, expectedAsset) ->
+            val banner = PixelArtCatalog.resolveBanner(key)
+            assertTrue(banner.isSmoothArtwork)
+            assertEquals(1260, banner.frameWidth)
+            assertEquals(400, banner.frameHeight)
+            assertEquals(1, banner.frameCount)
             assertEquals(expectedAsset, banner.spriteSheetAssetPath)
             assertNotNull(banner.title)
         }

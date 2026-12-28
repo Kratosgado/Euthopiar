@@ -18,7 +18,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -36,7 +36,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,6 +45,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -61,11 +61,10 @@ import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -87,9 +86,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -101,40 +103,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.euthopiar.core.model.EpisodeItem
 import com.euthopiar.data.local.PlaybackHistoryEntity
-import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.tv.TvCompanionManager
 import com.euthopiar.data.tv.TvCompanionProtocol
 import com.euthopiar.data.tv.TvConnectionState
 import com.euthopiar.data.tv.TvDevice
 import com.euthopiar.data.tv.TvHandoffPayload
+import com.euthopiar.data.tv.TvNowPlayingState
 import com.euthopiar.data.tv.TvPairUriData
 import com.euthopiar.data.tv.TvPairUriParser
 import com.euthopiar.data.tv.TvRemoteCommand
 import com.euthopiar.data.tv.TvRemoteMode
-import com.euthopiar.ui.components.AppBottomSheet
+import com.euthopiar.ui.components.AppAsyncImage
+import com.euthopiar.ui.components.EuthopiarGlassDialog
+import com.euthopiar.ui.components.EuthopiarSlideUpSheet
 import com.euthopiar.ui.components.LocalSnackbarController
 import com.euthopiar.ui.icons.LucideIcons
 import com.euthopiar.ui.player.formatTimecode
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
+import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
-import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeM
-import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.Warning
-import com.euthopiar.ui.theme.appleFrostedEdgeIllumination
-import com.euthopiar.ui.theme.liquidGlassButtonEdgeOverlay
 import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TvCompanionSheet(
     pendingHandoff: TvHandoffPayload? = null,
@@ -147,9 +147,11 @@ fun TvCompanionSheet(
 ) {
     val snackbarController = LocalSnackbarController.current
 
-    AppBottomSheet(
-        onDismissRequest = onDismiss,
-        isOverVideo = isOverVideo
+    EuthopiarSlideUpSheet(
+        onDismiss = onDismiss,
+        useSeparateWindow = true,
+        isOverVideo = isOverVideo,
+        paneTitleText = "Euthopiar TV"
     ) {
         Column(
             modifier = Modifier
@@ -165,7 +167,8 @@ fun TvCompanionSheet(
                 episodePlaybackMap = episodePlaybackMap,
                 preselectedTv = preselectedTv,
                 onHandoffSent = { onHandoffSent?.invoke() },
-                onShowMessage = { msg -> snackbarController.show(msg) }
+                onShowMessage = { msg -> snackbarController.show(msg) },
+                showHeaderTitle = true
             )
         }
     }
@@ -179,11 +182,13 @@ fun TvCompanionPanel(
     preselectedTv: TvDevice? = null,
     onHandoffSent: (() -> Unit)? = null,
     onShowMessage: ((String) -> Unit)? = null,
+    showHeaderTitle: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
+    val isAmoled = LocalAmoledMode.current
     val coroutineScope = rememberCoroutineScope()
 
     val tvManager = remember { TvCompanionManager.getInstance(context) }
@@ -203,12 +208,27 @@ fun TvCompanionPanel(
     var pinInput by remember { mutableStateOf("") }
     var showManualEntry by remember { mutableStateOf(false) }
     var showSwitchTvPairing by remember { mutableStateOf(false) }
+    var forgetCandidateTv by remember { mutableStateOf<TvDevice?>(null) }
+    var handoffDismissedKey by remember(pendingHandoff) { mutableStateOf<String?>(null) }
 
     var actionFeedback by remember { mutableStateOf<String?>(null) }
     var isActionError by remember { mutableStateOf(false) }
     var isSendingHandoff by remember { mutableStateOf(false) }
     var isPushingAddons by remember { mutableStateOf(false) }
     var isPushingDebrid by remember { mutableStateOf(false) }
+
+    val handoffKey = remember(pendingHandoff) {
+        pendingHandoff?.let { "${it.mediaId}:${it.seasonNumber}:${it.episodeNumber}:${it.positionMs}" }
+    }
+    val visibleHandoff = pendingHandoff?.takeIf { handoffKey != handoffDismissedKey }
+
+    val clearTransientError = {
+        tvManager.clearLastError()
+        if (isActionError) {
+            actionFeedback = null
+            isActionError = false
+        }
+    }
 
     LaunchedEffect(preselectedTv) {
         if (preselectedTv != null) {
@@ -240,6 +260,24 @@ fun TvCompanionPanel(
         else -> null
     }
 
+    // Secondary UI-side safety deduplication against savedTv / activeRemoteTv
+    val nearbyTvs = remember(discoveredTvs, savedTv, activeRemoteTv) {
+        val currentSaved = savedTv
+        val currentActive = activeRemoteTv
+        discoveredTvs.filterNot { candidate ->
+            val matchesSaved = currentSaved != null && (
+                (candidate.id.isNotBlank() && candidate.id == currentSaved.id) ||
+                    (candidate.host == currentSaved.host && candidate.port == currentSaved.port) ||
+                    (currentSaved.id.contains(':') && candidate.name.equals(currentSaved.name, ignoreCase = true))
+                )
+            val matchesActive = currentActive != null && (
+                (candidate.id.isNotBlank() && candidate.id == currentActive.id) ||
+                    (candidate.host == currentActive.host && candidate.port == currentActive.port)
+                )
+            matchesSaved || matchesActive
+        }
+    }
+
     DisposableEffect(activeRemoteTv == null) {
         if (activeRemoteTv == null) {
             tvManager.startContinuousDiscovery()
@@ -251,6 +289,7 @@ fun TvCompanionPanel(
 
     val performPair: (String, String) -> Unit = { targetHost, cleanPin ->
         coroutineScope.launch {
+            clearTransientError()
             actionFeedback = null
             val pairRes = tvManager.pairWithTv(targetHost, cleanPin)
             pairRes.fold(
@@ -260,10 +299,11 @@ fun TvCompanionPanel(
                     selectedTv = null
                     isActionError = false
                     try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                    if (pendingHandoff != null) {
-                        val playRes = tvManager.playOnTv(pendingHandoff)
+                    if (visibleHandoff != null) {
+                        val playRes = tvManager.playOnTv(visibleHandoff)
                         playRes.fold(
                             onSuccess = {
+                                handoffDismissedKey = handoffKey
                                 val msg = "Paired & playing on ${tv.name}"
                                 actionFeedback = msg
                                 onShowMessage?.invoke(msg)
@@ -271,7 +311,7 @@ fun TvCompanionPanel(
                             },
                             onFailure = { err ->
                                 isActionError = true
-                                actionFeedback = err.message
+                                actionFeedback = err.message ?: "Unable to start playback on TV"
                             }
                         )
                     } else {
@@ -291,7 +331,26 @@ fun TvCompanionPanel(
     val performQrUriPair: (TvPairUriData) -> Unit = { qr ->
         hostInput = "${qr.host}:${qr.port}"
         pinInput = qr.pin
+        clearTransientError()
         performPair(hostInput, qr.pin)
+    }
+
+    val performSendCommand: (TvRemoteCommand) -> Unit = { cmd ->
+        coroutineScope.launch {
+            tvManager.sendCommand(cmd).fold(
+                onSuccess = {
+                    if (lastError != null || isActionError) {
+                        clearTransientError()
+                    }
+                },
+                onFailure = { err ->
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Command failed — check TV connection"
+                    isActionError = true
+                    actionFeedback = msg
+                }
+            )
+        }
     }
 
     Column(
@@ -313,8 +372,9 @@ fun TvCompanionPanel(
         ) { targetTv ->
             if (targetTv == null) {
                 TvPairingView(
-                    pendingHandoff = pendingHandoff,
-                    discoveredTvs = discoveredTvs,
+                    showHeaderTitle = showHeaderTitle,
+                    pendingHandoff = visibleHandoff,
+                    discoveredTvs = nearbyTvs,
                     savedTv = savedTv,
                     selectedTv = selectedTv,
                     connectionState = connectionState,
@@ -323,9 +383,16 @@ fun TvCompanionPanel(
                     pinInput = pinInput,
                     showManualEntry = showManualEntry,
                     showBackToRemote = showSwitchTvPairing && (connectedTv != null || savedTv != null),
-                    onBackToRemote = { showSwitchTvPairing = false },
-                    onRefreshDiscovery = { tvManager.refreshDiscovery() },
+                    onBackToRemote = {
+                        clearTransientError()
+                        showSwitchTvPairing = false
+                    },
+                    onRefreshDiscovery = {
+                        clearTransientError()
+                        tvManager.refreshDiscovery()
+                    },
                     onSelectDiscoveredTv = { tv ->
+                        clearTransientError()
                         selectedTv = tv
                         hostInput = "${tv.host}:${tv.port}"
                         showManualEntry = false
@@ -333,10 +400,12 @@ fun TvCompanionPanel(
                         try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
                     },
                     onClearSelectedTv = {
+                        clearTransientError()
                         selectedTv = null
                         pinInput = ""
                     },
                     onHostInputChange = { next ->
+                        clearTransientError()
                         val qr = TvPairUriParser.parse(next)
                         if (qr != null) {
                             performQrUriPair(qr)
@@ -344,55 +413,57 @@ fun TvCompanionPanel(
                             hostInput = next
                         }
                     },
-                    onPinInputChange = { pinInput = it },
+                    onPinInputChange = { next ->
+                        clearTransientError()
+                        pinInput = next
+                    },
                     onPinComplete = { pin6 ->
+                        clearTransientError()
                         val target = selectedTv?.let { "${it.host}:${it.port}" } ?: hostInput
                         if (target.isNotBlank()) performPair(target, pin6)
                     },
                     onQrUriPasted = performQrUriPair,
-                    onToggleManualEntry = { showManualEntry = !showManualEntry },
+                    onToggleManualEntry = {
+                        clearTransientError()
+                        showManualEntry = !showManualEntry
+                    },
                     onPairSubmit = {
                         val target = selectedTv?.let { "${it.host}:${it.port}" } ?: hostInput
                         performPair(target, pinInput)
                     },
+                    onDismissHandoff = { handoffDismissedKey = handoffKey },
                     onReconnectSaved = {
                         coroutineScope.launch {
+                            clearTransientError()
                             actionFeedback = null
                             val res = tvManager.reconnectSavedTv()
                             if (res.isSuccess) {
                                 showSwitchTvPairing = false
-                                if (pendingHandoff != null) {
-                                    val playRes = tvManager.playOnTv(pendingHandoff)
+                                if (visibleHandoff != null) {
+                                    val playRes = tvManager.playOnTv(visibleHandoff)
                                     playRes.fold(
                                         onSuccess = {
+                                            handoffDismissedKey = handoffKey
                                             isActionError = false
-                                            val msg = "Playing \"${pendingHandoff.title}\" on ${savedTv?.name ?: "TV"}"
+                                            val msg = "Playing \"${visibleHandoff.title}\" on ${savedTv?.name ?: "TV"}"
                                             actionFeedback = msg
                                             onShowMessage?.invoke(msg)
                                             onHandoffSent?.invoke()
                                         },
                                         onFailure = { err ->
                                             isActionError = true
-                                            actionFeedback = err.message
+                                            actionFeedback = err.message ?: "Unable to start playback on TV"
                                         }
                                     )
                                 }
                             } else {
                                 isActionError = true
-                                actionFeedback = res.exceptionOrNull()?.message
+                                actionFeedback = res.exceptionOrNull()?.message ?: "Could not reach TV on Wi-Fi"
                             }
                         }
                     },
-                    onForgetSaved = {
-                        val tvName = savedTv?.name ?: "TV"
-                        tvManager.disconnect(forgetSaved = true)
-                        selectedTv = null
-                        hostInput = ""
-                        pinInput = ""
-                        isActionError = false
-                        val msg = "Forgot $tvName"
-                        actionFeedback = msg
-                        onShowMessage?.invoke(msg)
+                    onRequestForgetSaved = {
+                        savedTv?.let { forgetCandidateTv = it }
                     }
                 )
             } else {
@@ -401,22 +472,25 @@ fun TvCompanionPanel(
                     isReconnecting = connectionState == TvConnectionState.RECONNECTING,
                     nowPlaying = nowPlaying,
                     remoteMode = remoteMode,
-                    pendingHandoff = pendingHandoff,
+                    pendingHandoff = visibleHandoff,
                     availableEpisodes = availableEpisodes,
                     episodePlaybackMap = episodePlaybackMap,
                     isSendingHandoff = isSendingHandoff,
                     isPushingAddons = isPushingAddons,
                     isPushingDebrid = isPushingDebrid,
-                    onSendCommand = { cmd -> tvManager.sendCommandAsync(cmd) },
+                    onSendCommand = performSendCommand,
                     onSetRemoteMode = { tvManager.setRemoteMode(it) },
+                    onDismissHandoff = { handoffDismissedKey = handoffKey },
                     onSendHandoff = { handoff ->
                         coroutineScope.launch {
+                            clearTransientError()
                             isSendingHandoff = true
                             actionFeedback = null
                             val res = tvManager.playOnTv(handoff)
                             isSendingHandoff = false
                             res.fold(
                                 onSuccess = {
+                                    handoffDismissedKey = handoffKey
                                     isActionError = false
                                     try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
                                     val epTag = TvCompanionProtocol.formatEpisodeTag(handoff.seasonNumber, handoff.episodeNumber)
@@ -438,6 +512,7 @@ fun TvCompanionPanel(
                     },
                     onPushConfig = { addons, debrid ->
                         coroutineScope.launch {
+                            clearTransientError()
                             if (addons) isPushingAddons = true
                             if (debrid) isPushingDebrid = true
                             try {
@@ -452,7 +527,10 @@ fun TvCompanionPanel(
                             }
                         }
                     },
-                    onSwitchTv = { showSwitchTvPairing = true },
+                    onSwitchTv = {
+                        clearTransientError()
+                        showSwitchTvPairing = true
+                    },
                     onDisconnect = {
                         val tvName = activeRemoteTv?.name ?: savedTv?.name ?: "TV"
                         tvManager.disconnect(forgetSaved = false)
@@ -462,17 +540,8 @@ fun TvCompanionPanel(
                         actionFeedback = msg
                         onShowMessage?.invoke(msg)
                     },
-                    onForgetTv = {
-                        val tvName = activeRemoteTv?.name ?: savedTv?.name ?: "TV"
-                        tvManager.disconnect(forgetSaved = true)
-                        showSwitchTvPairing = false
-                        selectedTv = null
-                        hostInput = ""
-                        pinInput = ""
-                        isActionError = false
-                        val msg = "Forgot $tvName"
-                        actionFeedback = msg
-                        onShowMessage?.invoke(msg)
+                    onRequestForgetTv = {
+                        forgetCandidateTv = targetTv
                     }
                 )
             }
@@ -493,12 +562,16 @@ fun TvCompanionPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(if (isErrorBanner) EuthopiarColors.DestructiveSurface else EuthopiarColors.SurfaceSubtle)
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(
+                        if (isErrorBanner) EuthopiarColors.DestructiveSurface
+                        else SettingsV3Tokens.slab(isAmoled)
+                    )
                     .border(
-                        width = EuthopiarGlassTokens.HairlineWidth,
-                        color = if (isErrorBanner) EuthopiarColors.Error.copy(alpha = 0.35f) else EuthopiarGlassTokens.HairlineBorder,
-                        shape = ShapeM
+                        width = 1.dp,
+                        color = if (isErrorBanner) EuthopiarColors.Error.copy(alpha = 0.35f)
+                        else SettingsV3Tokens.HairlineStrong,
+                        shape = SettingsV3Tokens.SlabShape
                     )
                     .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing12),
                 verticalAlignment = Alignment.CenterVertically,
@@ -518,7 +591,7 @@ fun TvCompanionPanel(
                         fontFamily = AppFontFamily,
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
-                        color = if (isErrorBanner) EuthopiarColors.DestructiveText else EuthopiarColors.TextWhite88
+                        color = if (isErrorBanner) EuthopiarColors.DestructiveText else SettingsV3Tokens.TextPrimary
                     ),
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -527,10 +600,38 @@ fun TvCompanionPanel(
             }
         }
     }
+
+    forgetCandidateTv?.let { tvToForget ->
+        EuthopiarGlassDialog(
+            title = "Forget TV?",
+            message = "Remove ${tvToForget.name} (${tvToForget.host}) from this device. You'll need to enter a new 6-digit PIN to pair it again.",
+            confirmText = "Forget TV",
+            dismissText = "Cancel",
+            icon = Icons.Outlined.DeleteOutline,
+            isDestructive = true,
+            onConfirm = {
+                val tvName = tvToForget.name
+                forgetCandidateTv = null
+                tvManager.disconnect(forgetSaved = true)
+                showSwitchTvPairing = false
+                selectedTv = null
+                hostInput = ""
+                pinInput = ""
+                isActionError = false
+                val msg = "Forgot $tvName"
+                actionFeedback = msg
+                onShowMessage?.invoke(msg)
+            },
+            onDismiss = {
+                forgetCandidateTv = null
+            }
+        )
+    }
 }
 
 @Composable
 private fun TvPairingView(
+    showHeaderTitle: Boolean,
     pendingHandoff: TvHandoffPayload?,
     discoveredTvs: List<TvDevice>,
     savedTv: TvDevice?,
@@ -551,37 +652,50 @@ private fun TvPairingView(
     onQrUriPasted: (TvPairUriData) -> Unit,
     onToggleManualEntry: () -> Unit,
     onPairSubmit: () -> Unit,
+    onDismissHandoff: () -> Unit,
     onReconnectSaved: () -> Unit,
-    onForgetSaved: () -> Unit
+    onRequestForgetSaved: () -> Unit
 ) {
+    val isAmoled = LocalAmoledMode.current
     val isConnecting = connectionState == TvConnectionState.CONNECTING
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
     ) {
-        // Header Row
+        // Header Row (only renders "Euthopiar TV" when hosted inside a sheet; SettingsPage already shows it)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = Dimens.spacing12)) {
-                Text(
-                    text = "Euthopiar TV",
-                    style = AppGlassTypography.sheetTitle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (showHeaderTitle) {
+                    Text(
+                        text = "Euthopiar TV",
+                        style = AppGlassTypography.sheetTitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
                 Text(
                     text = if (isDiscovering) "Scanning Wi-Fi for Euthopiar TV…" else "Select your TV on Wi-Fi or enter its IP",
-                    style = AppGlassTypography.sheetSubtitle,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = SettingsV3Tokens.TextSecondary
+                    ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (showBackToRemote) {
                     HeaderIconCircleButton(
                         icon = Icons.Outlined.Close,
@@ -604,17 +718,17 @@ private fun TvPairingView(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
-                    .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing12),
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.SlabShape)
+                    .padding(start = Dimens.spacing12, end = Dimens.spacing4, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.CastConnected,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = SettingsV3Tokens.IconTint,
                     modifier = Modifier.size(Dimens.iconM)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -627,28 +741,50 @@ private fun TvPairingView(
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.5.sp,
-                            color = Color.White
+                            color = SettingsV3Tokens.TextPrimary
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Pair a TV below to start playing",
-                        style = AppGlassTypography.caption,
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.5.sp,
+                            color = SettingsV3Tokens.TextSecondary
+                        ),
                         maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(Dimens.minTouchTarget)
+                        .pressable(
+                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            role = Role.Button,
+                            onClickLabel = "Dismiss handoff",
+                            onClick = onDismissHandoff
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Dismiss",
+                        tint = SettingsV3Tokens.TextSecondary,
+                        modifier = Modifier.size(Dimens.iconS)
                     )
                 }
             }
         }
 
-        // Quick Reconnect Card for Previously Paired TV
+        // Quick Reconnect Slab for Previously Paired TV
         if (savedTv != null) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(EuthopiarColors.SurfaceSubtle)
-                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SlabShape)
                     .padding(Dimens.spacing16),
                 verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
             ) {
@@ -656,12 +792,21 @@ private fun TvPairingView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Tv,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(Dimens.iconL)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(SettingsV3Tokens.ControlShape)
+                            .background(SettingsV3Tokens.well(isAmoled))
+                            .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.ControlShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tv,
+                            contentDescription = null,
+                            tint = SettingsV3Tokens.IconTint,
+                            modifier = Modifier.size(Dimens.iconM)
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = savedTv.name,
@@ -669,7 +814,7 @@ private fun TvPairingView(
                                 fontFamily = AppFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.sp,
-                                color = EuthopiarColors.TextWhite96
+                                color = SettingsV3Tokens.TextPrimary
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -679,7 +824,7 @@ private fun TvPairingView(
                             style = TextStyle(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp,
-                                color = EuthopiarColors.TextWhite54
+                                color = SettingsV3Tokens.TextSecondary
                             ).tabularNumbers(),
                             maxLines = 1
                         )
@@ -707,7 +852,7 @@ private fun TvPairingView(
                         if (isConnecting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(Dimens.iconS),
-                                color = EuthopiarColors.TextDark,
+                                color = SettingsV3Tokens.DarkInk,
                                 strokeWidth = 2.dp
                             )
                         } else {
@@ -724,17 +869,22 @@ private fun TvPairingView(
                             .pressable(
                                 scaleDown = EuthopiarMotionTokens.PressScaleLarge,
                                 role = Role.Button,
-                                onClick = onForgetSaved
+                                onClick = onRequestForgetSaved
                             )
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f), CircleShape)
-                            .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape)
+                            .background(EuthopiarColors.DestructiveSurface, CircleShape)
+                            .border(1.dp, EuthopiarColors.Error.copy(alpha = 0.28f), CircleShape)
                             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "Forget",
-                            style = AppGlassTypography.secondaryButton,
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.5.sp,
+                                color = EuthopiarColors.DestructiveText
+                            ),
                             maxLines = 1
                         )
                     }
@@ -742,19 +892,26 @@ private fun TvPairingView(
             }
         }
 
-        // Discovered Nearby TVs
+        // Discovered Nearby TVs (deduplicated against savedTv)
         Text(
             text = "Nearby TVs on Wi-Fi",
-            style = AppGlassTypography.sectionTitle.copy(fontSize = 14.sp)
+            style = TextStyle(
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = SettingsV3Tokens.TextSecondary
+            ),
+            modifier = Modifier.padding(top = Dimens.spacing4)
         )
 
         if (discoveredTvs.isEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(EuthopiarColors.SurfaceSubtle)
-                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SlabShape)
                     .padding(Dimens.spacing16),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
@@ -762,44 +919,52 @@ private fun TvPairingView(
                 if (isDiscovering) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(Dimens.iconS),
-                        color = Color.White,
+                        color = SettingsV3Tokens.IconTint,
                         strokeWidth = 1.8.dp
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Outlined.Tv,
                         contentDescription = null,
-                        tint = EuthopiarColors.TextWhite54,
+                        tint = SettingsV3Tokens.IconTint,
                         modifier = Modifier.size(Dimens.iconM)
                     )
                 }
                 Text(
-                    text = if (isDiscovering) {
-                        "Open Euthopiar TV on the same Wi-Fi network…"
-                    } else {
-                        "No TV found automatically. Use Scan above or enter your TV IP manually."
+                    text = when {
+                        isDiscovering -> "Open Euthopiar TV on the same Wi-Fi network…"
+                        savedTv != null -> "No other TV found on Wi-Fi. Tap Scan to refresh or enter an IP."
+                        else -> "No TV found automatically. Tap Scan above or enter your TV IP manually."
                     },
-                    style = AppGlassTypography.caption,
+                    style = TextStyle(
+                        fontFamily = AppSmallFontFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = SettingsV3Tokens.TextSecondary
+                    ),
                     modifier = Modifier.weight(1f)
                 )
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
-                discoveredTvs.forEach { tv ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SlabShape)
+            ) {
+                discoveredTvs.forEachIndexed { idx, tv ->
+                    if (idx > 0) {
+                        SettingsV3Divider(startIndent = SettingsV3Tokens.DividerIndentWithIcon)
+                    }
                     val isSelected = selectedTv?.let { it.host == tv.host && it.port == tv.port } == true
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                            .clip(ShapeM)
-                            .background(if (isSelected) Color.White.copy(alpha = 0.12f) else EuthopiarColors.SurfaceSubtle)
-                            .border(
-                                width = if (isSelected) Dimens.StrokeWidth else EuthopiarGlassTokens.HairlineWidth,
-                                color = if (isSelected) EuthopiarColors.HairlineBorderActive else EuthopiarGlassTokens.HairlineBorder,
-                                shape = ShapeM
-                            )
+                            .defaultMinSize(minHeight = 56.dp)
+                            .background(if (isSelected) Color.White.copy(alpha = 0.06f) else Color.Transparent)
                             .pressable(
-                                scaleDown = 0.98f,
+                                scaleDown = 0.99f,
                                 role = Role.Button,
                                 onClick = { onSelectDiscoveredTv(tv) }
                             )
@@ -810,7 +975,7 @@ private fun TvPairingView(
                         Icon(
                             imageVector = Icons.Outlined.Tv,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = SettingsV3Tokens.IconTint,
                             modifier = Modifier.size(Dimens.iconM)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -820,7 +985,7 @@ private fun TvPairingView(
                                     fontFamily = AppFontFamily,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 14.5.sp,
-                                    color = EuthopiarColors.TextWhite96
+                                    color = SettingsV3Tokens.TextPrimary
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -830,7 +995,7 @@ private fun TvPairingView(
                                 style = TextStyle(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
-                                    color = EuthopiarColors.TextWhite54
+                                    color = SettingsV3Tokens.TextSecondary
                                 ).tabularNumbers(),
                                 maxLines = 1
                             )
@@ -838,7 +1003,12 @@ private fun TvPairingView(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isSelected) Color.White else Color.White.copy(alpha = 0.12f))
+                                .background(if (isSelected) Color.White else SettingsV3Tokens.well(isAmoled))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) Color.Transparent else SettingsV3Tokens.HairlineStrong,
+                                    shape = CircleShape
+                                )
                                 .padding(horizontal = Dimens.spacing12, vertical = 6.dp)
                         ) {
                             Text(
@@ -847,7 +1017,7 @@ private fun TvPairingView(
                                     fontFamily = AppFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
-                                    color = if (isSelected) EuthopiarColors.TextDark else Color.White
+                                    color = if (isSelected) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextPrimary
                                 )
                             )
                         }
@@ -856,14 +1026,14 @@ private fun TvPairingView(
             }
         }
 
-        // Focused 6-Digit PIN Card when a TV is chosen OR Manual IP is opened
+        // Focused 6-Digit PIN Slab when a TV is chosen OR Manual IP is opened
         if (selectedTv != null || showManualEntry) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(EuthopiarColors.SurfaceSubtle)
-                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.SlabShape)
                     .padding(Dimens.spacing16),
                 verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
             ) {
@@ -878,23 +1048,35 @@ private fun TvPairingView(
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.5.sp,
-                            color = Color.White
+                            color = SettingsV3Tokens.TextPrimary
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (selectedTv != null) {
-                        Text(
-                            text = "Change",
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.sp,
-                                color = EuthopiarColors.TextWhite72
-                            ),
-                            modifier = Modifier.clickable(onClick = onClearSelectedTv)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                .clip(SettingsV3Tokens.ControlShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Change selected TV",
+                                    onClick = onClearSelectedTv
+                                )
+                                .padding(horizontal = Dimens.spacing8),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Change",
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.5.sp,
+                                    color = SettingsV3Tokens.TextSecondary
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -927,21 +1109,26 @@ private fun TvPairingView(
                             onClick = onPairSubmit
                         )
                         .clip(CircleShape)
-                        .background(if (canPair) Color.White else EuthopiarColors.SurfaceSelected, CircleShape)
+                        .background(if (canPair) Color.White else SettingsV3Tokens.well(isAmoled), CircleShape)
+                        .border(
+                            width = 1.dp,
+                            color = if (canPair) Color.Transparent else SettingsV3Tokens.HairlineStrong,
+                            shape = CircleShape
+                        )
                         .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isConnecting) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(Dimens.iconS),
-                            color = EuthopiarColors.TextDark,
+                            color = SettingsV3Tokens.DarkInk,
                             strokeWidth = 2.dp
                         )
                     } else {
                         Text(
                             text = if (pendingHandoff != null) "Pair & Play on TV" else "Pair TV",
                             style = AppGlassTypography.primaryButton.copy(
-                                color = if (canPair) EuthopiarColors.TextDark else EuthopiarColors.TextWhite42
+                                color = if (canPair) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextMuted
                             ),
                             maxLines = 1
                         )
@@ -950,24 +1137,33 @@ private fun TvPairingView(
             }
         }
 
-        // Collapsible "Enter IP manually" link + subtle QR tip
+        // Honest pairing tip + >=48dp "Enter IP" toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Tip: Scan TV's QR code with camera to pair",
-                style = AppGlassTypography.caption,
-                maxLines = 1,
+                text = "Open TV's pairing link or paste it into IP/PIN",
+                style = TextStyle(
+                    fontFamily = AppSmallFontFamily,
+                    fontSize = 11.5.sp,
+                    color = SettingsV3Tokens.TextMuted
+                ),
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)
             )
             Row(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
                     .clip(CircleShape)
-                    .clickable(onClick = onToggleManualEntry)
-                    .padding(horizontal = Dimens.spacing8, vertical = 6.dp),
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = if (showManualEntry) "Hide IP entry" else "Enter TV IP manually",
+                        onClick = onToggleManualEntry
+                    )
+                    .padding(horizontal = Dimens.spacing12),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -976,14 +1172,14 @@ private fun TvPairingView(
                     style = TextStyle(
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                        color = Color.White
+                        fontSize = 12.5.sp,
+                        color = SettingsV3Tokens.TextPrimary
                     )
                 )
                 Icon(
                     imageVector = if (showManualEntry) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = SettingsV3Tokens.IconTint,
                     modifier = Modifier.size(Dimens.iconS)
                 )
             }
@@ -995,7 +1191,7 @@ private fun TvPairingView(
 private fun TvRemoteControlView(
     tv: TvDevice,
     isReconnecting: Boolean,
-    nowPlaying: com.euthopiar.data.tv.TvNowPlayingState?,
+    nowPlaying: TvNowPlayingState?,
     remoteMode: TvRemoteMode,
     pendingHandoff: TvHandoffPayload?,
     availableEpisodes: List<EpisodeItem>,
@@ -1005,12 +1201,14 @@ private fun TvRemoteControlView(
     isPushingDebrid: Boolean,
     onSendCommand: (TvRemoteCommand) -> Unit,
     onSetRemoteMode: (TvRemoteMode) -> Unit,
+    onDismissHandoff: () -> Unit,
     onSendHandoff: (TvHandoffPayload) -> Unit,
     onPushConfig: (Boolean, Boolean) -> Unit,
     onSwitchTv: () -> Unit,
     onDisconnect: () -> Unit,
-    onForgetTv: () -> Unit
+    onRequestForgetTv: () -> Unit
 ) {
+    val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
     val inputFocusedOnTv = nowPlaying?.activeInputFocused == true
 
@@ -1032,7 +1230,7 @@ private fun TvRemoteControlView(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
     ) {
-        // 1. Compact Header Row (Status + Name + Keyboard, Setup & 1-Tap Disconnect icons)
+        // 1. Compact Header Row (Status + Name + Keyboard & TV Settings toggle — single Disconnect lives in Connection group)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1047,7 +1245,7 @@ private fun TvRemoteControlView(
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.5.sp,
-                        color = EuthopiarColors.TextWhite96
+                        color = SettingsV3Tokens.TextPrimary
                     ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1057,7 +1255,7 @@ private fun TvRemoteControlView(
                     style = TextStyle(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.5.sp,
-                        color = if (isReconnecting) Warning else EuthopiarColors.TextWhite54
+                        color = if (isReconnecting) Warning else SettingsV3Tokens.TextSecondary
                     ).tabularNumbers(),
                     maxLines = 1
                 )
@@ -1077,7 +1275,7 @@ private fun TvRemoteControlView(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(6.dp)
+                            .padding(8.dp)
                             .size(7.dp)
                             .clip(CircleShape)
                             .background(Color.White)
@@ -1087,18 +1285,12 @@ private fun TvRemoteControlView(
 
             HeaderIconCircleButton(
                 icon = Icons.Outlined.Tune,
-                contentDescription = "TV Setup & Sync",
+                contentDescription = "TV Options",
                 isActive = showSetupDrawer,
                 onClick = {
                     showSetupDrawer = !showSetupDrawer
                     if (showSetupDrawer) showKeyboardBar = false
                 }
-            )
-
-            HeaderIconCircleButton(
-                icon = Icons.Outlined.LinkOff,
-                contentDescription = "Disconnect TV",
-                onClick = onDisconnect
             )
         }
 
@@ -1119,12 +1311,13 @@ private fun TvRemoteControlView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                    .clip(ShapeM)
-                    .background(EuthopiarColors.SurfaceSubtle)
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.well(isAmoled))
                     .border(
-                        width = if (inputFocusedOnTv) Dimens.StrokeWidth else EuthopiarGlassTokens.HairlineWidth,
-                        color = if (inputFocusedOnTv) EuthopiarColors.HairlineBorderActive else EuthopiarGlassTokens.HairlineBorder,
-                        shape = ShapeM
+                        width = 1.dp,
+                        color = if (inputFocusedOnTv) Color.White.copy(alpha = 0.55f)
+                        else SettingsV3Tokens.HairlineStrong,
+                        shape = SettingsV3Tokens.SlabShape
                     )
                     .padding(start = Dimens.spacing12, end = Dimens.spacing4),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1134,7 +1327,11 @@ private fun TvRemoteControlView(
                     if (keyboardText.isEmpty()) {
                         Text(
                             text = nowPlaying?.currentInputHint?.ifBlank { null } ?: "Type text to send to TV…",
-                            style = TextStyle(fontFamily = AppFontFamily, fontSize = 13.5.sp, color = EuthopiarColors.TextWhite42),
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontSize = 13.5.sp,
+                                color = SettingsV3Tokens.TextMuted
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1143,7 +1340,11 @@ private fun TvRemoteControlView(
                         value = keyboardText,
                         onValueChange = { keyboardText = it },
                         singleLine = true,
-                        textStyle = TextStyle(fontFamily = AppFontFamily, fontSize = 14.sp, color = Color.White),
+                        textStyle = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 14.sp,
+                            color = SettingsV3Tokens.TextPrimary
+                        ),
                         cursorBrush = SolidColor(Color.White),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { sendText() }),
@@ -1155,8 +1356,9 @@ private fun TvRemoteControlView(
                         .size(Dimens.minTouchTarget)
                         .pressable(
                             enabled = keyboardText.isNotEmpty(),
-                            scaleDown = EuthopiarMotionTokens.PressScaleLarge,
+                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                             role = Role.Button,
+                            onClickLabel = "Send text to TV",
                             onClick = sendText
                         ),
                     contentAlignment = Alignment.Center
@@ -1164,14 +1366,17 @@ private fun TvRemoteControlView(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(ShapeS)
-                            .background(if (keyboardText.isNotEmpty()) Color.White else EuthopiarColors.SurfaceSelected),
+                            .clip(SettingsV3Tokens.ControlShape)
+                            .background(
+                                if (keyboardText.isNotEmpty()) Color.White
+                                else SettingsV3Tokens.slab(isAmoled)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Send,
                             contentDescription = "Send text to TV",
-                            tint = if (keyboardText.isNotEmpty()) EuthopiarColors.TextDark else EuthopiarColors.TextWhite42,
+                            tint = if (keyboardText.isNotEmpty()) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextMuted,
                             modifier = Modifier.size(Dimens.iconS)
                         )
                     }
@@ -1179,63 +1384,101 @@ private fun TvRemoteControlView(
             }
         }
 
-        // 2b. Collapsible Setup & Sync Drawer (Addons, Debrid, Switch TV, Disconnect, Forget)
+        // 2b. Clean V3 Options Drawer: Sync / Connection / Danger (single Disconnect, safe Forget TV? confirm)
         AnimatedVisibility(
             visible = showSetupDrawer,
             enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(Motion.DurationEnter)) + expandVertically(),
             exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit)) + shrinkVertically()
         ) {
+            val busy = isPushingAddons || isPushingDebrid
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ShapeM)
-                    .background(EuthopiarColors.SurfaceSubtle)
-                    .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
-                    .padding(Dimens.spacing12),
-                verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
             ) {
-                val busy = isPushingAddons || isPushingDebrid
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
-                    RemoteActionPill(
-                        icon = Icons.Outlined.Extension,
-                        label = "Push addons",
-                        enabled = !busy,
-                        isLoading = isPushingAddons,
-                        onClick = { onPushConfig(true, false) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    RemoteActionPill(
-                        icon = Icons.Outlined.Key,
-                        label = "Push Debrid",
-                        enabled = !busy,
-                        isLoading = isPushingDebrid,
-                        onClick = { onPushConfig(false, true) },
-                        modifier = Modifier.weight(1f)
-                    )
+                // Sync group
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvOptionsGroupLabel("Sync")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    ) {
+                        RemoteActionPill(
+                            icon = Icons.Outlined.Extension,
+                            label = "Push addons",
+                            enabled = !busy,
+                            isLoading = isPushingAddons,
+                            onClick = { onPushConfig(true, false) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        RemoteActionPill(
+                            icon = Icons.Outlined.Key,
+                            label = "Push Debrid",
+                            enabled = !busy,
+                            isLoading = isPushingDebrid,
+                            onClick = { onPushConfig(false, true) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
-                    CompactTextPill(label = "Switch TV", onClick = onSwitchTv, modifier = Modifier.weight(1f))
-                    CompactTextPill(label = "Disconnect", onClick = onDisconnect, modifier = Modifier.weight(1f))
-                    CompactTextPill(label = "Forget", isDestructive = true, onClick = onForgetTv, modifier = Modifier.weight(1f))
+
+                // Connection group
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvOptionsGroupLabel("Connection")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    ) {
+                        CompactTextPill(
+                            label = "Switch TV",
+                            icon = Icons.Outlined.SwapHoriz,
+                            onClick = onSwitchTv,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactTextPill(
+                            label = "Disconnect",
+                            icon = Icons.Outlined.LinkOff,
+                            onClick = onDisconnect,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // Danger group
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TvOptionsGroupLabel("Danger")
+                    CompactTextPill(
+                        label = "Forget TV",
+                        icon = Icons.Outlined.DeleteOutline,
+                        isDestructive = true,
+                        onClick = onRequestForgetTv,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
 
-        // 3. Episode / Media Handoff Card (when launched from Details or Player)
-        if (pendingHandoff != null) {
-            TvHandoffSelectorCard(
-                tvName = tv.name,
-                initialHandoff = pendingHandoff,
-                availableEpisodes = availableEpisodes,
-                episodePlaybackMap = episodePlaybackMap,
-                isSending = isSendingHandoff,
-                onSendHandoff = onSendHandoff
-            )
+        // 3. Episode / Media Handoff Card (auto-hides on send or dismiss)
+        AnimatedVisibility(
+            visible = pendingHandoff != null,
+            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(Motion.DurationEnter, easing = Motion.EaseOutQuint)) + expandVertically(),
+            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(Motion.DurationExit, easing = Motion.EaseOutQuint)) + shrinkVertically()
+        ) {
+            if (pendingHandoff != null) {
+                TvHandoffSelectorCard(
+                    tvName = tv.name,
+                    initialHandoff = pendingHandoff,
+                    availableEpisodes = availableEpisodes,
+                    episodePlaybackMap = episodePlaybackMap,
+                    isSending = isSendingHandoff,
+                    onDismiss = onDismissHandoff,
+                    onSendHandoff = onSendHandoff
+                )
+            }
         }
 
-        // 4. Compact Now Playing Strip (when TV is playing)
+        // 4. Architectural Now Playing Artwork Card (when TV is playing)
         val activeTitle = nowPlaying?.title?.takeIf { it.isNotBlank() }
-        var lastNowPlaying by remember { mutableStateOf<com.euthopiar.data.tv.TvNowPlayingState?>(null) }
+        var lastNowPlaying by remember { mutableStateOf<TvNowPlayingState?>(null) }
         if (activeTitle != null && nowPlaying != null) {
             lastNowPlaying = nowPlaying
         }
@@ -1251,25 +1494,55 @@ private fun TvRemoteControlView(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(ShapeM)
-                        .background(EuthopiarColors.SurfaceSubtle)
-                        .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
+                        .clip(SettingsV3Tokens.SlabShape)
+                        .background(SettingsV3Tokens.slab(isAmoled))
+                        .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.SlabShape)
                         .padding(Dimens.spacing12),
-                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = Dimens.spacing8)) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 48.dp, height = 68.dp)
+                                .clip(SettingsV3Tokens.ControlShape)
+                                .background(SettingsV3Tokens.well(isAmoled))
+                                .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!np.posterUrl.isNullOrBlank()) {
+                                AppAsyncImage(
+                                    model = np.posterUrl,
+                                    contentDescription = npTitle,
+                                    titleForFallback = npTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Tv,
+                                    contentDescription = null,
+                                    tint = SettingsV3Tokens.TextMuted,
+                                    modifier = Modifier.size(Dimens.iconM)
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
                                 text = npTitle,
                                 style = TextStyle(
                                     fontFamily = AppFontFamily,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
-                                    color = Color.White
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = SettingsV3Tokens.TextPrimary
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1278,40 +1551,47 @@ private fun TvRemoteControlView(
                             if (epLine != null || !np.episodeTitle.isNullOrBlank()) {
                                 Text(
                                     text = listOfNotNull(epLine, np.episodeTitle?.takeIf { it.isNotBlank() }).joinToString(" · "),
-                                    style = AppGlassTypography.caption.tabularNumbers(),
+                                    style = TextStyle(
+                                        fontFamily = AppSmallFontFamily,
+                                        fontSize = 12.sp,
+                                        color = SettingsV3Tokens.TextSecondary
+                                    ).tabularNumbers(),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                        if (np.durationMs > 0L) {
-                            Text(
-                                text = "${formatTimecode(np.positionMs)} / ${formatTimecode(np.durationMs)}",
-                                style = AppGlassTypography.caption.copy(fontSize = 11.sp).tabularNumbers()
-                            )
-                        }
-                    }
-
-                    if (np.durationMs > 0L) {
-                        val fraction = (np.positionMs.toFloat() / np.durationMs.toFloat()).coerceIn(0f, 1f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.14f))
-                        ) {
-                            if (fraction > 0f) {
+                            if (np.durationMs > 0L) {
+                                val fraction = (np.positionMs.toFloat() / np.durationMs.toFloat()).coerceIn(0f, 1f)
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(3.dp)
-                                        .graphicsLayer {
-                                            scaleX = fraction
-                                            transformOrigin = TransformOrigin(0f, 0.5f)
-                                        }
                                         .clip(CircleShape)
-                                        .background(Color.White)
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                ) {
+                                    if (fraction > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .graphicsLayer {
+                                                    scaleX = fraction
+                                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                                }
+                                                .clip(CircleShape)
+                                                .background(Color.White)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${formatTimecode(np.positionMs)} / ${formatTimecode(np.durationMs)}",
+                                    style = TextStyle(
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 11.sp,
+                                        color = SettingsV3Tokens.TextMuted
+                                    ).tabularNumbers(),
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -1362,7 +1642,7 @@ private fun TvRemoteControlView(
             }
         }
 
-        // 5. Center Hero Navigation Area: Mode Toggle + Circular D-Pad OR Touchpad
+        // 5. Center Hero Navigation Area: Mode Toggle + Sculpted Circular D-Pad OR Touchpad (exact 228dp match)
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1376,7 +1656,7 @@ private fun TvRemoteControlView(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(232.dp),
+                    .height(228.dp),
                 contentAlignment = Alignment.Center
             ) {
                 AnimatedContent(
@@ -1429,13 +1709,14 @@ private fun TvRemoteControlView(
                         onClick = { onSendCommand(TvRemoteCommand(if (isTvPlaying) "pause" else "play")) }
                     )
                     .clip(CircleShape)
-                    .background(Color.White, CircleShape),
+                    .background(Color.White, CircleShape)
+                    .border(1.dp, Color.Black.copy(alpha = 0.12f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isTvPlaying) LucideIcons.Pause else LucideIcons.Play,
                     contentDescription = if (isTvPlaying) "Pause TV" else "Play TV",
-                    tint = EuthopiarColors.TextDark,
+                    tint = SettingsV3Tokens.DarkInk,
                     modifier = Modifier.size(Dimens.iconL)
                 )
             }
@@ -1469,6 +1750,21 @@ private fun TvRemoteControlView(
 }
 
 @Composable
+private fun TvOptionsGroupLabel(text: String) {
+    Text(
+        text = text,
+        style = TextStyle(
+            fontFamily = AppFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            lineHeight = 15.sp,
+            color = SettingsV3Tokens.TextSecondary
+        ),
+        modifier = Modifier.padding(horizontal = Dimens.spacing4)
+    )
+}
+
+@Composable
 private fun TvConnectionStatusDot(isReconnecting: Boolean) {
     val reduceMotion = LocalReduceMotion.current
     val alpha = if (isReconnecting && !reduceMotion) {
@@ -1499,8 +1795,10 @@ private fun TvHandoffSelectorCard(
     availableEpisodes: List<EpisodeItem>,
     episodePlaybackMap: Map<Pair<Int, Int>, PlaybackHistoryEntity>,
     isSending: Boolean,
+    onDismiss: () -> Unit,
     onSendHandoff: (TvHandoffPayload) -> Unit
 ) {
+    val isAmoled = LocalAmoledMode.current
     val seasons = remember(availableEpisodes) {
         availableEpisodes.map { it.seasonNumber }.distinct().sorted()
     }
@@ -1550,35 +1848,63 @@ private fun TvHandoffSelectorCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ShapeM)
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(EuthopiarGlassTokens.HairlineWidth, Color.White.copy(alpha = 0.24f), ShapeM)
+            .clip(SettingsV3Tokens.SlabShape)
+            .background(SettingsV3Tokens.slab(isAmoled))
+            .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.SlabShape)
             .padding(Dimens.spacing12),
         verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
     ) {
-        Text(
-            text = buildString {
-                append(effectivePayload.title)
-                if (epTag != null) append(" · $epTag")
-                append(resumeLabel)
-            },
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.5.sp,
-                color = Color.White
-            ).tabularNumbers(),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        effectivePayload.episodeTitle?.takeIf { it.isNotBlank() }?.let { epTitle ->
-            Text(
-                text = epTitle,
-                style = AppGlassTypography.caption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = buildString {
+                        append(effectivePayload.title)
+                        if (epTag != null) append(" · $epTag")
+                        append(resumeLabel)
+                    },
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        color = SettingsV3Tokens.TextPrimary
+                    ).tabularNumbers(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                effectivePayload.episodeTitle?.takeIf { it.isNotBlank() }?.let { epTitle ->
+                    Text(
+                        text = epTitle,
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.5.sp,
+                            color = SettingsV3Tokens.TextSecondary
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(Dimens.minTouchTarget)
+                    .pressable(
+                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                        role = Role.Button,
+                        onClickLabel = "Dismiss handoff card",
+                        onClick = onDismiss
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Dismiss",
+                    tint = SettingsV3Tokens.TextSecondary,
+                    modifier = Modifier.size(Dimens.iconS)
+                )
+            }
         }
 
         if (availableEpisodes.isNotEmpty()) {
@@ -1591,23 +1917,39 @@ private fun TvHandoffSelectorCard(
                         val active = s == selectedSeason
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) Color.White else Color.White.copy(alpha = 0.08f))
-                                .clickable {
-                                    selectedSeason = s
-                                    selectedEpisode = availableEpisodes.firstOrNull { it.seasonNumber == s }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                .clickable(
+                                    role = Role.Tab,
+                                    onClickLabel = "Season $s",
+                                    onClick = {
+                                        selectedSeason = s
+                                        selectedEpisode = availableEpisodes.firstOrNull { it.seasonNumber == s }
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "Season $s",
-                                style = TextStyle(
-                                    fontFamily = AppFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.5.sp,
-                                    color = if (active) EuthopiarColors.TextDark else EuthopiarColors.TextWhite88
-                                ).tabularNumbers()
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) Color.White else SettingsV3Tokens.well(isAmoled))
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) Color.Transparent else SettingsV3Tokens.HairlineStrong,
+                                        shape = CircleShape
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Season $s",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = if (active) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextPrimary
+                                    ).tabularNumbers()
+                                )
+                            }
                         }
                     }
                 }
@@ -1621,27 +1963,70 @@ private fun TvHandoffSelectorCard(
                     items(seasonEpisodes, key = { it.id }) { ep ->
                         val active = selectedEpisode?.id == ep.id ||
                             (selectedEpisode?.seasonNumber == ep.seasonNumber && selectedEpisode?.episodeNumber == ep.episodeNumber)
+                        val history = episodePlaybackMap[ep.seasonNumber to ep.episodeNumber]
+                        val isCompleted = history?.isCompleted == true
+                        val hasProgress = !isCompleted && (history?.currentPositionMs ?: 0L) > 5_000L
+                        val a11ySuffix = when {
+                            isCompleted -> ", watched"
+                            hasProgress -> ", in progress"
+                            else -> ""
+                        }
+
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) Color.White else Color.White.copy(alpha = 0.08f))
-                                .border(
-                                    width = EuthopiarGlassTokens.HairlineWidth,
-                                    color = if (active) Color.Transparent else EuthopiarGlassTokens.HairlineBorder,
-                                    shape = CircleShape
-                                )
-                                .clickable { selectedEpisode = ep }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                .semantics {
+                                    contentDescription = "Episode ${ep.episodeNumber}$a11ySuffix"
+                                }
+                                .clickable(
+                                    role = Role.RadioButton,
+                                    onClick = { selectedEpisode = ep }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "E${ep.episodeNumber}",
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    color = if (active) EuthopiarColors.TextDark else EuthopiarColors.TextWhite88
-                                ).tabularNumbers()
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 44.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) Color.White else SettingsV3Tokens.well(isAmoled))
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (active) Color.Transparent else SettingsV3Tokens.HairlineStrong,
+                                        shape = CircleShape
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = "E${ep.episodeNumber}",
+                                        style = TextStyle(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.sp,
+                                            color = if (active) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextPrimary
+                                        ).tabularNumbers()
+                                    )
+                                    if (isCompleted || hasProgress) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    when {
+                                                        isCompleted && active -> SettingsV3Tokens.DarkInk
+                                                        isCompleted -> EuthopiarColors.Success
+                                                        active -> SettingsV3Tokens.DarkInk.copy(alpha = 0.55f)
+                                                        else -> Color.White.copy(alpha = 0.65f)
+                                                    }
+                                                )
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1666,7 +2051,7 @@ private fun TvHandoffSelectorCard(
             if (isSending) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(Dimens.iconS),
-                    color = EuthopiarColors.TextDark,
+                    color = SettingsV3Tokens.DarkInk,
                     strokeWidth = 2.dp
                 )
             } else {
@@ -1677,7 +2062,7 @@ private fun TvHandoffSelectorCard(
                     Icon(
                         imageVector = Icons.Outlined.CastConnected,
                         contentDescription = null,
-                        tint = EuthopiarColors.TextDark,
+                        tint = SettingsV3Tokens.DarkInk,
                         modifier = Modifier.size(Dimens.iconM)
                     )
                     Text(
@@ -1700,6 +2085,7 @@ private fun HeaderIconCircleButton(
     isLoading: Boolean = false,
     onClick: () -> Unit
 ) {
+    val isAmoled = LocalAmoledMode.current
     Box(
         modifier = Modifier
             .size(Dimens.minTouchTarget)
@@ -1716,21 +2102,25 @@ private fun HeaderIconCircleButton(
             modifier = Modifier
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(if (isActive) Color.White else EuthopiarColors.SurfaceSubtle)
-                .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape),
+                .background(if (isActive) Color.White else SettingsV3Tokens.slab(isAmoled))
+                .border(
+                    width = 1.dp,
+                    color = if (isActive) Color.Transparent else SettingsV3Tokens.HairlineStrong,
+                    shape = CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             if (isLoading) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(Dimens.iconS),
-                    color = Color.White,
+                    color = SettingsV3Tokens.IconTint,
                     strokeWidth = 1.8.dp
                 )
             } else {
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDescription,
-                    tint = if (isActive) EuthopiarColors.TextDark else Color.White,
+                    tint = if (isActive) SettingsV3Tokens.DarkInk else SettingsV3Tokens.IconTint,
                     modifier = Modifier.size(Dimens.iconS)
                 )
             }
@@ -1746,23 +2136,10 @@ private fun RemoteCircleButton(
     onClick: () -> Unit
 ) {
     val isAmoled = LocalAmoledMode.current
-    val isLiquidGlass = LocalGlassStyle.current == GlassStyle.LIQUID
-    val fill = if (isLiquidGlass) Color.White.copy(alpha = 0.09f) else EuthopiarColors.SurfaceSubtle
-    val edgeMod = if (isLiquidGlass) {
-        Modifier.liquidGlassButtonEdgeOverlay(shape = CircleShape, isAmoled = isAmoled)
-    } else {
-        Modifier.appleFrostedEdgeIllumination(
-            shape = CircleShape,
-            isAmoled = isAmoled,
-            borderWidth = EuthopiarGlassTokens.HairlineWidth,
-            borderColorOverride = EuthopiarGlassTokens.HairlineBorder,
-            showBodySheen = true,
-            showInnerTopGlow = true
-        )
-    }
     Box(
         modifier = Modifier
             .size(size)
+            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
             .pressable(
                 scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                 role = Role.Button,
@@ -1770,14 +2147,14 @@ private fun RemoteCircleButton(
                 onClick = onClick
             )
             .clip(CircleShape)
-            .background(fill, CircleShape)
-            .then(edgeMod),
+            .background(SettingsV3Tokens.slab(isAmoled), CircleShape)
+            .border(1.dp, SettingsV3Tokens.HairlineStrong, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = SettingsV3Tokens.IconTint,
             modifier = Modifier.size(Dimens.iconL)
         )
     }
@@ -1790,9 +2167,10 @@ private fun MiniTransportButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAmoled = LocalAmoledMode.current
     Box(
         modifier = modifier
-            .height(42.dp)
+            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
             .pressable(
                 scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                 role = Role.Button,
@@ -1800,14 +2178,14 @@ private fun MiniTransportButton(
                 onClick = onClick
             )
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.08f), CircleShape)
-            .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape),
+            .background(SettingsV3Tokens.well(isAmoled), CircleShape)
+            .border(1.dp, SettingsV3Tokens.HairlineStrong, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = Color.White,
+            tint = SettingsV3Tokens.IconTint,
             modifier = Modifier.size(Dimens.iconM)
         )
     }
@@ -1816,30 +2194,53 @@ private fun MiniTransportButton(
 @Composable
 private fun CompactTextPill(
     label: String,
+    icon: ImageVector? = null,
     isDestructive: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    val isAmoled = LocalAmoledMode.current
+    Row(
         modifier = modifier
-            .height(40.dp)
+            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
             .pressable(
                 scaleDown = EuthopiarMotionTokens.PressScaleLarge,
                 role = Role.Button,
+                onClickLabel = label,
                 onClick = onClick
             )
-            .clip(CircleShape)
-            .background(if (isDestructive) EuthopiarColors.DestructiveSurface else Color.White.copy(alpha = 0.08f), CircleShape)
-            .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape),
-        contentAlignment = Alignment.Center
+            .clip(SettingsV3Tokens.ControlShape)
+            .background(
+                if (isDestructive) EuthopiarColors.DestructiveSurface
+                else SettingsV3Tokens.slab(isAmoled),
+                SettingsV3Tokens.ControlShape
+            )
+            .border(
+                width = 1.dp,
+                color = if (isDestructive) EuthopiarColors.Error.copy(alpha = 0.28f)
+                else SettingsV3Tokens.HairlineStrong,
+                shape = SettingsV3Tokens.ControlShape
+            )
+            .padding(horizontal = Dimens.spacing12),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isDestructive) EuthopiarColors.DestructiveText else SettingsV3Tokens.IconTint,
+                modifier = Modifier.size(Dimens.iconS)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         Text(
             text = label,
             style = TextStyle(
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                color = if (isDestructive) EuthopiarColors.DestructiveText else EuthopiarColors.TextWhite88
+                fontSize = 12.5.sp,
+                color = if (isDestructive) EuthopiarColors.DestructiveText else SettingsV3Tokens.TextPrimary
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -1852,16 +2253,16 @@ private fun TvCompanionInputField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    useMonospace: Boolean = false
+    keyboardType: KeyboardType = KeyboardType.Text
 ) {
+    val isAmoled = LocalAmoledMode.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = Dimens.minTouchTarget)
-            .clip(ShapeM)
-            .background(EuthopiarColors.SurfaceSubtle)
-            .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, ShapeM)
+            .clip(SettingsV3Tokens.SearchShape)
+            .background(SettingsV3Tokens.well(isAmoled))
+            .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.SearchShape)
             .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing12),
         contentAlignment = Alignment.CenterStart
     ) {
@@ -1871,7 +2272,7 @@ private fun TvCompanionInputField(
                 style = TextStyle(
                     fontFamily = AppFontFamily,
                     fontSize = 13.5.sp,
-                    color = EuthopiarColors.TextWhite42
+                    color = SettingsV3Tokens.TextMuted
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1882,9 +2283,9 @@ private fun TvCompanionInputField(
             onValueChange = onValueChange,
             singleLine = true,
             textStyle = TextStyle(
-                fontFamily = if (useMonospace) FontFamily.Monospace else AppFontFamily,
+                fontFamily = FontFamily.Monospace,
                 fontSize = 14.sp,
-                color = EuthopiarColors.TextWhite96
+                color = SettingsV3Tokens.TextPrimary
             ).tabularNumbers(),
             cursorBrush = SolidColor(Color.White),
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
@@ -1902,18 +2303,20 @@ private fun RemoteActionPill(
     enabled: Boolean = true,
     isLoading: Boolean = false
 ) {
+    val isAmoled = LocalAmoledMode.current
     Row(
         modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
+            .defaultMinSize(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
             .pressable(
                 enabled = enabled && !isLoading,
                 scaleDown = EuthopiarMotionTokens.PressScaleLarge,
                 role = Role.Button,
+                onClickLabel = label,
                 onClick = onClick
             )
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.08f), CircleShape)
-            .border(EuthopiarGlassTokens.HairlineWidth, EuthopiarGlassTokens.HairlineBorder, CircleShape)
+            .clip(SettingsV3Tokens.ControlShape)
+            .background(SettingsV3Tokens.slab(isAmoled), SettingsV3Tokens.ControlShape)
+            .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.ControlShape)
             .padding(horizontal = Dimens.spacing12, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
@@ -1921,14 +2324,14 @@ private fun RemoteActionPill(
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(Dimens.iconS),
-                color = Color.White,
+                color = SettingsV3Tokens.IconTint,
                 strokeWidth = 1.8.dp
             )
         } else {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Color.White,
+                tint = SettingsV3Tokens.IconTint,
                 modifier = Modifier.size(Dimens.iconS)
             )
         }
@@ -1938,8 +2341,8 @@ private fun RemoteActionPill(
             style = TextStyle(
                 fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                color = EuthopiarColors.TextWhite88
+                fontSize = 12.5.sp,
+                color = SettingsV3Tokens.TextPrimary
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

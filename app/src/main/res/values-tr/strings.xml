@@ -267,9 +267,21 @@
     <string name="nav_library">Kitaplık</string>
     <string name="nav_profile">Profil</string>
     <string name="settings_search_placeholder">Ayarlarda ara</string>
+    <string name="settings_search_short_placeholder">Ara</string>
+    <string name="settings_search_cancel">İptal</string>
+    <string name="settings_search_recent">Son aramalar</string>
+    <string name="settings_search_suggestions">Öneriler</string>
+    <string name="settings_search_clear_recent">Temizle</string>
+    <string name="settings_search_quick_jump">Hızlı geçiş</string>
     <string name="settings_search_clear_desc">Aramayı temizle</string>
-    <string name="settings_search_empty_title">Eşleşen ayar yok</string>
-    <string name="settings_search_empty_hint">Oynatma, afiş veya eklenti aramayı deneyin</string>
+    <string name="settings_search_empty_title">\"%1$s\" için ayar bulunamadı</string>
+    <string name="settings_search_empty_hint">Sayfa, özellik veya kodek adıyla arayın</string>
+    <string name="settings_google_cloud_title">Google Cloud</string>
+    <string name="settings_section_community">Topluluk</string>
+    <string name="settings_section_system">Sistem</string>
+    <string name="settings_profile_kids_locked">Çocuk · PIN kilitli</string>
+    <string name="settings_account_unlock">Kilidi aç</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s: %2$s</string>
     <string name="settings_account_manage_hint">Hesap değiştir veya yönet</string>
     <string name="settings_profile_kids">Çocuk</string>
@@ -960,4 +972,28 @@
     <string name="catalog_addon_top_series">En Yüksek Puanlı Diziler</string>
     <string name="catalog_addon_popular_anime">Popüler Animeler</string>
     <!-- End Home Screen Catalog & Widget Localization -->
+
+    <string name="home_all_loaded">%1$d öğenin tamamı yüklendi</string>
+    <string name="home_browse_by_provider">Sağlayıcıya göre göz at</string>
+    <string name="home_load_more">Daha fazla yükle</string>
+    <string name="home_loading_more">Yükleniyor…</string>
+    <string name="home_movies_on">Filmler:</string>
+    <string name="home_provider_clear">Temizle</string>
+    <string name="home_provider_loading">%1$s yükleniyor…</string>
+    <string name="home_provider_showing">Ana ekranda %1$s gösteriliyor</string>
+    <string name="home_series_on">Diziler:</string>
+    <string name="home_show_less">Daha az göster</string>
+    <string name="home_view_more">Daha fazlasını gör</string>
+    <string name="player_orientation_landscape_badge">Yatay</string>
+    <string name="player_orientation_portrait_badge">Dikey</string>
+    <string name="player_rotate_to_landscape_desc">Yatay görünüme geç</string>
+    <string name="player_rotate_to_portrait_desc">Dikey görünüme geç</string>
+    <string name="settings_glass_perf_subtitle">Daha akıcı kaydırma ve pil tasarrufu için mercek kırılması olmadan hafif bulanıklık</string>
+    <string name="settings_glass_perf_title">Cam performans modu</string>
+    <string name="settings_progressive_blur_subtitle">Kaydırırken üst kenarı içerikle yumuşakça harmanlar</string>
+    <string name="settings_progressive_blur_title">Kademeli üst başlık bulanıklığı</string>
+    <string name="settings_refresh_rate_auto">Otomatik</string>
+    <string name="settings_refresh_rate_auto_desc">Sistemin uyarlanabilir yenileme hızını izler</string>
+    <string name="settings_refresh_rate_fixed_desc">Desteklendiğinde %1$d Hz tercih eder</string>
+    <string name="settings_refresh_rate_title">Ekran yenileme hızı</string>
 </resources>

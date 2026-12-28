@@ -86,6 +86,72 @@ internal object SyncEfficiencyPolicy {
         return sha256Hex(canonical)
     }
 
+    internal data class SettingsDiffResult(
+        val toPush: Map<String, String>,
+        val toPull: Map<String, String>,
+        val resolvedSnapshot: Map<String, String>
+    )
+
+    fun computeSettingsDiff(
+        baseSettings: Map<String, String>?,
+        localSettings: Map<String, String>,
+        remoteSettings: Map<String, String>,
+        storedHash: String?
+    ): SettingsDiffResult {
+        if (baseSettings != null) {
+            val toPush = linkedMapOf<String, String>()
+            val toPull = linkedMapOf<String, String>()
+            val resolved = linkedMapOf<String, String>()
+            val allKeys = linkedSetOf<String>()
+            allKeys.addAll(localSettings.keys)
+            allKeys.addAll(remoteSettings.keys)
+            allKeys.addAll(baseSettings.keys)
+            for (k in allKeys) {
+                val b = baseSettings[k]
+                val l = localSettings[k]
+                val r = remoteSettings[k]
+                val localChanged = l != b
+                val remoteChanged = r != b
+                when {
+                    localChanged && l != null -> {
+                        toPush[k] = l
+                        resolved[k] = l
+                    }
+                    remoteChanged && r != null -> {
+                        toPull[k] = r
+                        resolved[k] = r
+                    }
+                    l != null -> resolved[k] = l
+                    r != null -> resolved[k] = r
+                }
+            }
+            return SettingsDiffResult(toPush = toPush, toPull = toPull, resolvedSnapshot = resolved)
+        }
+
+        val localHash = hashSettings(localSettings)
+        val localChangedSinceSync = storedHash != null && localHash != storedHash
+        return when {
+            remoteSettings.isEmpty() -> SettingsDiffResult(
+                toPush = localSettings,
+                toPull = emptyMap(),
+                resolvedSnapshot = localSettings
+            )
+            localChangedSinceSync -> {
+                val changedVsRemote = localSettings.filter { (k, v) -> remoteSettings[k] != v }
+                SettingsDiffResult(
+                    toPush = changedVsRemote,
+                    toPull = emptyMap(),
+                    resolvedSnapshot = remoteSettings + localSettings
+                )
+            }
+            else -> SettingsDiffResult(
+                toPush = emptyMap(),
+                toPull = remoteSettings,
+                resolvedSnapshot = localSettings + remoteSettings
+            )
+        }
+    }
+
     fun hashSettings(settings: Map<String, String>): String {
         val canonical = settings.entries
             .sortedBy { it.key }
@@ -845,19 +911,21 @@ class SupabaseSyncManager private constructor(
         forcePush: Boolean,
         remoteMatchedProfiles: List<CloudUserProfile>? = null
     ): Result<Unit> {
+        val pendingDirtyIds = profileManager.getPendingDirtyProfileIds()
         val (cloudProfiles, pendingDeletedIds) = buildLocalCloudProfiles(session, System.currentTimeMillis())
-        val activeIds = cloudProfiles.filterNot { it.isDeleted }.map { it.profileId }.toSet()
-        val localHash = SyncEfficiencyPolicy.hashProfiles(cloudProfiles)
-        if (!forcePush && pendingDeletedIds.isEmpty()) {
+        val activeProfiles = cloudProfiles.filterNot { it.isDeleted }
+        val activeIds = activeProfiles.map { it.profileId }.toSet()
+        val activeHash = SyncEfficiencyPolicy.hashProfiles(activeProfiles)
+        if (!forcePush && pendingDeletedIds.isEmpty() && pendingDirtyIds.isEmpty()) {
             if (!remoteMatchedProfiles.isNullOrEmpty() &&
-                SyncEfficiencyPolicy.hashProfiles(remoteMatchedProfiles.filterNot { it.isDeleted }) == localHash
+                SyncEfficiencyPolicy.hashProfiles(remoteMatchedProfiles.filterNot { it.isDeleted }) == activeHash
             ) {
                 profileManager.markProfilesSynced(activeIds)
-                preferencesRepository.setSupabaseHashProfiles(localHash)
+                preferencesRepository.setSupabaseHashProfiles(activeHash)
                 return Result.success(Unit)
             }
             val storedHash = preferencesRepository.supabaseHashProfiles.first()
-            if (storedHash == localHash && (remoteMatchedProfiles == null || remoteMatchedProfiles.isNotEmpty())) {
+            if (storedHash == activeHash && (remoteMatchedProfiles == null || remoteMatchedProfiles.isNotEmpty())) {
                 return Result.success(Unit)
             }
         }
@@ -865,10 +933,9 @@ class SupabaseSyncManager private constructor(
         val res = restClient.upsertProfilesBatch(cloudProfiles)
         if (res.isSuccess) {
             profileManager.clearPendingDeletedProfileIds(pendingDeletedIds)
+            profileManager.clearPendingDirtyProfileIds(pendingDirtyIds)
             profileManager.markProfilesSynced(activeIds)
-            preferencesRepository.setSupabaseHashProfiles(
-                SyncEfficiencyPolicy.hashProfiles(cloudProfiles.filterNot { it.isDeleted })
-            )
+            preferencesRepository.setSupabaseHashProfiles(activeHash)
         }
         return res
     }
@@ -967,12 +1034,19 @@ class SupabaseSyncManager private constructor(
                             pulledProfiles = bundle.profiles
                             if (bundle.profiles.isNotEmpty()) {
                                 val (localSnapshot, pendingDeletedIds) = buildLocalCloudProfiles(session, now)
+                                val pendingDirtyIds = profileManager.getPendingDirtyProfileIds()
                                 val storedHash = preferencesRepository.supabaseHashProfiles.first()
                                 val canClearRemotePin = !isInitialSignInRestore &&
                                     pendingDeletedIds.isEmpty() &&
+                                    pendingDirtyIds.isEmpty() &&
                                     storedHash != null &&
                                     storedHash == SyncEfficiencyPolicy.hashProfiles(localSnapshot.filterNot { it.isDeleted })
-                                profileManager.mergeRemoteProfiles(bundle.profiles, allowRemotePinClear = canClearRemotePin)
+                                val protectedIds = if (isInitialSignInRestore) emptySet() else pendingDirtyIds + pendingDeletedIds
+                                profileManager.mergeRemoteProfiles(
+                                    remoteProfiles = bundle.profiles,
+                                    allowRemotePinClear = canClearRemotePin,
+                                    skipRemoteOverwriteIds = protectedIds
+                                )
                             }
                             if (syncAddons) {
                                 applyRemoteAddons(userId, bundle.addons, addonsWatermark, isInitialSignInRestore)
@@ -1023,12 +1097,19 @@ class SupabaseSyncManager private constructor(
                                 pulledProfiles = remoteProfiles
                                 if (remoteProfiles.isNotEmpty()) {
                                     val (localSnapshot, pendingDeletedIds) = buildLocalCloudProfiles(session, now)
+                                    val pendingDirtyIds = profileManager.getPendingDirtyProfileIds()
                                     val storedHash = preferencesRepository.supabaseHashProfiles.first()
                                     val canClearRemotePin = !isInitialSignInRestore &&
                                         pendingDeletedIds.isEmpty() &&
+                                        pendingDirtyIds.isEmpty() &&
                                         storedHash != null &&
                                         storedHash == SyncEfficiencyPolicy.hashProfiles(localSnapshot.filterNot { it.isDeleted })
-                                    profileManager.mergeRemoteProfiles(remoteProfiles, allowRemotePinClear = canClearRemotePin)
+                                    val protectedIds = if (isInitialSignInRestore) emptySet() else pendingDirtyIds + pendingDeletedIds
+                                    profileManager.mergeRemoteProfiles(
+                                        remoteProfiles = remoteProfiles,
+                                        allowRemotePinClear = canClearRemotePin,
+                                        skipRemoteOverwriteIds = protectedIds
+                                    )
                                 }
                             } else {
                                 fallbackHadPullError = true
@@ -1385,16 +1466,25 @@ class SupabaseSyncManager private constructor(
     }
 
     private suspend fun pushSettingsIfDirty(now: Long): Result<Unit> {
-        val localSettings = preferencesRepository.getAllSyncableSettings()
-        if (localSettings.isEmpty()) return Result.success(Unit)
-        val localHash = SyncEfficiencyPolicy.hashSettings(localSettings)
+        val localSnapshot = preferencesRepository.getAllSyncableSettings()
+        if (localSnapshot.isEmpty()) return Result.success(Unit)
+        val baseSettings = preferencesRepository.supabaseLastSyncedSettingsMap.first()
         val storedHash = preferencesRepository.supabaseHashSettings.first()
-        if (storedHash != null && storedHash == localHash) {
-            return Result.success(Unit)
+        val toPush = if (baseSettings != null) {
+            localSnapshot.filter { (k, v) -> baseSettings[k] != v }
+        } else {
+            val localHash = SyncEfficiencyPolicy.hashSettings(localSnapshot)
+            if (storedHash != null && storedHash == localHash) {
+                return Result.success(Unit)
+            }
+            localSnapshot
         }
-        val pushRes = restClient.mergeUserSettings(localSettings, now)
+        if (toPush.isEmpty()) return Result.success(Unit)
+        val pushRes = restClient.mergeUserSettings(toPush, now)
         if (pushRes.isSuccess) {
-            preferencesRepository.setSupabaseHashSettings(localHash)
+            // Save the exact pre-call snapshot so any edits made mid-request stay dirty.
+            preferencesRepository.setSupabaseLastSyncedSettingsMap(localSnapshot)
+            preferencesRepository.setSupabaseHashSettings(SyncEfficiencyPolicy.hashSettings(localSnapshot))
         }
         return pushRes
     }
@@ -1406,45 +1496,59 @@ class SupabaseSyncManager private constructor(
         deletedRepoUrls: Set<String> = emptySet()
     ): Result<Unit> {
         val remoteEntries = cloudSettings?.settingsJson ?: emptyMap()
+        val remoteValuesMap = remoteEntries.mapValues { it.value.value }
         val storedHash = preferencesRepository.supabaseHashSettings.first()
+        val baseSettings = preferencesRepository.supabaseLastSyncedSettingsMap.first()
 
-        if ((isInitialSignInRestore || storedHash == null) && remoteEntries.isNotEmpty()) {
-            val remoteValuesMap = remoteEntries.mapValues { it.value.value }
-            preferencesRepository.applySyncableSettings(remoteValuesMap, isInitialRestore = isInitialSignInRestore)
-            if (isInitialSignInRestore) {
+        if (isInitialSignInRestore) {
+            if (remoteValuesMap.isNotEmpty()) {
+                preferencesRepository.applySyncableSettings(remoteValuesMap, isInitialRestore = true)
                 installRestoredPluginReposIfNeeded(remoteValuesMap["repository_urls"], deletedRepoUrls)
             }
-        }
-
-        val localSettings = preferencesRepository.getAllSyncableSettings()
-        val localHashBeforePush = SyncEfficiencyPolicy.hashSettings(localSettings)
-        val localChangedSinceSync = storedHash != null && localHashBeforePush != storedHash
-
-        if (localSettings.isNotEmpty()) {
-            if (isInitialSignInRestore && remoteEntries.isNotEmpty()) {
-                val mergedToPush = localSettings.mapValues { (key, value) ->
-                    val existingRemote = remoteEntries[key]
-                    if (existingRemote != null && key != "favorite_media_ids" && key != "repository_urls") {
-                        existingRemote
-                    } else {
-                        CloudSettingEntry(value = value, ts = now)
+            val postRestoreLocal = preferencesRepository.getAllSyncableSettings()
+            if (postRestoreLocal.isNotEmpty()) {
+                val mergedToPush = if (remoteEntries.isNotEmpty()) {
+                    postRestoreLocal.mapValues { (key, value) ->
+                        val existingRemote = remoteEntries[key]
+                        if (existingRemote != null && key != "favorite_media_ids" && key != "repository_urls") {
+                            existingRemote
+                        } else {
+                            CloudSettingEntry(value = value, ts = now)
+                        }
                     }
+                } else {
+                    postRestoreLocal.mapValues { (_, value) -> CloudSettingEntry(value = value, ts = now) }
                 }
                 val pushRes = restClient.mergeUserSettingsEntries(mergedToPush)
                 if (pushRes.isFailure) return pushRes
-            } else if (localChangedSinceSync || remoteEntries.isEmpty()) {
-                val pushRes = restClient.mergeUserSettings(localSettings, now)
-                if (pushRes.isFailure) return pushRes
             }
+            val snapshot = postRestoreLocal
+            preferencesRepository.setSupabaseLastSyncedSettingsMap(snapshot)
+            preferencesRepository.setSupabaseHashSettings(SyncEfficiencyPolicy.hashSettings(snapshot))
+            return Result.success(Unit)
         }
 
-        if (!isInitialSignInRestore && storedHash != null && !localChangedSinceSync && remoteEntries.isNotEmpty()) {
-            val settingsMap = remoteEntries.mapValues { it.value.value }
-            preferencesRepository.applySyncableSettings(settingsMap, isInitialRestore = false)
+        val localSnapshot = preferencesRepository.getAllSyncableSettings()
+        val diff = SyncEfficiencyPolicy.computeSettingsDiff(
+            baseSettings = baseSettings,
+            localSettings = localSnapshot,
+            remoteSettings = remoteValuesMap,
+            storedHash = storedHash
+        )
+
+        if (diff.toPush.isNotEmpty()) {
+            val pushRes = restClient.mergeUserSettings(diff.toPush, now)
+            if (pushRes.isFailure) return pushRes
         }
 
-        val finalHash = SyncEfficiencyPolicy.hashSettings(preferencesRepository.getAllSyncableSettings())
-        preferencesRepository.setSupabaseHashSettings(finalHash)
+        if (diff.toPull.isNotEmpty()) {
+            preferencesRepository.applySyncableSettings(diff.toPull, isInitialRestore = false)
+        }
+
+        // Persist the exact reconciled snapshot instead of re-reading DataStore after async I/O,
+        // preventing settings changed during an in-flight sync from being marked clean.
+        preferencesRepository.setSupabaseLastSyncedSettingsMap(diff.resolvedSnapshot)
+        preferencesRepository.setSupabaseHashSettings(SyncEfficiencyPolicy.hashSettings(diff.resolvedSnapshot))
         return Result.success(Unit)
     }
 

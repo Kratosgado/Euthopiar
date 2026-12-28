@@ -140,40 +140,43 @@ open class ProviderRepository(
     val plugins: StateFlow<List<UniversalPlugin>> get() = registry.plugins
 
     /**
-     * Fetches the home catalog rows. Fetches canonical TMDB core rows first (Trending, Popular),
-     * then dynamically fetches and appends enabled Stremio addon catalog rails.
+     * Fetches the home catalog rows from GitHub Pages first so Ignition paints in <500ms
+     * without blocking on slow or unreachable Stremio addons (e.g. `catalog.nuvio.tv`).
+     * Only awaits Stremio rails as a fallback when static/TMDB rows come back empty.
+     * Callers merge enabled Stremio addon rails asynchronously via [getStremioHomeAddonRails].
      */
     suspend fun getHomeCatalog(): List<CatalogRow> = withContext(Dispatchers.IO) {
-        coroutineScope {
-            val tmdbDeferred = async {
-                try {
-                    TmdbBridge.fetchHomeCatalogForRegions(metadataClientFactory())
-                } catch (_: Exception) {
-                    emptyList<CatalogRow>()
-                }
-            }
-            val stremioDeferred = async {
-                if (TmdbBridge.activeRegionPresets == listOf(com.euthopiar.core.model.ContentRegionPreset.GLOBAL)) {
-                    withTimeoutOrNull(5_000L) {
-                        fetchStremioCatalogRails(offset = 0, limit = 6, perCatalogTimeoutMs = 4_500L)
-                    } ?: emptyList()
-                } else {
-                    emptyList()
-                }
-            }
-            val tmdbRows = tmdbDeferred.await()
-            val stremioRows = stremioDeferred.await()
-            val fallbackRows = if (tmdbRows.isEmpty() && stremioRows.isEmpty()) {
-                withTimeoutOrNull(5_000L) {
-                    fetchStremioCatalogRails(offset = 0, limit = 6, perCatalogTimeoutMs = 4_500L)
-                } ?: emptyList()
-            } else {
-                emptyList()
-            }
-            val combined = tmdbRows + stremioRows + fallbackRows
-            CatalogMetadataMediator.registerCatalogItems(combined)
-            combined
+        val tmdbRows = try {
+            TmdbBridge.fetchHomeCatalogForRegions(metadataClientFactory())
+        } catch (_: Exception) {
+            emptyList()
         }
+        val combined = if (tmdbRows.isNotEmpty()) {
+            tmdbRows
+        } else {
+            withTimeoutOrNull(4_500L) {
+                fetchStremioCatalogRails(offset = 0, limit = 6, perCatalogTimeoutMs = 4_000L)
+            } ?: emptyList()
+        }
+        CatalogMetadataMediator.registerCatalogItems(combined)
+        combined
+    }
+
+    /**
+     * Fetches optional Stremio addon catalog rails in the background after initial Home paint.
+     */
+    suspend fun getStremioHomeAddonRails(
+        offset: Int = 0,
+        limit: Int = 6,
+        perCatalogTimeoutMs: Long = 4_000L
+    ): List<CatalogRow> = withContext(Dispatchers.IO) {
+        val rails = withTimeoutOrNull(perCatalogTimeoutMs + 500L) {
+            fetchStremioCatalogRails(offset = offset, limit = limit, perCatalogTimeoutMs = perCatalogTimeoutMs)
+        } ?: emptyList()
+        if (rails.isNotEmpty()) {
+            CatalogMetadataMediator.registerCatalogItems(rails)
+        }
+        rails
     }
 
     /**

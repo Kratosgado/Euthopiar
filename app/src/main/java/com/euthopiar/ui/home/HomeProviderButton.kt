@@ -1,7 +1,6 @@
 package com.euthopiar.ui.home
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,13 +19,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -48,14 +45,12 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.euthopiar.R
 import com.euthopiar.core.model.StreamingProvider
 import com.euthopiar.ui.components.AnchoredInWindowGlassPopup
 import com.euthopiar.ui.components.tvFocusable
@@ -108,79 +103,24 @@ fun HomeProviderButton(
         )
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = modifier.padding(end = dockedEndShift)
+    // Single selected provider button (48dp a11y target wrapping crisp 36dp squircle).
+    // No separate clear button — tap directly to switch providers or return to All.
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .padding(end = dockedEndShift)
+            .size(48.dp)
+            .tvFocusable(shape = buttonShape)
+            .semantics(mergeDescendants = true) {
+                contentDescription = selectedProvider.displayName
+            }
+            .pressable(
+                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                role = Role.DropdownList,
+                onClickLabel = selectedProvider.displayName,
+                onClick = { menuExpanded = true }
+            )
     ) {
-        // One-tap icon-only clear button (visible only when filtered to a specific provider)
-        AnimatedVisibility(
-            visible = isFiltered,
-            enter = if (reduceMotion) {
-                fadeIn(snap())
-            } else {
-                fadeIn(tween(Motion.DurationFast, easing = Motion.EaseOutQuint)) +
-                    scaleIn(initialScale = 0.88f, animationSpec = EuthopiarMotionTokens.SpringMicro)
-            },
-            exit = if (reduceMotion) {
-                fadeOut(snap())
-            } else {
-                fadeOut(tween(Motion.DurationSnap, easing = Motion.EaseOutQuint)) +
-                    scaleOut(targetScale = 0.88f, animationSpec = tween(Motion.DurationSnap))
-            }
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .sizeIn(minWidth = 40.dp, minHeight = 40.dp)
-                    .tvFocusable(shape = CircleShape)
-                    .pressable(
-                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                        role = Role.Button,
-                        onClickLabel = stringResource(R.string.home_provider_clear),
-                        onClick = { onSelectProvider(StreamingProvider.ALL) }
-                    )
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .graphicsLayer {
-                            val t = scrollFraction().coerceIn(0f, 1f)
-                            val s = 1f - 0.08f * t
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .clip(CircleShape)
-                        .background(Color(0xC8141720))
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.home_provider_clear),
-                        tint = Color.White.copy(alpha = 0.90f),
-                        modifier = Modifier.size(13.dp)
-                    )
-                }
-            }
-        }
-
-        // Single selected provider button (48dp a11y target wrapping crisp 36dp squircle)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(48.dp)
-                .tvFocusable(shape = buttonShape)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = selectedProvider.displayName
-                }
-                .pressable(
-                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                    role = Role.DropdownList,
-                    onClickLabel = selectedProvider.displayName,
-                    onClick = { menuExpanded = true }
-                )
-        ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -267,7 +207,6 @@ fun HomeProviderButton(
                     onSelectProvider(picked)
                 }
             )
-        }
     }
 }
 

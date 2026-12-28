@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -144,6 +145,8 @@ fun QuickProfileSwitcherDialog(
     val cardTranslationY = if (reduceMotion) 0f else (1f - animVal).coerceIn(0f, 1f) * enterLiftPx
 
     val renderSwitcherBody: @Composable (HazeState?) -> Unit = { activeHaze ->
+        val bottomSlidePx = with(density) { 42.dp.toPx() }
+        val sheetTranslationY = if (reduceMotion) 0f else (1f - animVal).coerceIn(0f, 1f) * bottomSlidePx
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -153,20 +156,13 @@ fun QuickProfileSwitcherDialog(
                     indication = null,
                     onClick = { animateDismiss { onDismissRequest() } }
                 ),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.BottomCenter
         ) {
             val overlayDepth = if (activeHaze == null) 0 else LocalOverlayDepth.current
-            val spotlightRadiusPx = with(density) { maxOf(maxWidth, maxHeight).toPx() * 0.65f }
-            val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth) {
-                EuthopiarDialogTokens.spotlightScrimBrush(glassStyle, spotlightRadiusPx, overlayDepth = overlayDepth)
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = if (reduceMotion) 1f else animVal.coerceIn(0f, 1f)
-                    }
-                    .background(spotlightBrush)
+            com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+                alpha = if (reduceMotion) 1f else animVal.coerceIn(0f, 1f),
+                overlayDepth = overlayDepth,
+                blurActiveOverride = if (activeHaze != null) true else null,
             )
             val windowDims = rememberWindowDimensions()
             val resolvedMaxHeight = EuthopiarDialogTokens.maxDialogHeight(
@@ -176,7 +172,8 @@ fun QuickProfileSwitcherDialog(
             )
             Box(
                 modifier = Modifier
-                    .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
+                    .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing12, baseEnd = Dimens.spacing12, includeRailClearance = false)
+                    .padding(bottom = Dimens.spacing16)
                     .widthIn(max = if (windowDims.isWideViewport) 480.dp else Dimens.maxDialogWidth)
                     .fillMaxWidth()
                     .heightIn(max = resolvedMaxHeight)
@@ -184,7 +181,7 @@ fun QuickProfileSwitcherDialog(
                         alpha = animVal.coerceIn(0f, 1f)
                         scaleX = cardScale
                         scaleY = cardScale
-                        translationY = cardTranslationY
+                        translationY = sheetTranslationY
                     }
                     .glassElevationShadow(
                         cornerRadius = EuthopiarDialogTokens.RadiusModal,
@@ -210,6 +207,19 @@ fun QuickProfileSwitcherDialog(
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 10.dp, bottom = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.24f))
+                        )
+                    }
                     QuickProfileSwitcherHeader(
                         onClose = { animateDismiss { onDismissRequest() } },
                     )
@@ -267,27 +277,16 @@ fun QuickProfileSwitcherDialog(
         }
     }
 
-    val overlayHost = rememberWindowSafeGlassOverlayHost()
-    val overlayKey = remember { Any() }
-
-    if (overlayHost != null) {
-        BackHandler { animateDismiss { onDismissRequest() } }
-        RegisterInWindowGlassOverlay(
-            host = overlayHost,
-            key = overlayKey,
-            visible = true
-        ) { hostHaze ->
-            renderSwitcherBody(hostHaze)
-        }
-    } else {
-        Dialog(
-            onDismissRequest = { animateDismiss { onDismissRequest() } },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            IsolateSeparateWindowOverlayLocals {
-                ApplyWindowBlurEffect(dismissing = isClosing)
-                renderSwitcherBody(null)
-            }
+    Dialog(
+        onDismissRequest = { animateDismiss { onDismissRequest() } },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        IsolateSeparateWindowOverlayLocals {
+            ApplyWindowBlurEffect(
+                blurRadiusPx = EuthopiarDialogTokens.DefaultWindowBlurPx,
+                dismissing = isClosing,
+            )
+            renderSwitcherBody(null)
         }
     }
 
@@ -429,19 +428,39 @@ private fun QuickProfileSwitcherRow(
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AvatarWithThinRing(
-                avatarId = item.avatarId,
-                avatarSize = 44.dp,
-                ringGap = 2.dp,
-                ringBorderWidth = if (isActive) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
-                ringColor = if (item.avatarId.startsWith("gift:")) {
-                    GoldAccent.copy(alpha = 0.65f)
-                } else {
-                    Color.White.copy(alpha = 0.28f)
-                },
-                isSelected = isActive,
-                showSelectedCheck = false,
-            )
+            Box(contentAlignment = Alignment.Center) {
+                AvatarWithThinRing(
+                    avatarId = item.avatarId,
+                    avatarSize = 44.dp,
+                    ringGap = 2.dp,
+                    ringBorderWidth = if (isActive) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                    ringColor = if (item.avatarId.startsWith("gift:")) {
+                        GoldAccent.copy(alpha = 0.65f)
+                    } else {
+                        Color.White.copy(alpha = 0.28f)
+                    },
+                    isSelected = isActive,
+                    showSelectedCheck = false,
+                )
+                if (isActive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF5F5F7))
+                            .border(1.5.dp, Color(0xFF101014), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Edit active profile",
+                            tint = Color(0xFF09090C),
+                            modifier = Modifier.size(10.dp),
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.width(12.dp))
 
@@ -458,33 +477,21 @@ private fun QuickProfileSwitcherRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                if (resolvedBanner != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(GoldAccent),
-                        )
-                        Text(
-                            text = resolvedBanner.title,
-                            style = AppGlassTypography.caption.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = EuthopiarColors.TextWhite82,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                if (item.isPinLocked) {
+                    Text(
+                        text = if (item.isKids) "Kids · PIN locked" else "${item.type.displayName} · PIN locked",
+                        style = AppGlassTypography.caption.copy(
+                            fontSize = 11.5.sp,
+                            color = EuthopiarColors.TextWhite54,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 } else {
                     Text(
                         text = if (item.isKids) "Kids profile" else item.type.displayName,
                         style = AppGlassTypography.caption.copy(
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             color = EuthopiarColors.TextWhite54,
                         ),
                         maxLines = 1,
@@ -583,7 +590,7 @@ private fun QuickProfileManageButton(
             )
             Spacer(modifier = Modifier.width(Dimens.spacing8))
             Text(
-                text = "Manage Profiles",
+                text = "Manage profiles",
                 style = AppGlassTypography.primaryButton,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

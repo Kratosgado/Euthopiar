@@ -9,6 +9,7 @@ import com.euthopiar.core.network.DohDns
 import com.euthopiar.data.preferences.PreferencesRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -36,7 +37,13 @@ data class DownloadStorageVolume(
  */
 class DownloadEngine(private val context: Context) {
 
+    private val downloadDispatcher = okhttp3.Dispatcher().apply {
+        maxRequests = 48
+        maxRequestsPerHost = 12
+    }
+
     private val client = com.euthopiar.core.network.PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
+        .dispatcher(downloadDispatcher)
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
@@ -273,6 +280,62 @@ class DownloadEngine(private val context: Context) {
         )
 
         private const val FORWARD_PROGRESS_RETRY_RESET_BYTES = 64 * 1024L
+        internal const val SEGMENTED_MIN_BYTES = 8L * 1024L * 1024L
+        internal const val SEGMENTED_CHUNK_COUNT = 4
+        internal const val HLS_CONCURRENCY = 6
+        private const val SEGMENTED_DISK_HEADROOM_BYTES = 64L * 1024L * 1024L
+
+        internal fun buildSegmentedMetaKey(
+            itemId: String,
+            totalBytes: Long,
+            etagOrLastModified: String?,
+            fullUrl: String
+        ): String {
+            return "$itemId|$totalBytes|${etagOrLastModified.orEmpty().trim()}|$fullUrl"
+        }
+
+        internal fun hasEnoughDiskSpaceForSegmented(dir: File, totalBytes: Long): Boolean {
+            return try {
+                val available = StatFs(dir.path).availableBytes
+                val required = totalBytes.saturatingMultiply2() + SEGMENTED_DISK_HEADROOM_BYTES
+                available >= required
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        private fun Long.saturatingMultiply2(): Long {
+            return if (this > Long.MAX_VALUE / 2L) Long.MAX_VALUE else this * 2L
+        }
+
+        /**
+         * Splits [totalBytes] into contiguous, non-overlapping inclusive byte ranges `[start, end]`.
+         */
+        internal fun computeChunkRanges(totalBytes: Long, chunkCount: Int): List<Pair<Long, Long>> {
+            if (totalBytes <= 0L || chunkCount <= 1) return emptyList()
+            val effectiveChunks = chunkCount.coerceAtMost(totalBytes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            val baseSize = totalBytes / effectiveChunks
+            val ranges = ArrayList<Pair<Long, Long>>(effectiveChunks)
+            var cursor = 0L
+            for (i in 0 until effectiveChunks) {
+                val end = if (i == effectiveChunks - 1) totalBytes - 1L else (cursor + baseSize - 1L)
+                ranges.add(cursor to end)
+                cursor = end + 1L
+            }
+            return ranges
+        }
+
+        internal fun shouldUseSegmentedDownload(
+            existingBytes: Long,
+            httpCode: Int,
+            acceptRangesHeader: String?,
+            totalBytes: Long
+        ): Boolean {
+            if (existingBytes != 0L || httpCode != 200) return false
+            if (totalBytes < SEGMENTED_MIN_BYTES) return false
+            val rangesVal = acceptRangesHeader?.trim()?.lowercase(java.util.Locale.US) ?: return false
+            return rangesVal.contains("bytes") && !rangesVal.contains("none")
+        }
 
         private val CONTENT_RANGE_REGEX =
             Regex("""bytes\s+(\d+)\s*-\s*(\d+)\s*/\s*(\d+|\*)""", RegexOption.IGNORE_CASE)
@@ -654,6 +717,7 @@ class DownloadEngine(private val context: Context) {
             // UI fallback estimates (e.g. "~2.0 GB") must not falsely reject shorter completed streams.
             var authoritativeTotalBytes = 0L
             var skipRangeOnNextRequest = false
+            var disableSegmentedFallback = false
             var isDownloadComplete = false
             var highWaterBytes = if (partFile.exists()) partFile.length() else 0L
 
@@ -868,6 +932,44 @@ class DownloadEngine(private val context: Context) {
                         totalBytes = serverReportedTotal
                     }
                     val effectiveTotal = authoritativeTotalBytes.takeIf { it > 0L } ?: totalBytes
+                    // Fast parallel Range download for large direct files whose server explicitly advertises Accept-Ranges: bytes.
+                    // Defer initial 0% progress emit until after checking segmented resume so resuming never flashes 0%.
+                    val acceptRangesHeader = resp.header("Accept-Ranges")
+                    val etagOrLastMod = resp.header("ETag")?.takeIf { it.isNotBlank() }
+                        ?: resp.header("Last-Modified")?.takeIf { it.isNotBlank() }
+                    val canTrySegmented = !disableSegmentedFallback &&
+                        shouldUseSegmentedDownload(existingBytes, code, acceptRangesHeader, serverReportedTotal) &&
+                        hasEnoughDiskSpaceForSegmented(dir, serverReportedTotal)
+                    if (canTrySegmented) {
+                        val segUrl = resp.request.url.toString()
+                        resp.close()
+                        val segSuccess = downloadDirectFileSegmented(
+                            item = item,
+                            initialTargetUrl = segUrl,
+                            etagOrLastModified = etagOrLastMod,
+                            dir = dir,
+                            safeId = safeId,
+                            partFile = partFile,
+                            totalBytes = serverReportedTotal,
+                            onProgress = onProgress,
+                            onError = onError
+                        )
+                        when (segSuccess) {
+                            SegmentedDownloadOutcome.COMPLETED -> {
+                                isDownloadComplete = true
+                                break
+                            }
+                            SegmentedDownloadOutcome.ABORTED -> {
+                                return@withPermit
+                            }
+                            SegmentedDownloadOutcome.FALLBACK_SINGLE -> {
+                                disableSegmentedFallback = true
+                                skipRangeOnNextRequest = true
+                                continue
+                            }
+                        }
+                    }
+
                     val initialPct = if (effectiveTotal > 0L) {
                         (existingBytes.toFloat() / effectiveTotal * 100f).coerceIn(0f, 100f)
                     } else 0f
@@ -888,8 +990,8 @@ class DownloadEngine(private val context: Context) {
                 try {
                     resp.use {
                         body.byteStream().use { input ->
-                            java.io.BufferedOutputStream(FileOutputStream(partFile, appendMode), 256 * 1024).use { output ->
-                                val buffer = ByteArray(128 * 1024)
+                            java.io.BufferedOutputStream(FileOutputStream(partFile, appendMode), 512 * 1024).use { output ->
+                                val buffer = ByteArray(256 * 1024)
                                 var read: Int
                                 while (input.read(buffer).also { read = it } != -1) {
                                     if (!coroutineContext.isActive) {
@@ -1006,6 +1108,293 @@ class DownloadEngine(private val context: Context) {
             }
 
             onCompleted(targetFile.absolutePath, targetFile.length())
+        }
+    }
+
+    private enum class SegmentedDownloadOutcome {
+        COMPLETED,
+        FALLBACK_SINGLE,
+        ABORTED
+    }
+
+    /**
+     * Downloads a large direct progressive file using [SEGMENTED_CHUNK_COUNT] concurrent HTTP Range streams.
+     * Each chunk is written to its own `.seg.$i.part` file, verified for exact byte length and Content-Range,
+     * and merged sequentially only after every chunk succeeds.
+     */
+    private suspend fun downloadDirectFileSegmented(
+        item: DownloadItem,
+        initialTargetUrl: String,
+        etagOrLastModified: String?,
+        dir: File,
+        safeId: String,
+        partFile: File,
+        totalBytes: Long,
+        onProgress: (bytesDownloaded: Long, totalBytes: Long, percent: Float, speed: String) -> Unit,
+        onError: (errorMessage: String) -> Unit
+    ): SegmentedDownloadOutcome {
+        val ranges = computeChunkRanges(totalBytes, SEGMENTED_CHUNK_COUNT)
+        if (ranges.size < 2) return SegmentedDownloadOutcome.FALLBACK_SINGLE
+
+        val metaFile = File(dir, "$safeId.seg.meta")
+        val chunkFiles = ranges.indices.map { File(dir, "$safeId.seg.$it.part") }
+        val activeUrlRef = java.util.concurrent.atomic.AtomicReference(initialTargetUrl)
+        val expectedMeta = buildSegmentedMetaKey(item.id, totalBytes, etagOrLastModified, initialTargetUrl)
+        val canReuse = metaFile.exists() && runCatching { metaFile.readText() }.getOrNull() == expectedMeta
+
+        fun cleanupChunks() {
+            chunkFiles.forEach { runCatching { it.delete() } }
+            runCatching { metaFile.delete() }
+        }
+
+        if (!canReuse) {
+            chunkFiles.forEach { f ->
+                if (f.exists() && !runCatching { f.delete() }.getOrDefault(false)) {
+                    cleanupChunks()
+                    return SegmentedDownloadOutcome.FALLBACK_SINGLE
+                }
+            }
+            runCatching { metaFile.writeText(expectedMeta) }
+        }
+
+        // Normalize oversized/corrupt chunk files BEFORE computing initialCompletedBytes so counters never go negative.
+        for (idx in ranges.indices) {
+            val expectedLen = ranges[idx].second - ranges[idx].first + 1L
+            val f = chunkFiles[idx]
+            if (f.exists() && f.length() > expectedLen) {
+                if (!runCatching { f.delete() }.getOrDefault(false)) {
+                    cleanupChunks()
+                    return SegmentedDownloadOutcome.FALLBACK_SINGLE
+                }
+            }
+        }
+
+        val initialCompletedBytes = ranges.indices.sumOf { idx ->
+            val f = chunkFiles[idx]
+            if (f.exists()) f.length() else 0L
+        }
+        val initialPct = (initialCompletedBytes.toFloat() / totalBytes * 100f).coerceIn(0f, 100f)
+        onProgress(initialCompletedBytes, totalBytes, initialPct, "Downloading...")
+
+        val bytesDownloadedAtomic = java.util.concurrent.atomic.AtomicLong(initialCompletedBytes)
+        val bytesSinceUpdateAtomic = java.util.concurrent.atomic.AtomicLong(0L)
+        val progressLock = Any()
+        var lastProgressMs = System.currentTimeMillis()
+        val fallbackSignal = java.util.concurrent.atomic.AtomicBoolean(false)
+        val storageErrorSignal = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val tokenRefreshLock = kotlinx.coroutines.sync.Mutex()
+        var tokenRefreshed = false
+
+        runCatching {
+            android.util.Log.i(
+                "DownloadDiag",
+                "segmented start id=${item.id} chunks=${ranges.size} total=$totalBytes reused=$canReuse host=${safeDiagHost(initialTargetUrl)}"
+            )
+        }
+
+        coroutineScope {
+            val jobs = ranges.mapIndexed { idx, (chunkStart, chunkEnd) ->
+                launch(Dispatchers.IO) {
+                    val expectedLen = chunkEnd - chunkStart + 1L
+                    val chunkFile = chunkFiles[idx]
+                    if (chunkFile.exists() && chunkFile.length() == expectedLen) {
+                        return@launch
+                    }
+
+                    var attempts = 0
+                    val maxAttempts = 4
+                    var done = false
+                    while (!done && attempts < maxAttempts && isActive && !fallbackSignal.get() && storageErrorSignal.get() == null) {
+                        attempts++
+                        val existingChunkBytes = if (chunkFile.exists()) chunkFile.length() else 0L
+                        if (existingChunkBytes == expectedLen) {
+                            done = true
+                            break
+                        }
+                        if (existingChunkBytes > expectedLen) {
+                            fallbackSignal.set(true)
+                            return@launch
+                        }
+                        val reqStart = chunkStart + existingChunkBytes
+                        val reqUrl = activeUrlRef.get()
+                        val reqBuilder = Request.Builder()
+                            .url(reqUrl)
+                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                        applyHeaders(reqBuilder, reqUrl, item.headers)
+                        // Force raw identity bytes & explicit Range AFTER caller headers so upstream gzip cannot corrupt offsets.
+                        reqBuilder.header("Accept-Encoding", "identity")
+                        reqBuilder.header("Range", "bytes=$reqStart-$chunkEnd")
+
+                        try {
+                            client.newCall(reqBuilder.build()).execute().use { resp ->
+                                val code = resp.code
+                                if (code == 401 || code == 403 || code == 410) {
+                                    val refreshed = tokenRefreshLock.withLock {
+                                        if (!tokenRefreshed) {
+                                            val candidate = tryRefreshToken(item, reqUrl)
+                                            if (candidate != null) {
+                                                tokenRefreshed = true
+                                                activeUrlRef.set(candidate)
+                                                runCatching {
+                                                    metaFile.writeText(buildSegmentedMetaKey(item.id, totalBytes, etagOrLastModified, candidate))
+                                                }
+                                                true
+                                            } else false
+                                        } else {
+                                            activeUrlRef.get() != reqUrl
+                                        }
+                                    }
+                                    if (refreshed && attempts < maxAttempts) {
+                                        delay(300L)
+                                        return@use
+                                    }
+                                    fallbackSignal.set(true)
+                                    return@launch
+                                }
+                                if (code == 429 || code == 503) {
+                                    if (attempts < maxAttempts) {
+                                        val retryAfterSec = resp.header("Retry-After")?.trim()?.toLongOrNull() ?: 1L
+                                        delay((retryAfterSec * 1000L).coerceIn(500L, 5000L))
+                                        return@use
+                                    }
+                                    fallbackSignal.set(true)
+                                    return@launch
+                                }
+                                if (code != 206) {
+                                    fallbackSignal.set(true)
+                                    return@launch
+                                }
+                                val rangeInfo = parseContentRange(resp.header("Content-Range"))
+                                val endValid = rangeInfo?.end != null && rangeInfo.end >= chunkEnd
+                                val totalValid = rangeInfo?.total == 0L || rangeInfo?.total == totalBytes
+                                if (rangeInfo?.start != reqStart || !endValid || !totalValid) {
+                                    fallbackSignal.set(true)
+                                    return@launch
+                                }
+                                val body = resp.body ?: throw IOException("Empty chunk body")
+                                val append = existingChunkBytes > 0L
+                                java.io.BufferedOutputStream(FileOutputStream(chunkFile, append), 256 * 1024).use { out ->
+                                    body.byteStream().use { input ->
+                                        val buf = ByteArray(128 * 1024)
+                                        var writtenTotal = existingChunkBytes
+                                        var read: Int
+                                        while (input.read(buf).also { read = it } != -1) {
+                                            if (!isActive || fallbackSignal.get() || storageErrorSignal.get() != null) {
+                                                out.flush()
+                                                return@launch
+                                            }
+                                            val remaining = expectedLen - writtenTotal
+                                            if (remaining <= 0L) break
+                                            val toWrite = minOf(read.toLong(), remaining).toInt()
+                                            out.write(buf, 0, toWrite)
+                                            writtenTotal += toWrite
+                                            val totalNow = bytesDownloadedAtomic.addAndGet(toWrite.toLong())
+                                            bytesSinceUpdateAtomic.addAndGet(toWrite.toLong())
+                                            val now = System.currentTimeMillis()
+                                            val shouldEmit = synchronized(progressLock) {
+                                                if (now - lastProgressMs >= 450L) {
+                                                    val elapsed = (now - lastProgressMs).coerceAtLeast(1L)
+                                                    val delta = bytesSinceUpdateAtomic.getAndSet(0L)
+                                                    lastProgressMs = now
+                                                    elapsed to delta
+                                                } else null
+                                            }
+                                            if (shouldEmit != null) {
+                                                val (elapsed, delta) = shouldEmit
+                                                val speedBps = (delta * 1000L) / elapsed
+                                                val pct = (totalNow.toFloat() / totalBytes * 100f).coerceIn(0f, 100f)
+                                                onProgress(totalNow, totalBytes, pct, formatSpeed(speedBps))
+                                            }
+                                        }
+                                        out.flush()
+                                    }
+                                }
+                                if (chunkFile.length() == expectedLen) {
+                                    done = true
+                                } else if (attempts >= maxAttempts) {
+                                    fallbackSignal.set(true)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (!isActive) return@launch
+                            val storageErr = classifyStorageException(e)
+                            if (storageErr != null) {
+                                storageErrorSignal.compareAndSet(null, storageErr)
+                                return@launch
+                            }
+                            if (attempts >= maxAttempts || !isNetworkAvailable()) {
+                                fallbackSignal.set(true)
+                                return@launch
+                            }
+                            delay(400L * attempts)
+                        }
+                    }
+                    if (!done && isActive && storageErrorSignal.get() == null) {
+                        fallbackSignal.set(true)
+                    }
+                }
+            }
+            jobs.forEach { it.join() }
+        }
+
+        storageErrorSignal.get()?.let { msg ->
+            onError(msg)
+            return SegmentedDownloadOutcome.ABORTED
+        }
+        if (!currentCoroutineContext().isActive) {
+            return SegmentedDownloadOutcome.ABORTED
+        }
+        if (fallbackSignal.get()) {
+            cleanupChunks()
+            return SegmentedDownloadOutcome.FALLBACK_SINGLE
+        }
+
+        val allValid = ranges.indices.all { idx ->
+            val expectedLen = ranges[idx].second - ranges[idx].first + 1L
+            chunkFiles[idx].exists() && chunkFiles[idx].length() == expectedLen
+        }
+        if (!allValid) {
+            cleanupChunks()
+            return SegmentedDownloadOutcome.FALLBACK_SINGLE
+        }
+
+        onProgress(totalBytes, totalBytes, 100f, "Merging...")
+        return try {
+            java.io.BufferedOutputStream(FileOutputStream(partFile, false), 512 * 1024).use { out ->
+                val mergeBuf = ByteArray(256 * 1024)
+                for (chunkFile in chunkFiles) {
+                    chunkFile.inputStream().use { input ->
+                        var read: Int
+                        while (input.read(mergeBuf).also { read = it } != -1) {
+                            if (!currentCoroutineContext().isActive) {
+                                out.flush()
+                                runCatching { partFile.delete() }
+                                return SegmentedDownloadOutcome.ABORTED
+                            }
+                            out.write(mergeBuf, 0, read)
+                        }
+                    }
+                }
+                out.flush()
+            }
+            if (partFile.length() != totalBytes) {
+                runCatching { partFile.delete() }
+                cleanupChunks()
+                SegmentedDownloadOutcome.FALLBACK_SINGLE
+            } else {
+                cleanupChunks()
+                SegmentedDownloadOutcome.COMPLETED
+            }
+        } catch (e: Exception) {
+            runCatching { partFile.delete() }
+            cleanupChunks()
+            val storageErr = classifyStorageException(e)
+            if (storageErr != null) {
+                onError(storageErr)
+                SegmentedDownloadOutcome.ABORTED
+            } else {
+                SegmentedDownloadOutcome.FALLBACK_SINGLE
+            }
         }
     }
 
@@ -1354,7 +1743,7 @@ class DownloadEngine(private val context: Context) {
         var lastProgressMs = System.currentTimeMillis()
         val errorSignal = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
-        val semaphore = kotlinx.coroutines.sync.Semaphore(5)
+        val semaphore = kotlinx.coroutines.sync.Semaphore(HLS_CONCURRENCY)
 
         coroutineScope {
             val jobs = segmentTasks.map { task ->
@@ -1932,7 +2321,10 @@ class DownloadEngine(private val context: Context) {
             val safeId = sanitizeFileId(id)
             val files = dir.listFiles() ?: return
             for (file in files) {
-                if (file.name.contains(id) || file.name.contains(safeId)) {
+                val name = file.name
+                val matchesSafe = name == safeId || name.startsWith("$safeId.") || name.endsWith("-$safeId") || name.contains("-$safeId.")
+                val matchesRaw = name == id || name.startsWith("$id.") || name.endsWith("-$id") || name.contains("-$id.")
+                if (matchesSafe || matchesRaw) {
                     if (file.isDirectory) file.deleteRecursively() else file.delete()
                 }
             }

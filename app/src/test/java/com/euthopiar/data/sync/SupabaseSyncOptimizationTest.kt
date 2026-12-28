@@ -289,6 +289,55 @@ class SupabaseSyncOptimizationTest {
     }
 
     @Test
+    fun testThreeWaySettingsDiffPreventsCrossDeviceAndStaleOverwrites() {
+        val base = mapOf(
+            "amoled_mode" to "true",
+            "glass_style" to "liquid",
+            "settings_ambience_source" to "banner",
+            "subtitle_color" to "WHITE"
+        )
+        // Device A changes ambience source; Device B changes subtitle_color
+        val local = base + ("settings_ambience_source" to "profile")
+        val remote = base + ("subtitle_color" to "YELLOW")
+        val diff = SyncEfficiencyPolicy.computeSettingsDiff(
+            baseSettings = base,
+            localSettings = local,
+            remoteSettings = remote,
+            storedHash = SyncEfficiencyPolicy.hashSettings(base)
+        )
+        assertEquals(mapOf("settings_ambience_source" to "profile"), diff.toPush)
+        assertEquals(mapOf("subtitle_color" to "YELLOW"), diff.toPull)
+        assertEquals("profile", diff.resolvedSnapshot["settings_ambience_source"])
+        assertEquals("YELLOW", diff.resolvedSnapshot["subtitle_color"])
+        assertEquals("liquid", diff.resolvedSnapshot["glass_style"])
+    }
+
+    @Test
+    fun testThreeWaySettingsDiffProtectsLocalEditsAgainstOlderRemoteOnConflictAndUpgrade() {
+        val base = mapOf("amoled_mode" to "true", "glass_style" to "frosted")
+        val local = mapOf("amoled_mode" to "false", "glass_style" to "frosted")
+        val remote = mapOf("amoled_mode" to "true", "glass_style" to "liquid")
+        val diff = SyncEfficiencyPolicy.computeSettingsDiff(
+            baseSettings = base,
+            localSettings = local,
+            remoteSettings = remote,
+            storedHash = SyncEfficiencyPolicy.hashSettings(base)
+        )
+        assertEquals(mapOf("amoled_mode" to "false"), diff.toPush)
+        assertEquals(mapOf("glass_style" to "liquid"), diff.toPull)
+
+        // Upgrade path (base == null, storedHash differs from local): push changed keys only
+        val upgradeDiff = SyncEfficiencyPolicy.computeSettingsDiff(
+            baseSettings = null,
+            localSettings = local,
+            remoteSettings = base,
+            storedHash = SyncEfficiencyPolicy.hashSettings(base)
+        )
+        assertEquals(mapOf("amoled_mode" to "false"), upgradeDiff.toPush)
+        assertTrue(upgradeDiff.toPull.isEmpty())
+    }
+
+    @Test
     fun testTypedPendingDeletedAddonParsingPreservesJsRepoManifestUrls() {
         val jsRepoWithManifestJson = SyncEfficiencyPolicy.parsePendingDeletedAddon(
             "js_repo|https://example.com/plugins/manifest.json"

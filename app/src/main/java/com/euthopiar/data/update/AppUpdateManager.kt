@@ -225,6 +225,7 @@ class AppUpdateManager private constructor(private val context: Context) {
                 val release = parseReleaseInfo(releaseJson)
                 if (isRemoteVersionNewer(currentVersion, release.tagName)) {
                     _updateState.value = UpdateCheckState.UpdateAvailable(release, currentVersion)
+                    com.euthopiar.data.notifications.EuthopiarNotifications.notifyUpdateAvailable(context, release)
                 } else {
                     _updateState.value = UpdateCheckState.UpToDate(currentVersion, release)
                 }

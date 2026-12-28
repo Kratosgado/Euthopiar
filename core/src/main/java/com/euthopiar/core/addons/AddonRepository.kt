@@ -49,7 +49,7 @@ class AddonRepository private constructor(private val context: Context) {
             }.getOrNull()
         } else null
 
-        val initial = if (saved == null) {
+        val initial = (if (saved == null) {
             listOf(
                 ManagedAddon(
                     manifestUrl = DEFAULT_CATALOG_MANIFEST_URL,
@@ -62,7 +62,7 @@ class AddonRepository private constructor(private val context: Context) {
                     enabled = true
                 )
             )
-        } else saved
+        } else saved).distinctBy { normalizeAddonUrl(it.manifestUrl) }
 
         _uiState.value = AddonsUiState(addons = initial)
         if (!fileExists) {
@@ -150,6 +150,38 @@ class AddonRepository private constructor(private val context: Context) {
                 )
             }
             persist()
+        }
+    }
+
+    suspend fun moveAddon(manifestUrl: String, delta: Int): Boolean = withContext(Dispatchers.IO) {
+        var changed = false
+        mutex.withLock {
+            val reordered = com.euthopiar.core.streams.StreamPriorityPolicy.moveAddonInList(
+                addons = _uiState.value.addons,
+                targetUrl = manifestUrl,
+                delta = delta,
+                normalizeUrl = Companion::normalizeAddonUrl
+            )
+            if (reordered != null) {
+                _uiState.update { state -> state.copy(addons = reordered) }
+                persist()
+                changed = true
+            }
+        }
+        changed
+    }
+
+    suspend fun reorderAddons(orderedUrls: List<String>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val reordered = com.euthopiar.core.streams.StreamPriorityPolicy.reorderAddonsSafely(
+                addons = _uiState.value.addons,
+                orderedUrls = orderedUrls,
+                normalizeUrl = Companion::normalizeAddonUrl
+            )
+            if (reordered != _uiState.value.addons) {
+                _uiState.update { state -> state.copy(addons = reordered) }
+                persist()
+            }
         }
     }
 

@@ -343,6 +343,33 @@ object FeedbackHubClient {
         }
     }
 
+    suspend fun updateTicketStatus(
+        ticketId: String,
+        status: String,
+        accessToken: String?,
+        installToken: String? = null,
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = """{"status":"${status.trim().lowercase()}"}"""
+            val builder = Request.Builder()
+                .url("$WORKER_BASE_URL/feedback/my-tickets/$ticketId/status")
+                .header("User-Agent", "Euthopiar-Android")
+                .post(payload.toRequestBody(JSON_MEDIA))
+            if (!accessToken.isNullOrBlank()) {
+                builder.header("Authorization", "Bearer $accessToken")
+            }
+            if (!installToken.isNullOrBlank()) {
+                builder.header("X-Install-Token", installToken)
+            }
+            client.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Could not update status (${resp.code})")
+                }
+                status.trim().lowercase()
+            }
+        }
+    }
+
     suspend fun claimDeviceReports(
         accessToken: String,
         installToken: String,

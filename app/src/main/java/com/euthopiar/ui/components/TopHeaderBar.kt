@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import com.euthopiar.ui.theme.pressable
+import com.euthopiar.ui.theme.tabularNumbers
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -397,6 +402,7 @@ fun TopHeaderBar(
     scrollFraction: () -> Float = { if (isScrolled) 1f else 0f },
     hazeState: HazeState? = null,
     hasUpdateAvailable: Boolean = false,
+    updateVersionLabel: String? = null,
     onUpdateBadgeClick: (() -> Unit)? = null,
     liquidBackdropController: LiquidBackdropController? = null
 ) {
@@ -485,35 +491,77 @@ fun TopHeaderBar(
                 }
             ) {
                 if (hasUpdateAvailable && onUpdateBadgeClick != null) {
-                    HeaderGlassActionButton(
-                        onClickLabel = "Update available",
-                        onClick = onUpdateBadgeClick,
-                        floatingOverArtwork = isButtonsFloatingOverArtwork,
-                        hazeState = hazeState,
-                        isAmoled = isAmoled,
-                        reduceMotion = reduceMotion
-                    ) { pressProgress ->
-                        Icon(
-                            imageVector = LucideIcons.Download,
-                            contentDescription = "Update available",
-                            tint = Color.White,
+                    val cleanVer = updateVersionLabel?.removePrefix("v")?.removePrefix("V")?.takeIf { it.isNotBlank() }
+                    if (cleanVer != null) {
+                        Row(
                             modifier = Modifier
-                                .size(Dimens.iconS)
-                                .liquidButtonIconMotion(
-                                    pressProgress = pressProgress,
-                                    nudgeY = 2.dp,
-                                    scaleBoost = 0.16f,
-                                    reduceMotion = reduceMotion
+                                .heightIn(min = 34.dp)
+                                .clip(ShapeFull)
+                                .background(
+                                    if (isButtonsFloatingOverArtwork) {
+                                        Color(0xFF101014).copy(alpha = 0.72f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.12f)
+                                    }
                                 )
-                        )
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 6.dp, end = 6.dp)
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
+                                .border(0.75.dp, Color.White.copy(alpha = 0.22f), ShapeFull)
+                                .pressable(
+                                    scaleDown = 0.94f,
+                                    role = Role.Button,
+                                    onClickLabel = "Update $cleanVer available",
+                                    onClick = onUpdateBadgeClick
+                                )
+                                .tvFocusable(shape = ShapeFull, focusedScale = 1.04f)
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF6EF2B7))
+                            )
+                            Text(
+                                text = cleanVer,
+                                style = AppTypography.labelSmall.tabularNumbers().copy(
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        HeaderGlassActionButton(
+                            onClickLabel = "Update available",
+                            onClick = onUpdateBadgeClick,
+                            floatingOverArtwork = isButtonsFloatingOverArtwork,
+                            hazeState = hazeState,
+                            isAmoled = isAmoled,
+                            reduceMotion = reduceMotion
+                        ) { pressProgress ->
+                            Icon(
+                                imageVector = LucideIcons.Download,
+                                contentDescription = "Update available",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(Dimens.iconS)
+                                    .liquidButtonIconMotion(
+                                        pressProgress = pressProgress,
+                                        nudgeY = 2.dp,
+                                        scaleBoost = 0.16f,
+                                        reduceMotion = reduceMotion
+                                    )
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF6EF2B7))
+                            )
+                        }
                     }
                 }
             }

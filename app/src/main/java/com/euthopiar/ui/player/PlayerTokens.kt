@@ -198,7 +198,7 @@ object PlayerTokens {
     const val DockCollapseDurationMs: Int = Motion.DurationExit
 
     const val HudEnterMs: Int = Motion.DurationMicro
-    const val HudExitMs: Int = 180
+    const val HudExitMs: Int = 160
     const val HudIdleTimeoutMs: Long = 600L
 
     const val ScrubBadgeEnterMs: Int = Motion.DurationMicro

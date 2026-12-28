@@ -307,9 +307,21 @@
 
     <!-- Settings Root & Categories -->
     <string name="settings_search_placeholder">सेटिंग्स खोजें</string>
+    <string name="settings_search_short_placeholder">खोजें</string>
+    <string name="settings_search_cancel">रद्द करें</string>
+    <string name="settings_search_recent">हाल ही में</string>
+    <string name="settings_search_suggestions">सुझाव</string>
+    <string name="settings_search_clear_recent">साफ़ करें</string>
+    <string name="settings_search_quick_jump">तुरंत जाएं</string>
     <string name="settings_search_clear_desc">खोज साफ़ करें</string>
-    <string name="settings_search_empty_title">कोई मिलती सेटिंग नहीं मिली</string>
-    <string name="settings_search_empty_hint">प्लेबैक, कार्ड आकार या प्लगइन खोजकर देखें</string>
+    <string name="settings_search_empty_title">\"%1$s\" से कोई सेटिंग नहीं मिली</string>
+    <string name="settings_search_empty_hint">पेज, फ़ीचर या कोडेक के नाम से खोजें</string>
+    <string name="settings_google_cloud_title">गूगल क्लाउड</string>
+    <string name="settings_section_community">समुदाय</string>
+    <string name="settings_section_system">सिस्टम</string>
+    <string name="settings_profile_kids_locked">किड्स · PIN लॉक</string>
+    <string name="settings_account_unlock">अनलॉक करें</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s: %2$s</string>
     <string name="settings_account_manage_hint">खाते बदलें या प्रबंधित करें</string>
     <string name="settings_profile_kids">किड्स</string>
@@ -1014,4 +1026,28 @@
     <string name="catalog_addon_top_series">टॉप रेटेड सीरीज़</string>
     <string name="catalog_addon_popular_anime">लोकप्रिय एनीमे</string>
     <!-- End Home Screen Catalog & Widget Localization -->
+
+    <string name="home_all_loaded">सभी %1$d लोड हो गए</string>
+    <string name="home_browse_by_provider">प्रदाता के अनुसार देखें</string>
+    <string name="home_load_more">और लोड करें</string>
+    <string name="home_loading_more">लोड हो रहा है…</string>
+    <string name="home_movies_on">फ़िल्में यहाँ</string>
+    <string name="home_provider_clear">हटाएँ</string>
+    <string name="home_provider_loading">%1$s लोड हो रहा है…</string>
+    <string name="home_provider_showing">होम पर %1$s दिखाया जा रहा है</string>
+    <string name="home_series_on">टीवी सीरीज़ यहाँ</string>
+    <string name="home_show_less">कम दिखाएँ</string>
+    <string name="home_view_more">और देखें</string>
+    <string name="player_orientation_landscape_badge">लैंडस्केप</string>
+    <string name="player_orientation_portrait_badge">पोर्ट्रेट</string>
+    <string name="player_rotate_to_landscape_desc">लैंडस्केप में बदलें</string>
+    <string name="player_rotate_to_portrait_desc">पोर्ट्रेट में बदलें</string>
+    <string name="settings_glass_perf_subtitle">बेहतर स्क्रॉलिंग और बैटरी के लिए बिना लेंस अपवर्तन के हल्का ब्लर</string>
+    <string name="settings_glass_perf_title">ग्लास परफ़ॉर्मेंस मोड</string>
+    <string name="settings_progressive_blur_subtitle">स्क्रॉल करते समय ऊपरी किनारे को सामग्री में सहज रूप से मिलाता है</string>
+    <string name="settings_progressive_blur_title">प्रोग्रेसिव हेडर ब्लर</string>
+    <string name="settings_refresh_rate_auto">ऑटो</string>
+    <string name="settings_refresh_rate_auto_desc">सिस्टम के अडैप्टिव रिफ़्रेश रेट का पालन करता है</string>
+    <string name="settings_refresh_rate_fixed_desc">समर्थित होने पर %1$d Hz को प्राथमिकता देता है</string>
+    <string name="settings_refresh_rate_title">डिस्प्ले रिफ़्रेश रेट</string>
 </resources>

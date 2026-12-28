@@ -2,50 +2,86 @@ package com.euthopiar.ui.settings.pages
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.SystemUpdateAlt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.data.update.AppUpdateConfig
 import com.euthopiar.data.update.AppUpdateManager
 import com.euthopiar.data.update.ReleaseInfo
 import com.euthopiar.data.update.UpdateCheckState
 import com.euthopiar.ui.components.UpdateInfoDialog
-import com.euthopiar.ui.settings.components.*
-import com.euthopiar.ui.theme.AppTypography
+import com.euthopiar.ui.settings.components.PlaybackV3SegmentedRow
+import com.euthopiar.ui.settings.components.SettingsScaffold
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3NavRow
+import com.euthopiar.ui.settings.components.SettingsV3SectionLabel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3ToggleRow
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
+import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.LocalAmoledMode
+import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * System Category V3 — App updates.
+ *
+ * - Deduped Hero Status slab (single version/channel/checked line, full-width white CTA).
+ * - Preferences slab with Automatic checks toggle and Stable / Pre-release white segment.
+ * - Release details slab with 2 clean rows (no duplicate release/APK/changelog links).
+ * - Setup walkthrough moved to Help & feedback.
+ */
 @Composable
 fun UpdateSettingsPage(
     onBack: () -> Unit,
-    onNavigateHome: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onNavigateHome: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isAmoled = LocalAmoledMode.current
     val updateManager = remember(context) { AppUpdateManager.getInstance(context) }
     val updateState by updateManager.updateState.collectAsState()
     val downloadState by updateManager.downloadState.collectAsState()
@@ -60,14 +96,12 @@ fun UpdateSettingsPage(
     var activeDialogRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
 
     val isChecking = updateState is UpdateCheckState.Checking
-
     val formattedLastCheckTime = remember(lastUpdateCheckTimestamp) {
         if (lastUpdateCheckTimestamp <= 0L) {
             "Never"
         } else {
             try {
-                val sdf = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
-                sdf.format(Date(lastUpdateCheckTimestamp))
+                SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(lastUpdateCheckTimestamp))
             } catch (_: Exception) {
                 "Recent"
             }
@@ -77,6 +111,9 @@ fun UpdateSettingsPage(
     val availableRelease = (updateState as? UpdateCheckState.UpdateAvailable)?.release
     val upToDateRelease = (updateState as? UpdateCheckState.UpToDate)?.latestRelease
     val displayRelease = availableRelease ?: upToDateRelease
+    val dialogRelease = activeDialogRelease ?: availableRelease ?: upToDateRelease
+
+    val channelOptions = remember { listOf(false, true) }
 
     fun openUrl(url: String) {
         try {
@@ -85,302 +122,442 @@ fun UpdateSettingsPage(
         } catch (_: Exception) {}
     }
 
-    val dialogRelease = activeDialogRelease ?: availableRelease ?: upToDateRelease
-
     SettingsScaffold(
-        title = "Application Updates",
+        title = "App updates",
         onBack = onBack,
         modifier = modifier,
-        overlay = { hazeState ->
+        overlay = { _ ->
             if (showUpdateDialog && dialogRelease != null) {
-                UpdateInfoDialog(
-                    release = dialogRelease,
-                    currentVersion = currentVersion,
-                    downloadState = downloadState,
-                    hazeState = hazeState,
-                    onDismiss = { showUpdateDialog = false },
-                    onDownloadAndInstall = { rel -> updateManager.downloadAndInstallUpdate(rel) },
-                    onTriggerInstall = { file, fallbackUrl -> updateManager.triggerInstallApk(file, fallbackUrl) },
-                    onSkipVersion = { ver ->
-                        updateManager.skipVersion(ver)
-                        showUpdateDialog = false
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showUpdateDialog = false },
+                    properties = androidx.compose.ui.window.DialogProperties(
+                        usePlatformDefaultWidth = false,
+                        decorFitsSystemWindows = false
+                    )
+                ) {
+                    com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+                        SettingsScaffold(
+                            title = "Release notes",
+                            onBack = { showUpdateDialog = false }
+                        ) { _ ->
+                            Spacer(modifier = Modifier.height(4.dp))
+                            SettingsV3Slab(isAmoled = isAmoled) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(Dimens.spacing16),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Euthopiar v${dialogRelease.versionName}",
+                                            style = TextStyle(
+                                                fontFamily = AppFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 18.sp,
+                                                color = SettingsV3Tokens.TextPrimary
+                                            ).tabularNumbers()
+                                        )
+                                        val sizeMb = if (dialogRelease.apkSizeBytes > 0L) {
+                                            " · %.1f MB".format(Locale.US, dialogRelease.apkSizeBytes / 1048576f)
+                                        } else ""
+                                        Text(
+                                            text = "Installed v$currentVersion$sizeMb",
+                                            style = TextStyle(
+                                                fontFamily = AppSmallFontFamily,
+                                                fontSize = 12.sp,
+                                                color = SettingsV3Tokens.TextMuted
+                                            ).tabularNumbers()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.10f))
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (dialogRelease.isPrerelease) "Pre-release" else "Stable",
+                                            style = TextStyle(
+                                                fontFamily = AppSmallFontFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 11.sp,
+                                                color = SettingsV3Tokens.TextPrimary
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            SettingsV3SectionLabel(title = "What's new")
+                            SettingsV3Slab(isAmoled = isAmoled) {
+                                Text(
+                                    text = dialogRelease.changelog.ifBlank { dialogRelease.releaseTitle }.trim(),
+                                    style = TextStyle(
+                                        fontFamily = AppSmallFontFamily,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 20.sp,
+                                        color = SettingsV3Tokens.TextSecondary
+                                    ),
+                                    modifier = Modifier.padding(Dimens.spacing16)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(Dimens.spacing16))
+                            when (val dl = downloadState) {
+                                is com.euthopiar.data.update.ApkDownloadState.Downloading -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(Dimens.buttonHeight)
+                                            .clip(CircleShape)
+                                            .background(SettingsV3Tokens.slab(isAmoled)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Downloading ${(dl.progressFraction * 100).toInt()}%",
+                                            style = TextStyle(
+                                                fontFamily = AppFontFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 14.sp,
+                                                color = SettingsV3Tokens.TextPrimary
+                                            ).tabularNumbers()
+                                        )
+                                    }
+                                }
+                                is com.euthopiar.data.update.ApkDownloadState.ReadyToInstall -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(Dimens.buttonHeight)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .pressable(scaleDown = 0.97f, role = Role.Button) {
+                                                updateManager.triggerInstallApk(dl.apkFile, dialogRelease.apkDownloadUrl ?: dialogRelease.htmlUrl)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Install update",
+                                            style = TextStyle(
+                                                fontFamily = AppFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                color = Color(0xFF0A0A0D)
+                                            )
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(Dimens.buttonHeight)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .pressable(scaleDown = 0.97f, role = Role.Button) {
+                                                updateManager.downloadAndInstallUpdate(dialogRelease)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Download APK",
+                                            style = TextStyle(
+                                                fontFamily = AppFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                color = Color(0xFF0A0A0D)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(CircleShape)
+                                    .pressable(scaleDown = 0.97f, role = Role.Button) {
+                                        updateManager.skipVersion(dialogRelease.versionName)
+                                        showUpdateDialog = false
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Skip this version",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.sp,
+                                        color = SettingsV3Tokens.TextMuted
+                                    )
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(Dimens.spacing20))
+                        }
                     }
-                )
+                }
             }
         }
-    ) { hazeState ->
+    ) { _ ->
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // Hero Status Block (Hairline-divided at bottom matching AboutSettingsPage)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 22.dp)
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-        ) {
-            // Glass Emblem Tile + Headline / Subtitle Row
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth()
+        // Deduped Hero Status Slab
+        SettingsV3Slab(isAmoled = isAmoled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(Dimens.spacing16),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // 52x52dp Glass Emblem Tile
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .settingsGlass(
-                            shape = RoundedCornerShape(SettingsTokens.RadiusTileEmblem),
-                            hazeState = hazeState,
-                            blurRadius = 18.dp
-                        ),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.SystemUpdateAlt,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                // Dynamic Status Column
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    val statusHeadline = when (val state = updateState) {
-                        is UpdateCheckState.Checking -> "Checking for updates..."
-                        is UpdateCheckState.UpdateAvailable -> "Update v${state.release.versionName} Available"
-                        is UpdateCheckState.UpToDate -> "Euthopiar is up to date"
-                        is UpdateCheckState.Error -> "Update check failed"
-                        is UpdateCheckState.Idle -> "Current Version: v$currentVersion"
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SettingsV3Tokens.well(isAmoled))
+                            .border(0.75.dp, SettingsV3Tokens.HairlineStrong, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdateAlt,
+                            contentDescription = null,
+                            tint = SettingsV3Tokens.TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
 
-                    val errorMessage = (updateState as? UpdateCheckState.Error)?.message
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        val statusHeadline = when (val state = updateState) {
+                            is UpdateCheckState.Checking -> "Checking for updates…"
+                            is UpdateCheckState.UpdateAvailable -> "Update v${state.release.versionName} available"
+                            is UpdateCheckState.UpToDate -> "Euthopiar is up to date"
+                            is UpdateCheckState.Error -> "Update check failed"
+                            is UpdateCheckState.Idle -> "Ready to check"
+                        }
+                        val errorMessage = (updateState as? UpdateCheckState.Error)?.message
+                        val channelLabel = if (includePrereleases) "Pre-release" else "Stable"
 
-                    Text(
-                        text = statusHeadline,
-                        style = AppTypography.titleMedium.copy(
-                            fontWeight = FontWeight.Medium,
-                            color = if (errorMessage != null) EuthopiarColors.DestructiveText else EuthopiarColors.TextWhite96
-                        ).tabularNumbers()
+                        Text(
+                            text = statusHeadline,
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.5.sp,
+                                lineHeight = 20.sp,
+                                color = if (errorMessage != null) EuthopiarColors.DestructiveText else SettingsV3Tokens.TextPrimary
+                            ).tabularNumbers(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = errorMessage ?: "v$currentVersion · $channelLabel · Checked $formattedLastCheckTime",
+                            style = TextStyle(
+                                fontFamily = AppSmallFontFamily,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = if (errorMessage != null) EuthopiarColors.DestructiveText.copy(alpha = 0.85f) else SettingsV3Tokens.TextMuted
+                            ).tabularNumbers(),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UpdateActionPill(
+                        text = when {
+                            isChecking -> "Checking…"
+                            availableRelease != null -> "Refresh"
+                            else -> "Check for updates"
+                        },
+                        isPrimary = availableRelease == null,
+                        isLoading = isChecking,
+                        enabled = !isChecking,
+                        isAmoled = isAmoled,
+                        modifier = Modifier.weight(if (availableRelease != null) 0.85f else 1f),
+                        onClick = {
+                            scope.launch {
+                                updateManager.checkForUpdates(forceManual = true)
+                            }
+                        }
                     )
 
-                    Text(
-                        text = errorMessage ?: "Installed v$currentVersion — Checked $formattedLastCheckTime",
-                        style = AppTypography.bodySmall.copy(
-                            color = if (errorMessage != null) EuthopiarColors.DestructiveText.copy(alpha = 0.85f) else EuthopiarColors.TextWhite54
-                        ).tabularNumbers(),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (availableRelease != null) {
+                        UpdateActionPill(
+                            text = "Install v${availableRelease.versionName}",
+                            isPrimary = true,
+                            isLoading = false,
+                            enabled = true,
+                            isAmoled = isAmoled,
+                            modifier = Modifier.weight(1.15f),
+                            onClick = {
+                                activeDialogRelease = availableRelease
+                                showUpdateDialog = true
+                            }
+                        )
+                    }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(Dimens.spacing12))
+        // 1 · Preferences
+        SettingsV3SectionLabel(title = "Preferences")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3ToggleRow(
+                title = "Automatic checks",
+                subtitle = "Checks GitHub Releases on launch",
+                checked = autoCheckUpdates,
+                onCheckedChange = { enabled ->
+                    scope.launch { preferencesRepository.setAutoCheckUpdates(enabled) }
+                }
+            )
 
-            // Metadata Chips Row (wraps cleanly on narrow screens)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
-                verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-            ) {
-                SettingsMetadataChip(
-                    text = "v$currentVersion",
-                    hazeState = hazeState
-                )
-                SettingsMetadataChip(
-                    text = if (includePrereleases) "Pre-release Channel" else "Stable Channel",
-                    hazeState = hazeState
-                )
-                SettingsMetadataChip(
-                    text = "GitHub Releases",
-                    hazeState = hazeState
-                )
-            }
+            SettingsV3Divider()
 
-            Spacer(modifier = Modifier.height(Dimens.spacing16))
-
-            // Action Buttons Row inside the Hero Block
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                SettingsPillButton(
-                    text = when {
-                        isChecking -> "Checking..."
-                        availableRelease != null -> "Refresh"
-                        else -> "Check for Updates"
-                    },
-                    onClick = {
+            PlaybackV3SegmentedRow(
+                title = "Update channel",
+                subtitle = "Pre-release includes beta builds",
+                options = channelOptions,
+                selected = includePrereleases,
+                onSelected = { isPre ->
+                    if (isPre != includePrereleases) {
                         scope.launch {
+                            preferencesRepository.setIncludePrereleases(isPre)
                             updateManager.checkForUpdates(forceManual = true)
                         }
-                    },
-                    isSolidWhite = updateState !is UpdateCheckState.UpdateAvailable,
-                    isLoading = isChecking,
-                    enabled = !isChecking,
-                    hazeState = hazeState,
-                    modifier = if (availableRelease != null) Modifier.weight(0.85f) else Modifier.weight(1f)
-                )
+                    }
+                },
+                labelProvider = { isPre -> if (isPre) "Pre-release" else "Stable" }
+            )
+        }
 
-                if (availableRelease != null) {
-                    SettingsPillButton(
-                        text = "Install v${availableRelease.versionName}",
-                        onClick = {
-                            activeDialogRelease = availableRelease
-                            showUpdateDialog = true
-                        },
-                        isSolidWhite = true,
-                        hazeState = hazeState,
-                        modifier = Modifier.weight(1.15f)
+        // 2 · Release details
+        SettingsV3SectionLabel(title = "Release details")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            if (displayRelease != null) {
+                SettingsV3NavRow(
+                    title = "Latest release notes",
+                    value = displayRelease.tagName,
+                    onClick = {
+                        activeDialogRelease = displayRelease
+                        showUpdateDialog = true
+                    }
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = SettingsV3Tokens.RowMinHeight)
+                        .padding(horizontal = Dimens.spacing16, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Release feed",
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 15.sp,
+                            color = SettingsV3Tokens.TextPrimary
+                        )
+                    )
+                    Text(
+                        text = "Check above",
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 12.5.sp,
+                            color = SettingsV3Tokens.TextMuted
+                        )
                     )
                 }
             }
+
+            SettingsV3Divider()
+
+            SettingsV3NavRow(
+                title = "All releases on GitHub",
+                onClick = { openUrl(AppUpdateConfig.GITHUB_RELEASES_URL) }
+            )
         }
 
-        // Section 1: Update Preferences
-        OpenSettingsSectionHeader(title = "Update Preferences")
-
-        OpenSettingsToggleRow(
-            title = "Automatic Update Checks",
-            subtitle = "Check GitHub Releases automatically when launching Euthopiar",
-            checked = autoCheckUpdates,
-            onCheckedChange = { enabled ->
-                scope.launch {
-                    preferencesRepository.setAutoCheckUpdates(enabled)
-                }
-            },
-            hazeState = hazeState
+        // Subtle note pointing to the moved setup walkthrough
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Replay setup walkthrough is now in Help & feedback",
+            style = TextStyle(
+                fontFamily = AppSmallFontFamily,
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = SettingsV3Tokens.TextMuted
+            ),
+            modifier = Modifier.padding(horizontal = Dimens.spacing16)
         )
 
-        OpenSettingsToggleRow(
-            title = "Receive Pre-Release Updates",
-            subtitle = "Include beta and release-candidate builds from GitHub",
-            checked = includePrereleases,
-            onCheckedChange = { enabled ->
-                scope.launch {
-                    preferencesRepository.setIncludePrereleases(enabled)
-                    updateManager.checkForUpdates(forceManual = true)
-                }
-            },
-            hazeState = hazeState
-        )
+        Spacer(modifier = Modifier.height(Dimens.spacing20))
+    }
+}
 
-        // Section 2: Latest Release Information
-        OpenSettingsSectionHeader(title = "Latest Release Information")
+@Composable
+private fun UpdateActionPill(
+    text: String,
+    isPrimary: Boolean,
+    isLoading: Boolean,
+    enabled: Boolean,
+    isAmoled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (isPrimary) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.ControlFill
+    val fg = if (isPrimary) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextPrimary
 
-        if (displayRelease != null) {
-            OpenSettingsRow(
-                title = "Latest GitHub Release",
-                subtitle = "${displayRelease.releaseTitle} (${displayRelease.tagName}) — ${displayRelease.publishedAt}",
-                onClick = {
-                    activeDialogRelease = displayRelease
-                    showUpdateDialog = true
-                },
-                trailingContent = {
-                    SettingsMetadataChip(
-                        text = displayRelease.tagName,
-                        hazeState = hazeState
-                    )
-                }
+    Box(
+        modifier = modifier
+            .height(42.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(
+                width = if (isPrimary) 0.dp else 0.75.dp,
+                color = if (isPrimary) Color.Transparent else SettingsV3Tokens.HairlineStrong,
+                shape = CircleShape
             )
-
-            val changelogFirstLine = displayRelease.changelog.lines().firstOrNull { it.isNotBlank() }
-                ?: "Tap to read full release notes"
-
-            OpenSettingsRow(
-                title = "Release Notes & Changelog",
-                subtitle = changelogFirstLine,
-                onClick = {
-                    activeDialogRelease = displayRelease
-                    showUpdateDialog = true
-                },
-                trailingContent = {
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = SettingsTokens.TextWhite42,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+            .pressable(
+                scaleDown = 0.97f,
+                enabled = enabled && !isLoading,
+                role = Role.Button,
+                onClick = onClick
             )
-
-            OpenSettingsRow(
-                title = "Direct APK Asset",
-                subtitle = if (displayRelease.apkDownloadUrl != null) {
-                    "Universal Release APK available for in-app install"
-                } else {
-                    "Open release page on GitHub"
-                },
-                onClick = {
-                    activeDialogRelease = displayRelease
-                    showUpdateDialog = true
-                },
-                trailingContent = {
-                    SettingsPillButton(
-                        text = if (displayRelease.apkDownloadUrl != null) "Download" else "Open",
-                        isSolidWhite = false,
-                        onClick = {
-                            activeDialogRelease = displayRelease
-                            showUpdateDialog = true
-                        },
-                        hazeState = hazeState
-                    )
-                }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                color = fg,
+                strokeWidth = 1.8.dp
             )
         } else {
-            OpenSettingsRow(
-                title = "Release Feed",
-                subtitle = "Tap 'Check for Updates' above to query GitHub Releases",
-                trailingContent = {
-                    SettingsMetadataChip(
-                        text = "GitHub API",
-                        hazeState = hazeState
-                    )
-                }
+            Text(
+                text = text,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    color = fg
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-
-        // Section 3: Source & Releases
-        OpenSettingsSectionHeader(title = "Source & Releases")
-
-        OpenSettingsRow(
-            title = "GitHub Releases Page",
-            subtitle = "Browse all historical versions and APKs on GitHub",
-            onClick = { openUrl(AppUpdateConfig.GITHUB_RELEASES_URL) },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsTokens.TextWhite42,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-
-        // Section 4: Setup & Onboarding
-        OpenSettingsSectionHeader(title = "Setup & Onboarding")
-
-        OpenSettingsRow(
-            title = "Replay Setup Walkthrough",
-            subtitle = "Test the 3-step interactive spotlight guide",
-            onClick = {
-                onNavigateHome?.invoke() ?: onBack()
-                com.euthopiar.ui.walkthrough.WalkthroughCoordinator.instance.start(isFreshInstall = false)
-            },
-            trailingContent = {
-                SettingsMetadataChip(
-                    text = "Guide",
-                    hazeState = hazeState
-                )
-            }
-        )
     }
 }

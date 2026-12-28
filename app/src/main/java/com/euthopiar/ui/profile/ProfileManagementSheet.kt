@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +79,7 @@ import com.euthopiar.ui.components.tvFocusable
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.GoldAccent
 import com.euthopiar.ui.theme.LocalAmoledMode
@@ -274,6 +276,18 @@ fun ProfileManagementSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(Dimens.spacing4))
+                        Text(
+                            text = "${profiles.size} of 5 profiles",
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 12.5.sp,
+                                color = EuthopiarColors.TextWhite54,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1
+                        )
                     }
                 }
 
@@ -314,17 +328,36 @@ fun ProfileManagementSheet(
                                     (currentProfile.equippedPixelBannerKey()?.let { key ->
                                         sheetEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, key)
                                     } == true)
-                                AvatarWithThinRing(
-                                    avatarId = currentProfile.avatarId,
-                                    avatarSize = 104.dp,
-                                    ringGap = Dimens.spacing8,
-                                    ringBorderWidth = if (hasCompactCollectorStyle) 1.dp else EuthopiarGlassTokens.HairlineWidth,
-                                    ringColor = if (hasCompactCollectorStyle) GoldAccent.copy(alpha = 0.55f) else EuthopiarGlassTokens.HairlineBorder,
-                                    onClick = {
-                                        editingProfile = currentProfile
-                                        isCreatingNew = false
+                                Box(contentAlignment = Alignment.Center) {
+                                    AvatarWithThinRing(
+                                        avatarId = currentProfile.avatarId,
+                                        avatarSize = 104.dp,
+                                        ringGap = Dimens.spacing8,
+                                        ringBorderWidth = if (hasCompactCollectorStyle) 1.dp else EuthopiarGlassTokens.HairlineWidth,
+                                        ringColor = if (hasCompactCollectorStyle) GoldAccent.copy(alpha = 0.55f) else EuthopiarGlassTokens.HairlineBorder,
+                                        onClick = {
+                                            editingProfile = currentProfile
+                                            isCreatingNew = false
+                                        }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 2.dp, bottom = 2.dp)
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFF5F5F7))
+                                            .border(2.5.dp, backgroundColor, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Edit profile",
+                                            tint = Color(0xFF09090C),
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                )
+                                }
 
                                 Column(
                                     horizontalAlignment = Alignment.Start,
@@ -385,17 +418,36 @@ fun ProfileManagementSheet(
                                     (currentProfile.equippedPixelBannerKey()?.let { key ->
                                         sheetEntitlements.hasCosmetic(com.euthopiar.core.gifts.CosmeticSlot.PIXEL_BANNER, key)
                                     } == true)
-                                AvatarWithThinRing(
-                                    avatarId = currentProfile.avatarId,
-                                    avatarSize = 150.dp,
-                                    ringGap = Dimens.spacing12,
-                                    ringBorderWidth = if (hasHeroCollectorStyle) 1.dp else EuthopiarGlassTokens.HairlineWidth,
-                                    ringColor = if (hasHeroCollectorStyle) GoldAccent.copy(alpha = 0.55f) else EuthopiarGlassTokens.HairlineBorder,
-                                    onClick = {
-                                        editingProfile = currentProfile
-                                        isCreatingNew = false
+                                Box(contentAlignment = Alignment.Center) {
+                                    AvatarWithThinRing(
+                                        avatarId = currentProfile.avatarId,
+                                        avatarSize = 150.dp,
+                                        ringGap = Dimens.spacing12,
+                                        ringBorderWidth = if (hasHeroCollectorStyle) 1.dp else EuthopiarGlassTokens.HairlineWidth,
+                                        ringColor = if (hasHeroCollectorStyle) GoldAccent.copy(alpha = 0.55f) else EuthopiarGlassTokens.HairlineBorder,
+                                        onClick = {
+                                            editingProfile = currentProfile
+                                            isCreatingNew = false
+                                        }
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 8.dp, bottom = 8.dp)
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFF5F5F7))
+                                            .border(3.dp, backgroundColor, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = "Edit profile",
+                                            tint = Color(0xFF09090C),
+                                            modifier = Modifier.size(17.dp)
+                                        )
                                     }
-                                )
+                                }
 
                                 Spacer(modifier = Modifier.height(Dimens.spacing24))
 
@@ -422,20 +474,34 @@ fun ProfileManagementSheet(
 
                                 Spacer(modifier = Modifier.height(Dimens.spacing20))
 
-                                ProfileGlassPill(
-                                    text = "Edit profile",
-                                    icon = Icons.Outlined.Edit,
-                                    visualHeight = 44.dp,
-                                    horizontalPadding = Dimens.spacing24,
-                                    fontSize = 14,
-                                    onClick = {
-                                        try {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        } catch (_: Exception) {}
-                                        editingProfile = currentProfile
-                                        isCreatingNew = false
-                                    }
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ProfileWhitePillButton(
+                                        text = "Continue",
+                                        onClick = {
+                                            try {
+                                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                            } catch (_: Exception) {}
+                                            animateDismiss()
+                                        }
+                                    )
+                                    ProfileGlassPill(
+                                        text = "Edit profile",
+                                        icon = Icons.Outlined.Edit,
+                                        visualHeight = 44.dp,
+                                        horizontalPadding = Dimens.spacing20,
+                                        fontSize = 14,
+                                        onClick = {
+                                            try {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            } catch (_: Exception) {}
+                                            editingProfile = currentProfile
+                                            isCreatingNew = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -595,9 +661,9 @@ private fun ProfileManagementBottomDock(
         val fadeBgColor = if (isAmoled) ProfileGlassTokens.AmoledBackground else ProfileGlassTokens.BaseDarkBackground
         Box(
             modifier = Modifier
-                .height(76.dp)
+                .height(82.dp)
                 .euthopiarGlassCard(
-                    shape = RoundedCornerShape(38.dp),
+                    shape = RoundedCornerShape(41.dp),
                     hazeState = sheetHazeState,
                     useSpecularBrush = true
                 )
@@ -639,9 +705,14 @@ private fun ProfileManagementBottomDock(
                     val isSelected = profile.id == activeProfile.id
 
                     val avatarOpacity by animateFloatAsState(
-                        targetValue = if (isSelected) 1.0f else 0.70f,
+                        targetValue = if (isSelected) 1.0f else 0.66f,
                         animationSpec = if (reduceMotion) snap() else tween(durationMillis = Motion.DurationExit, easing = Motion.EaseOutQuint),
                         label = "dockAvatarOpacity_${profile.id}"
+                    )
+                    val avatarScale by animateFloatAsState(
+                        targetValue = if (isSelected) 1.06f else 0.96f,
+                        animationSpec = if (reduceMotion) snap() else androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 420f),
+                        label = "dockAvatarScale_${profile.id}"
                     )
 
                     Box(
@@ -652,9 +723,8 @@ private fun ProfileManagementBottomDock(
                                 this.selected = isSelected
                                 this.contentDescription = "${profile.name}, ${if (isSelected) "selected" else "not selected"}"
                             }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
+                            .pressable(
+                                scaleDown = 0.92f,
                                 role = Role.Tab,
                                 onClick = {
                                     if (!isSelected) {
@@ -668,37 +738,51 @@ private fun ProfileManagementBottomDock(
                             .tvFocusable(shape = CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier.graphicsLayer { alpha = avatarOpacity },
-                            contentAlignment = Alignment.Center
+                        Column(
+                            modifier = Modifier.graphicsLayer {
+                                alpha = avatarOpacity
+                                scaleX = avatarScale
+                                scaleY = avatarScale
+                            },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            AvatarWithThinRing(
-                                avatarId = profile.avatarId,
-                                avatarSize = Dimens.spacing48,
-                                ringGap = Dimens.spacing2,
-                                ringBorderWidth = EuthopiarGlassTokens.HairlineWidth,
-                                ringColor = Color.Transparent,
-                                isSelected = isSelected
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                AvatarWithThinRing(
+                                    avatarId = profile.avatarId,
+                                    avatarSize = 46.dp,
+                                    ringGap = Dimens.spacing2,
+                                    ringBorderWidth = if (isSelected) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
+                                    ringColor = if (isSelected) Color.White else Color.Transparent,
+                                    isSelected = isSelected
+                                )
 
-                            if (profile.isPinLocked) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(Dimens.spacing16)
-                                        .clip(CircleShape)
-                                        .background(ProfileGlassTokens.BaseDarkBackground)
-                                        .border(ProfileGlassTokens.HairlineWidthDp, Color.White.copy(alpha = 0.25f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Lock,
-                                        contentDescription = "Locked",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(10.dp)
-                                    )
+                                if (profile.isPinLocked) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(Dimens.spacing16)
+                                            .clip(CircleShape)
+                                            .background(ProfileGlassTokens.BaseDarkBackground)
+                                            .border(ProfileGlassTokens.HairlineWidthDp, Color.White.copy(alpha = 0.25f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = "Locked",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                    }
                                 }
                             }
+                            Box(
+                                modifier = Modifier
+                                    .height(3.dp)
+                                    .width(if (isSelected) 12.dp else 0.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
                         }
                     }
                 }

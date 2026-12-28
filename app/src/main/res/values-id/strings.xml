@@ -267,9 +267,21 @@
     <string name="nav_library">Koleksi</string>
     <string name="nav_profile">Profil</string>
     <string name="settings_search_placeholder">Cari pengaturan</string>
+    <string name="settings_search_short_placeholder">Cari</string>
+    <string name="settings_search_cancel">Batal</string>
+    <string name="settings_search_recent">Terbaru</string>
+    <string name="settings_search_suggestions">Saran</string>
+    <string name="settings_search_clear_recent">Hapus</string>
+    <string name="settings_search_quick_jump">Pintasan cepat</string>
     <string name="settings_search_clear_desc">Hapus pencarian</string>
-    <string name="settings_search_empty_title">Pengaturan tidak ditemukan</string>
-    <string name="settings_search_empty_hint">Coba cari pemutaran, poster, atau plugin</string>
+    <string name="settings_search_empty_title">Tidak ada hasil untuk \"%1$s\"</string>
+    <string name="settings_search_empty_hint">Coba cari berdasarkan halaman, fitur, atau kodek</string>
+    <string name="settings_google_cloud_title">Google Cloud</string>
+    <string name="settings_section_community">Komunitas</string>
+    <string name="settings_section_system">Sistem</string>
+    <string name="settings_profile_kids_locked">Anak · Terkunci PIN</string>
+    <string name="settings_account_unlock">Buka kunci</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s: %2$s</string>
     <string name="settings_account_manage_hint">Beralih atau kelola akun</string>
     <string name="settings_profile_kids">Anak</string>
@@ -960,4 +972,28 @@
     <string name="catalog_addon_top_series">Serial Rating Tertinggi</string>
     <string name="catalog_addon_popular_anime">Anime Populer</string>
     <!-- End Home Screen Catalog & Widget Localization -->
+
+    <string name="home_all_loaded">Semua %1$d dimuat</string>
+    <string name="home_browse_by_provider">Jelajahi menurut penyedia</string>
+    <string name="home_load_more">Muat lainnya</string>
+    <string name="home_loading_more">Memuat…</string>
+    <string name="home_movies_on">Film di</string>
+    <string name="home_provider_clear">Hapus</string>
+    <string name="home_provider_loading">Memuat %1$s…</string>
+    <string name="home_provider_showing">Menampilkan %1$s di Beranda</string>
+    <string name="home_series_on">Serial di</string>
+    <string name="home_show_less">Tampilkan lebih sedikit</string>
+    <string name="home_view_more">Lihat selengkapnya</string>
+    <string name="player_orientation_landscape_badge">Lanskap</string>
+    <string name="player_orientation_portrait_badge">Potret</string>
+    <string name="player_rotate_to_landscape_desc">Ubah ke lanskap</string>
+    <string name="player_rotate_to_portrait_desc">Ubah ke potret</string>
+    <string name="settings_glass_perf_subtitle">Blur lebih ringan tanpa refraksi lensa agar gulir halus dan hemat baterai</string>
+    <string name="settings_glass_perf_title">Mode performa kaca</string>
+    <string name="settings_progressive_blur_subtitle">Memudarkan tepi atas secara halus ke konten saat digulir</string>
+    <string name="settings_progressive_blur_title">Blur header progresif</string>
+    <string name="settings_refresh_rate_auto">Otomatis</string>
+    <string name="settings_refresh_rate_auto_desc">Mengikuti refresh rate adaptif sistem</string>
+    <string name="settings_refresh_rate_fixed_desc">Memilih %1$d Hz saat didukung</string>
+    <string name="settings_refresh_rate_title">Refresh rate layar</string>
 </resources>

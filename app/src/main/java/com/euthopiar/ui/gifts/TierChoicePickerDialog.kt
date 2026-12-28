@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -247,19 +248,18 @@ fun TierChoicePickerDialog(
     val scrimAlpha = if (reduceMotion) targetScrim else (targetScrim * animVal).coerceIn(0f, targetScrim)
 
     val renderPickerBody: @Composable (HazeState?) -> Unit = { activeHaze ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrimTint.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = safeDismiss,
-                )
-                .safeDrawingPadding()
-                .padding(Dimens.spacing20),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+                alpha = if (reduceMotion) 1f else animVal.coerceIn(0f, 1f),
+                onClick = safeDismiss,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(Dimens.spacing20),
+                contentAlignment = Alignment.Center,
+            ) {
             Column(
                 modifier = Modifier
                     .widthIn(max = 500.dp)
@@ -313,7 +313,7 @@ fun TierChoicePickerDialog(
                             .pressable(
                                 scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                                 role = Role.Button,
-                                onClick = { if (!isSubmitting) onDismiss() },
+                                onClick = safeDismiss,
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -387,29 +387,19 @@ fun TierChoicePickerDialog(
                 )
             }
         }
+        }
     }
 
-    val overlayHost = rememberWindowSafeGlassOverlayHost()
-    val overlayKey = remember { Any() }
-
-    if (overlayHost != null) {
-        BackHandler { safeDismiss() }
-        RegisterInWindowGlassOverlay(
-            host = overlayHost,
-            key = overlayKey,
-            visible = true,
-        ) { hostHaze ->
-            renderPickerBody(hostHaze)
-        }
-    } else {
-        Dialog(
-            onDismissRequest = safeDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        ) {
-            IsolateSeparateWindowOverlayLocals {
-                ApplyWindowBlurEffect(dismissing = isSubmitting || isClosing)
-                renderPickerBody(null)
-            }
+    Dialog(
+        onDismissRequest = safeDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        IsolateSeparateWindowOverlayLocals {
+            ApplyWindowBlurEffect(
+                blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+                dismissing = isSubmitting || isClosing,
+            )
+            renderPickerBody(null)
         }
     }
 }
@@ -611,7 +601,7 @@ private fun TierChoiceBannerGrid(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(68.dp),
+                                .aspectRatio(180f / 40f),
                         ) {
                             PixelArtBannerBackdrop(
                                 bannerKey = opt.cosmeticKey,

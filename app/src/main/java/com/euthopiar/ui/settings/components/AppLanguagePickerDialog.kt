@@ -1,6 +1,5 @@
 package com.euthopiar.ui.settings.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
@@ -52,13 +52,16 @@ import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
+import com.euthopiar.ui.theme.EuthopiarDialogTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeM
 import com.euthopiar.ui.theme.pressable
 import dev.chrisbanes.haze.HazeState
 
+/**
+ * Language picker modal built strictly on `EuthopiarGlassDialog` and `EuthopiarDialogTokens`.
+ */
 @Composable
 fun AppLanguagePickerDialog(
     selectedTag: String,
@@ -72,6 +75,7 @@ fun AppLanguagePickerDialog(
     val systemTitle = stringResource(R.string.language_system_default)
     val systemSubtitle = stringResource(R.string.language_follow_device)
     val selectedDesc = stringResource(R.string.onboarding_selected_desc)
+    val listShape = RoundedCornerShape(EuthopiarDialogTokens.RadiusInput)
 
     EuthopiarGlassDialog(
         title = stringResource(R.string.language_picker_title),
@@ -88,9 +92,9 @@ fun AppLanguagePickerDialog(
                     .fillMaxWidth()
                     .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState())
-                    .clip(ShapeM)
-                    .background(Color.White.copy(alpha = 0.04f))
-                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeM),
+                    .clip(listShape)
+                    .background(EuthopiarColors.SurfaceSubtle)
+                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, listShape),
             ) {
                 AppLanguage.entries.forEachIndexed { index, language ->
                     val isSelected = language == activeLanguage
@@ -102,6 +106,7 @@ fun AppLanguagePickerDialog(
                     val titleText = if (language == AppLanguage.SYSTEM) systemTitle else language.nativeName
                     val subtitleText = when {
                         language == AppLanguage.SYSTEM -> systemSubtitle
+                        language.isRtl && language.englishName != language.nativeName -> "${language.englishName} · RTL"
                         language.englishName != language.nativeName -> language.englishName
                         else -> null
                     }
@@ -109,14 +114,14 @@ fun AppLanguagePickerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                            .defaultMinSize(minHeight = EuthopiarDialogTokens.MinTouchTarget)
                             .background(rowBg)
                             .pressable(
                                 scaleDown = 0.98f,
                                 role = Role.RadioButton,
                                 onClick = {
                                     try {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     } catch (_: Exception) {}
                                     onSelect(language)
                                 },
@@ -129,9 +134,9 @@ fun AppLanguagePickerDialog(
                             Text(
                                 text = titleText,
                                 style = AppTypography.bodyLarge.copy(
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontSize = 15.sp,
-                                    color = Color.White,
+                                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                    fontSize = 14.5.sp,
+                                    color = EuthopiarDialogTokens.TitleColor,
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -141,7 +146,11 @@ fun AppLanguagePickerDialog(
                                 Text(
                                     text = subtitleText,
                                     style = AppGlassTypography.caption.copy(
-                                        color = if (isSelected) EuthopiarColors.TextWhite72 else EuthopiarColors.TextWhite54,
+                                        color = if (isSelected) {
+                                            EuthopiarDialogTokens.BodyColor
+                                        } else {
+                                            EuthopiarDialogTokens.CaptionColor
+                                        },
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -154,11 +163,11 @@ fun AppLanguagePickerDialog(
                         Box(
                             modifier = Modifier
                                 .size(20.dp)
-                                .clip(CircleShape)
+                                .clip(EuthopiarDialogTokens.ShapePill)
                                 .background(if (isSelected) Color.White else Color.Transparent)
                                 .border(
                                     width = if (isSelected) 0.dp else Dimens.StrokeWidth,
-                                    color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.30f),
+                                    color = if (isSelected) Color.Transparent else Color.White.copy(alpha = 0.28f),
                                     shape = CircleShape,
                                 ),
                             contentAlignment = Alignment.Center,
@@ -176,7 +185,7 @@ fun AppLanguagePickerDialog(
                                 Icon(
                                     imageVector = Icons.Outlined.Check,
                                     contentDescription = selectedDesc,
-                                    tint = EuthopiarColors.TextDark,
+                                    tint = EuthopiarDialogTokens.PrimaryButtonFg,
                                     modifier = Modifier.size(Dimens.iconXS),
                                 )
                             }

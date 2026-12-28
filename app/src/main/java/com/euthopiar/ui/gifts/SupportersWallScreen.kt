@@ -3,14 +3,17 @@ package com.euthopiar.ui.gifts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,19 +22,19 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,11 +51,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.Coffee
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -83,8 +88,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,8 +139,10 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 
-private val PearlIvory = Color(0xFFF4EFE6)
-private val BrassBright = Color(0xFFF2D47D)
+private val SlabSurface = Color(0xFF1C1C1E)
+private val SlabHairline = Color.White.copy(alpha = 0.06f)
+private val SlabDivider = Color.White.copy(alpha = 0.08f)
+private val WallSlabShape = RoundedCornerShape(12.dp)
 
 private enum class ReelFilterTab(val label: String) {
     ALL("All"),
@@ -153,6 +160,7 @@ private enum class ReelFilterTab(val label: String) {
 fun SupportersWallScreen(
     onBack: () -> Unit,
     onOpenGiftBox: (() -> Unit)? = null,
+    onOpenSupport: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -210,8 +218,10 @@ fun SupportersWallScreen(
             isLoading = false
             isRefreshing = false
             res.exceptionOrNull()?.let {
-                if (wall == null) {
-                    loadError = "Unable to load the credits right now."
+                loadError = if (wall == null) {
+                    "Unable to load the credits right now."
+                } else {
+                    "Couldn't refresh · showing saved credits."
                 }
             }
         }
@@ -328,7 +338,11 @@ fun SupportersWallScreen(
             onToggleExpandedNote = { keyId ->
                 expandedNoteId = if (expandedNoteId == keyId) null else keyId
             },
-            onOpenSupportChooser = { showSupportChooser = true },
+            onOpenSupportChooser = {
+                isRolling = false
+                if (onOpenSupport != null) onOpenSupport()
+                else showSupportChooser = true
+            },
         )
 
         SupportersWallHeader(
@@ -361,7 +375,8 @@ fun SupportersWallScreen(
                 },
                 onJoinCredits = {
                     isRolling = false
-                    showSupportChooser = true
+                    if (onOpenSupport != null) onOpenSupport()
+                    else showSupportChooser = true
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -426,14 +441,14 @@ private fun SupportersWallScrollBody(
                 .then(if (!isAmoled) Modifier.hazeSource(state = ambientHazeState) else Modifier)
                 .drawBehind {
                     drawRect(screenBg)
-                    // Quiet projection-lamp glow from top center (no rainbow neon blobs)
+                    // Subtle neutral warmth at the top only — slabs and avatars stay clean
                     drawRect(
                         brush = Brush.radialGradient(
-                            0.0f to GoldAccent.copy(alpha = if (isAmoled) 0.11f else 0.16f),
-                            0.45f to PearlIvory.copy(alpha = if (isAmoled) 0.025f else 0.04f),
+                            0.0f to GoldAccent.copy(alpha = if (isAmoled) 0.045f else 0.065f),
+                            0.55f to Color.Transparent,
                             1.0f to Color.Transparent,
-                            center = Offset(size.width * 0.5f, 88.dp.toPx()),
-                            radius = size.width * 0.92f,
+                            center = Offset(size.width * 0.28f, 72.dp.toPx()),
+                            radius = size.width * 0.85f,
                         ),
                     )
                 },
@@ -449,101 +464,100 @@ private fun SupportersWallScrollBody(
                     )
                 )
                 .navigationBarsPadding()
-                .adaptiveHorizontalSafePadding(baseStart = 18.dp, baseEnd = 18.dp, includeRailClearance = false)
+                .adaptiveHorizontalSafePadding(baseStart = 16.dp, baseEnd = 16.dp, includeRailClearance = false)
                 .padding(
-                    top = topBarHeight + 12.dp,
-                    bottom = if (hasBottomDock) 114.dp else 36.dp,
+                    top = topBarHeight + 4.dp,
+                    bottom = if (hasBottomDock) 104.dp else 32.dp,
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 520.dp)
+                    .widthIn(max = 560.dp)
                     .fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = Alignment.Start,
             ) {
-                // Opening Theatrical Title Card
+                // Clean left-aligned heading & inline playback control row (supporters appear immediately above the fold)
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 6.dp)
+                        .padding(top = 4.dp, bottom = 12.dp)
                         .graphicsLayer {
                             alpha = heroRevealProgress
-                            translationY = (1f - heroRevealProgress) * 14.dp.toPx()
+                            translationY = (1f - heroRevealProgress) * 10.dp.toPx()
                         },
                 ) {
                     Text(
-                        text = "AN INDEPENDENT ANDROID APP",
+                        text = "Backed by you",
                         style = TextStyle(
-                            fontFamily = AppSmallFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 10.sp,
-                            letterSpacing = 3.2.sp,
-                            color = EuthopiarColors.TextWhite42,
-                        ),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.height(7.dp))
-                    Text(
-                        text = "BACKED BY YOU",
-                        style = TextStyle(
-                            fontFamily = AppSmallFontFamily,
+                            fontFamily = AppFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 40.sp,
-                            lineHeight = 40.sp,
-                            letterSpacing = 1.6.sp,
-                            color = PearlIvory,
+                            fontSize = 30.sp,
+                            lineHeight = 34.sp,
+                            letterSpacing = (-0.5).sp,
+                            color = Color(0xFFF5F5F7),
                         ),
-                        textAlign = TextAlign.Center,
                         modifier = Modifier.semantics { heading() },
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = if (totalHeadline > 0) {
-                            "Zero ads. Zero locked streams. Kept alive by $totalHeadline ${if (totalHeadline == 1) "real person" else "real people"}."
+                            "Zero ads. Zero locked streams. Supported by $totalHeadline ${if (totalHeadline == 1) "person" else "people"}."
                         } else {
-                            "Zero ads. Zero locked streams. Built independently and powered by the community."
+                            "Zero ads. Zero locked streams. Supported by the community."
                         },
-                        style = AppGlassTypography.caption.tabularNumbers().copy(
-                            fontSize = 12.sp,
-                            lineHeight = 16.5.sp,
-                            color = EuthopiarColors.TextWhite72,
-                        ),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 280.dp),
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = EuthopiarColors.TextWhite54,
+                        ).tabularNumbers(),
                     )
 
-                    if (canRoll) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        ReelTransportControls(
-                            isRolling = isRolling,
-                            speedMultiplier = rollSpeedMultiplier,
+                    if (totalListed >= 4) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        ReelSegmentedFilter(
+                            active = activeFilter,
+                            allCount = totalListed,
+                            membersCount = members.size,
+                            supportersCount = donatorsCount,
                             hazeState = if (!isAmoled) ambientHazeState else null,
                             isAmoled = isAmoled,
                             reduceMotion = reduceMotion,
-                            onToggleRoll = onToggleRoll,
-                            onToggleSpeed = onToggleSpeed,
-                            onResetTop = onResetTop,
+                            onSelect = onSelectFilter,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                }
 
-                ReelHairlineRule(modifier = Modifier.padding(vertical = 14.dp))
-
-                // Compact sliding filter pill once there are enough supporters to filter
-                if (totalListed >= 4) {
-                    ReelSegmentedFilter(
-                        active = activeFilter,
-                        allCount = totalListed,
-                        membersCount = members.size,
-                        supportersCount = donatorsCount,
-                        hazeState = if (!isAmoled) ambientHazeState else null,
-                        isAmoled = isAmoled,
-                        reduceMotion = reduceMotion,
-                        onSelect = onSelectFilter,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
+                    if (canRoll) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Auto-scroll",
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = EuthopiarColors.TextWhite42,
+                                ),
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                            ReelTransportControls(
+                                isRolling = isRolling,
+                                speedMultiplier = rollSpeedMultiplier,
+                                hazeState = if (!isAmoled) ambientHazeState else null,
+                                isAmoled = isAmoled,
+                                reduceMotion = reduceMotion,
+                                onToggleRoll = onToggleRoll,
+                                onToggleSpeed = onToggleSpeed,
+                                onResetTop = onResetTop,
+                            )
+                        }
+                    }
                 }
 
                 SupportersWallReelStates(
@@ -562,16 +576,16 @@ private fun SupportersWallScrollBody(
                     onOpenSupportChooser = onOpenSupportChooser,
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "Names, avatars, and public notes come from verified supporter contributions. Emails remain strictly private.",
-                    style = AppGlassTypography.caption.copy(
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp,
+                    text = "Names, avatars, and public notes come from verified contributions. Emails stay private.",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
                         color = EuthopiarColors.TextWhite42,
                     ),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 310.dp),
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         }
@@ -599,21 +613,20 @@ private fun SupportersWallReelStates(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 48.dp),
+                    .padding(vertical = 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 CircularProgressIndicator(
-                    color = GoldAccent,
+                    color = Color.White,
                     strokeWidth = 2.dp,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
                 Text(
-                    text = "THREADING THE REEL",
+                    text = "Loading credits",
                     style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
-                        fontSize = 10.sp,
-                        letterSpacing = 2.2.sp,
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.sp,
                         color = EuthopiarColors.TextWhite54,
                     ),
                 )
@@ -624,13 +637,20 @@ private fun SupportersWallReelStates(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 32.dp),
+                    .clip(WallSlabShape)
+                    .background(SlabSurface)
+                    .border(1.dp, SlabHairline, WallSlabShape)
+                    .padding(horizontal = 20.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = loadError,
-                    style = AppGlassTypography.body.copy(color = EuthopiarColors.TextWhite72),
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.5.sp,
+                        color = EuthopiarColors.TextWhite72,
+                    ),
                     textAlign = TextAlign.Center,
                 )
                 PrimaryButton(
@@ -646,42 +666,30 @@ private fun SupportersWallReelStates(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 26.dp, horizontal = 18.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.025f))
-                    .border(0.6.dp, GoldAccent.copy(alpha = 0.30f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 20.dp, vertical = 22.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .clip(WallSlabShape)
+                    .background(SlabSurface)
+                    .border(1.dp, SlabHairline, WallSlabShape)
+                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = "OPENING NIGHT",
-                    style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        letterSpacing = 2.6.sp,
-                        color = BrassBright,
-                    ),
-                )
-                Text(
-                    text = "Be the first name on the credits.",
+                    text = "Be the first supporter",
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.5.sp,
+                        color = Color(0xFFF5F5F7),
                     ),
-                    textAlign = TextAlign.Center,
                 )
                 Text(
-                    text = "Verified Ko-fi, Patreon, and GitHub Sponsors supporters appear here automatically with their tier and optional note. Emails stay strictly private.",
-                    style = AppGlassTypography.caption.copy(
-                        fontSize = 12.sp,
-                        lineHeight = 16.5.sp,
+                    text = "Verified Ko-fi, Patreon, GitHub Sponsors, and GRAM / TON supporters appear here automatically with their tier and optional note. Emails stay private.",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         color = EuthopiarColors.TextWhite54,
                     ),
-                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -691,39 +699,46 @@ private fun SupportersWallReelStates(
             val showAssociates = activeFilter != ReelFilterTab.MEMBERS && associateProducers.isNotEmpty()
             val showSpecialThanks = activeFilter != ReelFilterTab.MEMBERS && specialThanks.isNotEmpty()
 
-            // 1. EXECUTIVE PRODUCERS (Monthly Members)
+            // 1. Monthly members — single aligned slab with straight left rail
             if (showMembers) {
-                CreditSectionTitle(text = "EXECUTIVE PRODUCERS · MONTHLY")
+                CreditSectionHeader(title = "Monthly members", count = members.size)
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(WallSlabShape)
+                        .background(SlabSurface)
+                        .border(1.dp, SlabHairline, WallSlabShape),
                 ) {
-                    members.forEach { member ->
-                        ExecutiveProducerBilling(supporter = member)
+                    members.forEachIndexed { idx, member ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = SlabDivider,
+                                modifier = Modifier.padding(start = 68.dp),
+                            )
+                        }
+                        MemberCreditRow(supporter = member)
                     }
-                }
-                if (showAssociates || showSpecialThanks) {
-                    ReelHairlineRule(modifier = Modifier.padding(vertical = 16.dp))
                 }
             }
 
-            // 2. ASSOCIATE PRODUCERS (Featured / Full Vault)
+            // 2. Featured supporters — symmetric 2-column grid with independent spring expand/collapse
             if (showAssociates) {
-                CreditSectionTitle(text = "ASSOCIATE PRODUCERS")
+                Spacer(modifier = Modifier.height(if (showMembers) 20.dp else 4.dp))
+                CreditSectionHeader(title = "Featured supporters", count = associateProducers.size)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     associateProducers.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             pair.forEach { supporter ->
                                 val keyId = supporter.id.ifBlank { supporter.displayName }
-                                AssociateProducerItem(
+                                FeaturedSupporterTile(
                                     supporter = supporter,
                                     expanded = expandedNoteId == keyId,
                                     reduceMotion = reduceMotion,
@@ -741,21 +756,29 @@ private fun SupportersWallReelStates(
                         }
                     }
                 }
-                if (showSpecialThanks) {
-                    ReelHairlineRule(modifier = Modifier.padding(vertical = 16.dp))
-                }
             }
 
-            // 3. SPECIAL THANKS (Curators & Supporters — dual-column theatrical roll)
+            // 3. All supporters — grouped inside ONE slab with straight optical rails
             if (showSpecialThanks) {
-                CreditSectionTitle(text = "SPECIAL THANKS")
+                Spacer(modifier = Modifier.height(if (showMembers || showAssociates) 20.dp else 4.dp))
+                CreditSectionHeader(title = "All supporters", count = specialThanks.size)
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(WallSlabShape)
+                        .background(SlabSurface)
+                        .border(1.dp, SlabHairline, WallSlabShape),
                 ) {
-                    specialThanks.forEach { supporter ->
+                    specialThanks.forEachIndexed { idx, supporter ->
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = SlabDivider,
+                                modifier = Modifier.padding(start = 56.dp),
+                            )
+                        }
                         val keyId = supporter.id.ifBlank { "${supporter.displayName}_${supporter.supportedAtMs}" }
-                        SpecialThanksCreditLine(
+                        SupporterLedgerRow(
                             supporter = supporter,
                             expanded = expandedNoteId == keyId,
                             reduceMotion = reduceMotion,
@@ -778,23 +801,67 @@ private fun SupportersWallReelStates(
                     } else {
                         "No one-time supporters listed yet."
                     },
-                    style = AppGlassTypography.body.copy(
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
                         fontSize = 13.sp,
                         color = EuthopiarColors.TextWhite54,
                     ),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 28.dp),
+                    modifier = Modifier.padding(vertical = 24.dp, horizontal = 4.dp),
                 )
             }
 
-            // End-of-Reel Endcap
-            Spacer(modifier = Modifier.height(24.dp))
-            Column(
+            if (loadError != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(WallSlabShape)
+                        .background(Color(0xFF231315))
+                        .border(0.75.dp, Color(0xFFFF6B6B).copy(alpha = 0.30f), WallSlabShape)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = loadError,
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 12.sp,
+                            color = Color(0xFFFFD1D1),
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
+                    )
+                    Text(
+                        text = "Retry",
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            color = Color.White,
+                        ),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 32.dp)
+                            .pressable(
+                                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                role = Role.Button,
+                                onClick = onRetry,
+                            )
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.022f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(14.dp))
+                    .clip(WallSlabShape)
+                    .background(SlabSurface)
+                    .border(1.dp, SlabHairline, WallSlabShape)
                     .then(
                         if (CoreBuildConfig.IS_SIDELOAD_BUILD) {
                             Modifier.pressable(
@@ -806,28 +873,30 @@ private fun SupportersWallReelStates(
                             Modifier
                         }
                     )
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "END OF REEL · HOUSE LIGHTS UP",
-                    style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 2.4.sp,
-                        color = EuthopiarColors.TextWhite42,
-                    ),
-                )
-                Text(
-                    text = if (CoreBuildConfig.IS_SIDELOAD_BUILD) "Put your name in the credits" else "Thank you for watching",
+                    text = if (CoreBuildConfig.IS_SIDELOAD_BUILD) "Add your name to the wall" else "Thank you for watching",
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.5.sp,
-                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        color = Color(0xFFF5F5F7),
                     ),
                 )
+                if (CoreBuildConfig.IS_SIDELOAD_BUILD) {
+                    Text(
+                        text = "Support",
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = GoldAccent,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -893,7 +962,7 @@ private fun SupportersWallHeader(
                 )
             }
             Text(
-                text = "Credits",
+                text = "Supporters",
                 style = TextStyle(
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -908,27 +977,17 @@ private fun SupportersWallHeader(
                     .graphicsLayer { alpha = (0.86f + 0.14f * headerGlassFraction).coerceIn(0f, 1f) },
             )
             if (totalHeadline > 0) {
-                Box(
-                    modifier = Modifier
-                        .height(22.dp)
-                        .clip(ShapeFull)
-                        .background(GoldAccent.copy(alpha = 0.13f))
-                        .border(0.5.dp, GoldAccent.copy(alpha = 0.40f), ShapeFull)
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "$totalHeadline CREDITED",
-                        style = TextStyle(
-                            fontFamily = AppSmallFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.7.sp,
-                            color = BrassBright,
-                        ).tabularNumbers(),
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    text = "$totalHeadline",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = EuthopiarColors.TextWhite54,
+                    ).tabularNumbers(),
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 2.dp),
+                )
             }
             HeaderGlassActionButton(
                 onClickLabel = "Refresh supporters wall",
@@ -939,7 +998,7 @@ private fun SupportersWallHeader(
             ) { pressProgress ->
                 if (isRefreshing) {
                     CircularProgressIndicator(
-                        color = BrassBright,
+                        color = Color.White,
                         strokeWidth = 1.75.dp,
                         modifier = Modifier.size(15.dp),
                     )
@@ -1026,7 +1085,7 @@ private fun SupportersWallBottomDock(
                         Icon(
                             imageVector = Icons.Outlined.CardGiftcard,
                             contentDescription = null,
-                            tint = BrassBright,
+                            tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
@@ -1087,7 +1146,7 @@ private fun ReelTransportControls(
             label = "reelPlayBg",
         )
         val playInk by animateColorAsState(
-            targetValue = if (isRolling) EuthopiarColors.TextDark else PearlIvory,
+            targetValue = if (isRolling) EuthopiarColors.TextDark else Color(0xFFF5F5F7),
             animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
             label = "reelPlayInk",
         )
@@ -1102,9 +1161,9 @@ private fun ReelTransportControls(
                     onClickLabel = if (isRolling) "Pause credits" else "Roll credits",
                     onClick = onToggleRoll,
                 )
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Icon(
                 imageVector = if (isRolling) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
@@ -1113,7 +1172,7 @@ private fun ReelTransportControls(
                 modifier = Modifier.size(14.dp),
             )
             AnimatedContent(
-                targetState = if (isRolling) "PAUSE" else "ROLL CREDITS",
+                targetState = if (isRolling) "Pause" else "Roll",
                 transitionSpec = {
                     if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
                     else fadeIn(tween(140, easing = Motion.EaseOutQuint)) togetherWith fadeOut(tween(90))
@@ -1123,10 +1182,9 @@ private fun ReelTransportControls(
                 Text(
                     text = label,
                     style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        letterSpacing = 0.8.sp,
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
                         color = playInk,
                     ),
                     maxLines = 1,
@@ -1138,23 +1196,23 @@ private fun ReelTransportControls(
             modifier = Modifier
                 .fillMaxHeight()
                 .clip(ShapeFull)
-                .background(if (speedMultiplier > 1) GoldAccent.copy(alpha = 0.18f) else Color.Transparent)
+                .background(if (speedMultiplier > 1) Color.White.copy(alpha = 0.14f) else Color.Transparent)
                 .pressable(
                     scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                     role = Role.Button,
                     onClickLabel = "Toggle roll speed",
                     onClick = onToggleSpeed,
                 )
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "${speedMultiplier}×",
                 style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
+                    fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 10.5.sp,
-                    color = if (speedMultiplier > 1) BrassBright else EuthopiarColors.TextWhite72,
+                    fontSize = 11.5.sp,
+                    color = if (speedMultiplier > 1) Color.White else EuthopiarColors.TextWhite72,
                 ).tabularNumbers(),
                 maxLines = 1,
             )
@@ -1215,7 +1273,7 @@ private fun ReelSegmentedFilter(
         modifier = modifier,
         shape = com.euthopiar.ui.components.EuthopiarSegmentShape.PILL,
         size = com.euthopiar.ui.components.EuthopiarSegmentSize.COMPACT,
-        equalWidth = false,
+        equalWidth = true,
         selectionRole = Role.Tab,
         surface = if (isAmoled) {
             com.euthopiar.ui.components.EuthopiarControlSurface.AMOLED
@@ -1226,230 +1284,258 @@ private fun ReelSegmentedFilter(
 }
 
 @Composable
-private fun ReelHairlineRule(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth(0.70f)
-            .height(0.8.dp)
-            .background(
-                Brush.horizontalGradient(
-                    0.0f to Color.Transparent,
-                    0.5f to GoldAccent.copy(alpha = 0.50f),
-                    1.0f to Color.Transparent,
-                ),
-            ),
-    )
-}
-
-@Composable
-private fun CreditSectionTitle(text: String) {
-    Text(
-        text = text,
-        style = TextStyle(
-            fontFamily = AppSmallFontFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 10.sp,
-            letterSpacing = 2.6.sp,
-            color = GoldAccent,
-        ),
-        textAlign = TextAlign.Center,
+private fun CreditSectionHeader(title: String, count: Int) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp, bottom = 12.dp),
-    )
-}
-
-@Composable
-private fun ExecutiveProducerBilling(supporter: BmacSupporterEntry) {
-    val dateText = remember(supporter.supportedAtMs) { formatCreditDate(supporter.supportedAtMs) }
-    val providerTag = remember(supporter.provider) { formatCreditProvider(supporter.provider) }
-    val metaLine = remember(providerTag, dateText) {
-        listOfNotNull(providerTag, dateText?.let { "SINCE ${it.uppercase(Locale.US)}" }).joinToString(" · ")
-    }
-    val tier = remember(supporter.tierLabel) {
-        supporter.tierLabel.trim().ifEmpty { "Monthly Member" }
-    }
-    val note = supporter.publicNote?.trim().orEmpty()
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (metaLine.isNotEmpty()) {
-            Text(
-                text = metaLine,
-                style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 1.9.sp,
-                    color = EuthopiarColors.TextWhite42,
-                ).tabularNumbers(),
-                maxLines = 1,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(horizontal = 4.dp),
-        ) {
-            SupporterMonochromeAvatar(
-                displayName = supporter.displayName,
-                avatarUrl = supporter.avatarUrl,
-                sizeDp = 34,
-                ringColor = GoldAccent.copy(alpha = 0.72f),
-            )
-            Text(
-                text = supporter.displayName.uppercase(Locale.US),
-                style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 27.sp,
-                    lineHeight = 30.sp,
-                    letterSpacing = 0.8.sp,
-                    color = Color.White,
-                ),
-                textAlign = TextAlign.Start,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 260.dp),
-            )
-        }
-        if (note.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(5.dp))
-            Text(
-                text = "“$note”",
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontStyle = FontStyle.Italic,
-                    fontSize = 11.8.sp,
-                    lineHeight = 16.5.sp,
-                    color = EuthopiarColors.TextWhite72,
-                ),
-                textAlign = TextAlign.Center,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 290.dp),
-            )
-        }
-        Spacer(modifier = Modifier.height(5.dp))
         Text(
-            text = "✦ ${tier.uppercase(Locale.US)}",
+            text = title,
             style = TextStyle(
-                fontFamily = AppSmallFontFamily,
+                fontFamily = AppFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 10.sp,
-                letterSpacing = 1.2.sp,
-                color = BrassBright.copy(alpha = 0.86f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = EuthopiarColors.TextWhite54,
             ),
-            maxLines = 1,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            text = "$count",
+            style = TextStyle(
+                fontFamily = AppFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = EuthopiarColors.TextWhite42,
+            ).tabularNumbers(),
         )
     }
 }
 
 @Composable
-private fun AssociateProducerItem(
+private fun MemberCreditRow(supporter: BmacSupporterEntry) {
+    val dateText = remember(supporter.supportedAtMs) { formatCreditDate(supporter.supportedAtMs) }
+    val providerTag = remember(supporter.provider) { formatCreditProvider(supporter.provider) }
+    val tier = remember(supporter.tierLabel) {
+        supporter.tierLabel.trim().ifEmpty { "Monthly member" }
+    }
+    val metaLine = remember(tier, providerTag, dateText) {
+        listOfNotNull(tier, providerTag, dateText?.let { "Since $it" }).joinToString(" · ")
+    }
+    val note = supporter.publicNote?.trim().orEmpty()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        SupporterMonochromeAvatar(
+            displayName = supporter.displayName,
+            avatarUrl = supporter.avatarUrl,
+            sizeDp = 40,
+            ringColor = GoldAccent.copy(alpha = 0.65f),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = supporter.displayName,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    color = Color(0xFFF5F5F7),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = metaLine,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = GoldAccent.copy(alpha = 0.85f),
+                ).tabularNumbers(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (note.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = note,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = EuthopiarColors.TextWhite72,
+                    ),
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeaturedSupporterTile(
     supporter: BmacSupporterEntry,
     expanded: Boolean,
     reduceMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptic = LocalHapticFeedback.current
     val providerTag = remember(supporter.provider) { formatCreditProvider(supporter.provider) }
     val dateText = remember(supporter.supportedAtMs) { formatCreditDate(supporter.supportedAtMs) }
     val tier = remember(supporter.tierLabel) { supporter.tierLabel.trim().ifEmpty { "Legend" } }
     val note = supporter.publicNote?.trim().orEmpty()
     val hasNote = note.isNotEmpty()
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.68f, stiffness = 420f),
+        label = "featChevronRot",
+    )
+    val tileSurface by animateColorAsState(
+        targetValue = if (expanded) Color(0xFF252529) else SlabSurface,
+        animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
+        label = "featSurface",
+    )
+    val tileBorder by animateColorAsState(
+        targetValue = if (expanded) Color.White.copy(alpha = 0.16f) else SlabHairline,
+        animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
+        label = "featBorder",
+    )
+    val tileLift by animateFloatAsState(
+        targetValue = if (expanded && !reduceMotion) 1.015f else 1f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 400f),
+        label = "featScale",
+    )
 
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .graphicsLayer {
+                scaleX = tileLift
+                scaleY = tileLift
+            }
+            .clip(WallSlabShape)
+            .background(tileSurface)
+            .border(1.dp, tileBorder, WallSlabShape)
+            .animateContentSize(
+                animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.80f, stiffness = 360f),
+            )
             .then(
                 if (hasNote) {
-                    Modifier.pressable(
-                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                        role = Role.Button,
-                        onClickLabel = "Read note from ${supporter.displayName}",
-                        onClick = onClick,
-                    )
-                } else {
                     Modifier
+                        .defaultMinSize(minHeight = 62.dp)
+                        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                        .pressable(
+                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            role = Role.Button,
+                            onClickLabel = "Read note from ${supporter.displayName}",
+                            onClick = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                onClick()
+                            },
+                        )
+                } else {
+                    Modifier.defaultMinSize(minHeight = 62.dp)
                 }
             )
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(12.dp),
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.Center,
     ) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SupporterMonochromeAvatar(
                 displayName = supporter.displayName,
                 avatarUrl = supporter.avatarUrl,
-                sizeDp = 24,
-                ringColor = PearlIvory.copy(alpha = 0.34f),
+                sizeDp = 32,
+                ringColor = if (expanded) GoldAccent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.24f),
             )
-            Text(
-                text = supporter.displayName.uppercase(Locale.US),
-                style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 17.sp,
-                    lineHeight = 20.sp,
-                    letterSpacing = 0.4.sp,
-                    color = PearlIvory,
-                ),
-                textAlign = TextAlign.Start,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = supporter.displayName,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.5.sp,
+                        lineHeight = 18.sp,
+                        color = Color(0xFFF5F5F7),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = listOfNotNull(tier, providerTag).joinToString(" · "),
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = EuthopiarColors.TextWhite54,
+                    ).tabularNumbers(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (hasNote) {
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = if (expanded) Color.White else EuthopiarColors.TextWhite42,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = chevronRot },
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = listOfNotNull(tier.uppercase(Locale.US), providerTag).joinToString(" · "),
-            style = TextStyle(
-                fontFamily = AppSmallFontFamily,
-                fontSize = 9.5.sp,
-                letterSpacing = 0.9.sp,
-                color = EuthopiarColors.TextWhite42,
-            ),
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         if (hasNote) {
             AnimatedVisibility(
                 visible = expanded,
-                enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(180, easing = Motion.EaseOutQuint)) + expandVertically(tween(220, easing = Motion.EaseOutQuint)),
-                exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(120)) + shrinkVertically(tween(160, easing = Motion.DrawerCurve)),
+                enter = if (reduceMotion) {
+                    fadeIn(snap())
+                } else {
+                    fadeIn(tween(180, delayMillis = 45, easing = Motion.EaseOutQuint)) +
+                        slideInVertically(tween(220, easing = Motion.EaseOutQuint)) { -it / 4 }
+                },
+                exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(90, easing = Motion.EaseOutQuint)),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(top = 5.dp),
-                ) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = Color.White.copy(alpha = 0.08f),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                     Text(
-                        text = "“$note”",
+                        text = note,
                         style = TextStyle(
                             fontFamily = AppFontFamily,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 16.5.sp,
                             color = EuthopiarColors.TextWhite72,
                         ),
-                        textAlign = TextAlign.Center,
                     )
                     if (dateText != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = dateText,
                             style = TextStyle(
-                                fontFamily = AppSmallFontFamily,
-                                fontSize = 9.sp,
+                                fontFamily = AppFontFamily,
+                                fontSize = 11.sp,
                                 color = EuthopiarColors.TextWhite42,
                             ).tabularNumbers(),
-                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }
@@ -1459,129 +1545,139 @@ private fun AssociateProducerItem(
 }
 
 @Composable
-private fun SpecialThanksCreditLine(
+private fun SupporterLedgerRow(
     supporter: BmacSupporterEntry,
     expanded: Boolean,
     reduceMotion: Boolean,
     onClick: () -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
     val tier = remember(supporter.tierLabel) { supporter.tierLabel.trim().ifEmpty { "Supporter" } }
     val providerTag = remember(supporter.provider) { formatCreditProvider(supporter.provider) }
     val dateText = remember(supporter.supportedAtMs) { formatCreditDate(supporter.supportedAtMs) }
     val note = supporter.publicNote?.trim().orEmpty()
     val hasNote = note.isNotEmpty()
+    val rightMeta = remember(tier, providerTag) {
+        listOfNotNull(tier, providerTag).joinToString(" · ")
+    }
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.68f, stiffness = 420f),
+        label = "ledgerChevronRot",
+    )
+    val rowBg by animateColorAsState(
+        targetValue = if (expanded) Color.White.copy(alpha = 0.045f) else Color.Transparent,
+        animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
+        label = "ledgerBg",
+    )
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .background(rowBg)
+            .animateContentSize(
+                animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 380f),
+            )
             .then(
                 if (hasNote) {
-                    Modifier.pressable(
-                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                        role = Role.Button,
-                        onClickLabel = "Toggle note from ${supporter.displayName}",
-                        onClick = onClick,
-                    )
-                } else {
                     Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                        .pressable(
+                            scaleDown = 0.99f,
+                            role = Role.Button,
+                            onClickLabel = "Toggle note from ${supporter.displayName}",
+                            onClick = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                onClick()
+                            },
+                        )
+                } else {
+                    Modifier.defaultMinSize(minHeight = 48.dp)
                 }
             )
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            SupporterMonochromeAvatar(
+                displayName = supporter.displayName,
+                avatarUrl = supporter.avatarUrl,
+                sizeDp = 28,
+                ringColor = if (expanded) GoldAccent.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.18f),
+            )
             Text(
-                text = tier.uppercase(Locale.US),
+                text = supporter.displayName,
                 style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.1.sp,
-                    color = EuthopiarColors.TextWhite42,
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    color = Color(0xFFF5F5F7),
                 ),
-                textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "·",
+                text = rightMeta,
                 style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontSize = 11.sp,
-                    color = GoldAccent.copy(alpha = 0.60f),
-                ),
-                modifier = Modifier.padding(horizontal = 10.dp),
+                    fontFamily = AppFontFamily,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = EuthopiarColors.TextWhite54,
+                ).tabularNumbers(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SupporterMonochromeAvatar(
-                    displayName = supporter.displayName,
-                    avatarUrl = supporter.avatarUrl,
-                    sizeDp = 20,
-                    ringColor = Color.White.copy(alpha = 0.24f),
+            if (hasNote) {
+                Icon(
+                    imageVector = Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = if (expanded) Color.White else EuthopiarColors.TextWhite42,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = chevronRot },
                 )
-                Text(
-                    text = supporter.displayName,
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = Color.White.copy(alpha = 0.92f),
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (hasNote) {
-                    Text(
-                        text = if (expanded) "▴" else "▾",
-                        style = TextStyle(
-                            fontSize = 10.sp,
-                            color = GoldAccent.copy(alpha = 0.72f),
-                        ),
-                    )
-                }
             }
         }
 
         if (hasNote) {
             AnimatedVisibility(
                 visible = expanded,
-                enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(180, easing = Motion.EaseOutQuint)) + expandVertically(tween(220, easing = Motion.EaseOutQuint)),
-                exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(120)) + shrinkVertically(tween(160, easing = Motion.DrawerCurve)),
+                enter = if (reduceMotion) {
+                    fadeIn(snap())
+                } else {
+                    fadeIn(tween(180, delayMillis = 45, easing = Motion.EaseOutQuint)) +
+                        slideInVertically(tween(220, easing = Motion.EaseOutQuint)) { -it / 4 }
+                },
+                exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(90, easing = Motion.EaseOutQuint)),
             ) {
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 4.dp, start = 18.dp, end = 18.dp),
+                        .padding(start = 40.dp, top = 8.dp, bottom = 2.dp),
                 ) {
                     Text(
-                        text = "“$note”",
+                        text = note,
                         style = TextStyle(
                             fontFamily = AppFontFamily,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
                             color = EuthopiarColors.TextWhite72,
                         ),
-                        textAlign = TextAlign.Center,
                     )
-                    val meta = listOfNotNull(providerTag, dateText).joinToString(" · ")
-                    if (meta.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                    if (dateText != null) {
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = meta,
+                            text = dateText,
                             style = TextStyle(
-                                fontFamily = AppSmallFontFamily,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.8.sp,
+                                fontFamily = AppFontFamily,
+                                fontSize = 11.sp,
                                 color = EuthopiarColors.TextWhite42,
                             ).tabularNumbers(),
                         )
@@ -1636,11 +1732,10 @@ private fun SupporterMonochromeAvatar(
             Text(
                 text = initials,
                 style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
                     fontSize = initialSp,
-                    letterSpacing = 0.4.sp,
-                    color = PearlIvory.copy(alpha = 0.86f),
+                    color = Color(0xFFF5F5F7).copy(alpha = 0.86f),
                 ),
                 maxLines = 1,
             )

@@ -302,6 +302,7 @@ class HomeViewModel(
     private var rawHeroItems: List<MediaItem> = emptyList()
     private var rawHeroItemsByTab: Map<HomeFilterTab, List<MediaItem>> = emptyMap()
     private var computedTabs: List<HomeFilterTab> = listOf(HomeFilterTab.ALL)
+    private var savedProviderRestored: Boolean = false
     private var animeCatalogRows: List<CatalogRow> = emptyList()
     private var lastHeroSeed: Long = 0L
     private val resolvedHeroLogoCache = mutableMapOf<String, String>()
@@ -389,6 +390,7 @@ class HomeViewModel(
 
     fun selectStreamingProvider(
         provider: com.euthopiar.core.model.StreamingProvider,
+        persist: Boolean = true,
         onError: ((String) -> Unit)? = null
     ) {
         if (provider == _selectedStreamingProvider.value &&
@@ -404,6 +406,11 @@ class HomeViewModel(
             _isProviderLoading.value = false
             providerCatalogRows = emptyList()
             providerHeroItems = emptyList()
+            if (persist) {
+                viewModelScope.launch {
+                    runCatching { preferencesRepository.setSelectedStreamingProviderId(provider.id) }
+                }
+            }
             computedTabs = computeHomeTabs(rawCatalogRows)
             if (_selectedTab.value !in computedTabs) _selectedTab.value = HomeFilterTab.ALL
             updateSuccessState()
@@ -422,6 +429,11 @@ class HomeViewModel(
                 if (activeRegionPresetsList != targetPresets) return@launch
                 if (rows.isEmpty()) {
                     _isProviderLoading.value = false
+                    if (rawCatalogRows.isNotEmpty() && _uiState.value !is HomeUiState.Success) {
+                        _selectedStreamingProvider.value = com.euthopiar.core.model.StreamingProvider.ALL
+                        computedTabs = computeHomeTabs(rawCatalogRows)
+                        updateSuccessState()
+                    }
                     onError?.invoke("Couldn't load ${provider.displayName} right now")
                     return@launch
                 }
@@ -436,9 +448,10 @@ class HomeViewModel(
                     .filter { isHeroEligible(it) }
                     .take(12)
 
-                val skipRemoteLogos = com.euthopiar.core.util.TmdbBridge.isQuotaLimited()
+                val skipRemoteLogos = com.euthopiar.core.util.TmdbBridge.isQuotaLimited() ||
+                    _uiState.value !is HomeUiState.Success
                 val resolvedCandidates = if (skipRemoteLogos) {
-                    heroCandidates.take(6)
+                    heroCandidates.sortedByDescending { !it.logoUrl.isNullOrBlank() }.take(6)
                 } else {
                     val alreadyHasLogo = heroCandidates.filter { !it.logoUrl.isNullOrBlank() }
                     val needsLogo = heroCandidates.filter { it.logoUrl.isNullOrBlank() }.take((6 - alreadyHasLogo.size).coerceAtLeast(0))
@@ -446,7 +459,7 @@ class HomeViewModel(
                         needsLogo.map { item ->
                             async(Dispatchers.IO) {
                                 try {
-                                    withTimeoutOrNull(4500L) {
+                                    withTimeoutOrNull(1800L) {
                                         repository.resolveHeroItem(item)
                                     } ?: item
                                 } catch (_: Throwable) {
@@ -483,6 +496,11 @@ class HomeViewModel(
                 }
                 providerHeroItems = finalHeroes
                 _selectedStreamingProvider.value = provider
+                if (persist) {
+                    viewModelScope.launch {
+                        runCatching { preferencesRepository.setSelectedStreamingProviderId(provider.id) }
+                    }
+                }
                 computedTabs = computeHomeTabs(providerCatalogRows)
                 if (_selectedTab.value !in computedTabs) _selectedTab.value = HomeFilterTab.ALL
                 _isProviderLoading.value = false
@@ -567,7 +585,8 @@ class HomeViewModel(
                     if (matching.isNotEmpty()) row.copy(items = matching) else null
                 }
                 if (_selectedStreamingProvider.value != com.euthopiar.core.model.StreamingProvider.ALL) {
-                    deduplicateCatalogRows(existingAnimeRows)
+                    val merged = deduplicateCatalogRows(existingAnimeRows)
+                    if (merged.isNotEmpty()) merged else animeCatalogRows
                 } else {
                     deduplicateCatalogRows(animeCatalogRows + existingAnimeRows)
                 }
@@ -589,10 +608,29 @@ class HomeViewModel(
                     _isProviderLoading.value = false
                     val providers = com.euthopiar.core.model.StreamingProvider.forPresets(presets)
                     _availableStreamingProviders.value = providers
+                    if (!savedProviderRestored) {
+                        savedProviderRestored = true
+                        val savedId = runCatching {
+                            preferencesRepository.selectedStreamingProviderId.first()
+                        }.getOrNull().orEmpty()
+                        val savedProvider = providers.firstOrNull { it.id == savedId }
+                        if (savedProvider != null && savedProvider != com.euthopiar.core.model.StreamingProvider.ALL) {
+                            _selectedStreamingProvider.value = savedProvider
+                            com.euthopiar.core.util.TmdbBridge.activeRegionPresets = presets
+                            com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
+                                appLanguageTag = com.euthopiar.data.preferences.AppLocaleManager.readSavedTagSync(getApplication()),
+                                regionPresets = presets
+                            )
+                            loadCatalog()
+                            selectStreamingProvider(savedProvider, persist = false)
+                            return@collect
+                        }
+                    }
                     if (_selectedStreamingProvider.value !in providers) {
                         _selectedStreamingProvider.value = com.euthopiar.core.model.StreamingProvider.ALL
                         providerCatalogRows = emptyList()
                         providerHeroItems = emptyList()
+                        runCatching { preferencesRepository.setSelectedStreamingProviderId("all") }
                     }
                     com.euthopiar.core.util.TmdbBridge.activeRegionPresets = presets
                     com.euthopiar.core.addons.CatalogMetadataMediator.updateLocaleAndRegion(
@@ -913,6 +951,7 @@ class HomeViewModel(
                 animeCatalogRows = emptyList()
                 com.euthopiar.core.util.TmdbBridge.clearHomeCatalogCache()
                 com.euthopiar.core.util.TmdbHomeDiscoveryClient.clearAllCaches()
+                com.euthopiar.core.util.CatalogV2Client.clearAllCaches()
                 AppSessionManager.increment()
                 val activeProv = _selectedStreamingProvider.value
                 fetchCatalog(
@@ -955,6 +994,18 @@ class HomeViewModel(
 
     private var loadCatalogJob: kotlinx.coroutines.Job? = null
     private var heroLogoBackfillJob: kotlinx.coroutines.Job? = null
+
+    fun retryFromIgnition() {
+        com.euthopiar.core.util.CatalogV2Client.clearBackoff()
+        com.euthopiar.core.util.TmdbBridge.clearStaticCatalogBackoff()
+        val activeProv = _selectedStreamingProvider.value
+        if (rawCatalogRows.isEmpty() || _uiState.value is HomeUiState.Error) {
+            loadCatalog()
+        }
+        if (activeProv != com.euthopiar.core.model.StreamingProvider.ALL && providerCatalogRows.isEmpty()) {
+            selectStreamingProvider(activeProv, persist = false)
+        }
+    }
 
     fun loadCatalog() {
         heroLogoBackfillJob?.cancel()
@@ -1082,32 +1133,12 @@ class HomeViewModel(
                     (candidatesWithLogos + otherCandidates).take(6)
                 }
 
-                // 4. Concurrently resolve logos for hero candidates
-                val resolvedHeroes = coroutineScope {
-                    heroCandidatesToResolve.map { item ->
-                        async(Dispatchers.IO) {
-                            if (!item.logoUrl.isNullOrBlank() || skipVaultHeroCalls) {
-                                item
-                            } else {
-                                try {
-                                    withTimeoutOrNull(4500L) {
-                                        repository.resolveHeroItem(item)
-                                    } ?: item
-                                } catch (_: Throwable) {
-                                    item
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
-
-                // Enforce global >100 episode & soap eligibility across ALL regions
-                val heroCandidatesPool = resolvedHeroes.filter { isHeroEligible(it) }
-                val heroWithLogos = heroCandidatesPool.filter { !it.logoUrl.isNullOrBlank() }
-                val heroItems = if (heroWithLogos.size >= 4) {
-                    heroWithLogos.take(6)
+                // 4. Emit immediately with pre-baked/cached logos (0 blocking Cloudflare Worker calls on Ignition);
+                // background heroLogoBackfillJob below fills any missing ClearLogos seamlessly after paint.
+                val heroItems = if (candidatesWithLogos.size >= 4) {
+                    candidatesWithLogos.take(6)
                 } else {
-                    (heroWithLogos + heroCandidatesPool.filter { it.logoUrl.isNullOrBlank() }).take(6)
+                    (candidatesWithLogos + otherCandidates).take(6)
                 }
 
                 val resolvedLogosById = heroItems
@@ -1162,36 +1193,60 @@ class HomeViewModel(
                 rawCatalogRows = distinctRowHeaders
                 rawHeroItems = heroItems
 
-                // Compute bulletproof self-pruning tabs (with first-class Anime tab always accessible)
-                computedTabs = computeHomeTabs(distinctRowHeaders)
+                val hasActiveProvider = _selectedStreamingProvider.value != com.euthopiar.core.model.StreamingProvider.ALL &&
+                    providerCatalogRows.isNotEmpty()
+                if (hasActiveProvider) {
+                    if (!coroutineContext.isActive) return
+                    if (emitUiState) updateSuccessState()
+                } else {
+                    // Compute bulletproof self-pruning tabs (with first-class Anime tab always accessible)
+                    computedTabs = computeHomeTabs(distinctRowHeaders)
 
-                if (_selectedTab.value !in computedTabs) {
-                    _selectedTab.value = HomeFilterTab.ALL
-                }
+                    if (_selectedTab.value !in computedTabs) {
+                        _selectedTab.value = HomeFilterTab.ALL
+                    }
 
-                val rowsMap = computedTabs.associateWith { tab -> filterRowsForTab(tab, distinctRowHeaders) }
-                val heroMap = buildHeroMap(computedTabs, rowsMap, heroItems)
-                rawHeroItemsByTab = heroMap
-                val currentTab = _selectedTab.value
-                val filtered = rowsMap[currentTab] ?: filterRowsForTab(currentTab, distinctRowHeaders)
-                val activeHeroes = heroMap[currentTab]?.takeIf { it.isNotEmpty() } ?: heroItems
+                    val rowsMap = computedTabs.associateWith { tab -> filterRowsForTab(tab, distinctRowHeaders) }
+                    val heroMap = buildHeroMap(computedTabs, rowsMap, heroItems)
+                    rawHeroItemsByTab = heroMap
+                    val currentTab = _selectedTab.value
+                    val filtered = rowsMap[currentTab] ?: filterRowsForTab(currentTab, distinctRowHeaders)
+                    val activeHeroes = heroMap[currentTab]?.takeIf { it.isNotEmpty() } ?: heroItems
 
-                if (!coroutineContext.isActive) return
-                // 6. Emit Success IMMEDIATELY so the home feed appears instantaneously
-                if (emitUiState) {
-                    _uiState.value = HomeUiState.Success(
-                        heroItems = activeHeroes,
-                        catalogRows = distinctRowHeaders,
-                        availableTabs = computedTabs,
-                        filteredRows = filtered,
-                        rowsByTab = rowsMap,
-                        heroItemsByTab = heroMap
-                    )
+                    if (!coroutineContext.isActive) return
+                    // 6. Emit Success IMMEDIATELY so the home feed appears instantaneously
+                    if (emitUiState) {
+                        _uiState.value = HomeUiState.Success(
+                            heroItems = activeHeroes,
+                            catalogRows = distinctRowHeaders,
+                            availableTabs = computedTabs,
+                            filteredRows = filtered,
+                            rowsByTab = rowsMap,
+                            heroItemsByTab = heroMap
+                        )
+                    }
                 }
 
                 // Preload anime catalog quietly in background so swiping to Anime renders Hero + rows immediately
                 if (animeCatalogRows.isEmpty()) {
                     loadAnimeCatalogIfNeeded()
+                }
+
+                // Merge optional Stremio addon catalog rails asynchronously without ever blocking Ignition
+                if (com.euthopiar.core.util.TmdbBridge.activeRegionPresets == listOf(com.euthopiar.core.model.ContentRegionPreset.GLOBAL)) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        val addonRails = try {
+                            repository.getStremioHomeAddonRails(offset = 0, limit = 6, perCatalogTimeoutMs = 4_000L)
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                        if (addonRails.isNotEmpty() && isActive) {
+                            rawCatalogRows = deduplicateCatalogRows(rawCatalogRows + addonRails)
+                            if (_selectedStreamingProvider.value == com.euthopiar.core.model.StreamingProvider.ALL) {
+                                updateSuccessState()
+                            }
+                        }
+                    }
                 }
 
                 // Non-blocking backfill for any hero slide whose logo timed out during initial paint

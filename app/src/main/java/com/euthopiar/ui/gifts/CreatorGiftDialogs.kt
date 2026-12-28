@@ -226,19 +226,18 @@ private fun CosmeticGlassModalHost(
             .coerceAtLeast(320.dp)
             .coerceAtMost(680.dp)
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrimTint.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = animateDismiss,
-                )
-                .safeDrawingPadding()
-                .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+                alpha = if (reduceMotion) 1f else animValue.coerceIn(0f, 1f),
+                onClick = animateDismiss,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16),
+                contentAlignment = Alignment.Center,
+            ) {
             Box(
                 modifier = Modifier
                     .widthIn(max = if (windowDims.isWideViewport) 500.dp else 440.dp)
@@ -270,30 +269,20 @@ private fun CosmeticGlassModalHost(
             ) {
                 content(animateDismiss)
             }
+            }
         }
     }
 
-    val overlayHost = rememberWindowSafeGlassOverlayHost()
-    val overlayKey = remember { Any() }
-
-    if (overlayHost != null) {
-        BackHandler { animateDismiss() }
-        RegisterInWindowGlassOverlay(
-            host = overlayHost,
-            key = overlayKey,
-            visible = true,
-        ) { hostHaze ->
-            renderModal(hostHaze)
-        }
-    } else {
-        Dialog(
-            onDismissRequest = animateDismiss,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        ) {
-            IsolateSeparateWindowOverlayLocals {
-                ApplyWindowBlurEffect(dismissing = isDismissing)
-                renderModal(null)
-            }
+    Dialog(
+        onDismissRequest = animateDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        IsolateSeparateWindowOverlayLocals {
+            ApplyWindowBlurEffect(
+                blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+                dismissing = isDismissing,
+            )
+            renderModal(null)
         }
     }
 }
@@ -752,7 +741,7 @@ fun PostUnboxEquipDialog(
 
                         CosmeticSlot.APP_ICON -> {
                             val iconCtx = androidx.compose.ui.platform.LocalContext.current
-                            val currentIconId = remember(grant.id) {
+                            val currentIconId = remember(grant.id, selectedIconIndex) {
                                 com.euthopiar.data.icons.AppIconManager.getActiveIconId(iconCtx)
                             }
                             LazyRow(
@@ -1017,11 +1006,11 @@ fun QuickCosmeticEquipDialog(
                         onPrimaryClick = {
                             try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
                             if (isApplied) {
-                                com.euthopiar.data.icons.AppIconManager.applyAppIcon(iconCtx, com.euthopiar.data.icons.AppIconManager.DEFAULT_ICON_ID)
-                                onEquippedFeedback("Reset app icon to Obsidian")
+                                val resetOk = com.euthopiar.data.icons.AppIconManager.applyAppIcon(iconCtx, com.euthopiar.data.icons.AppIconManager.DEFAULT_ICON_ID)
+                                onEquippedFeedback(if (resetOk) "Reset app icon to Obsidian" else "Couldn't change launcher icon on this device")
                             } else if (iconSpec != null) {
-                                com.euthopiar.data.icons.AppIconManager.applyAppIcon(iconCtx, iconSpec.id)
-                                onEquippedFeedback("Applied $displayTitle app icon")
+                                val appliedOk = com.euthopiar.data.icons.AppIconManager.applyAppIcon(iconCtx, iconSpec.id)
+                                onEquippedFeedback(if (appliedOk) "Applied $displayTitle app icon" else "Couldn't change launcher icon on this device")
                             }
                             animateDismiss()
                         },

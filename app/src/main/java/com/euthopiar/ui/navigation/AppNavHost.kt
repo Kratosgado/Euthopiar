@@ -537,6 +537,12 @@ fun AppNavHost(
             }
         }
 
+        LaunchedEffect(giftManager) {
+            giftManager.openSupportEvents.collect {
+                navController.navigateSafely("settings/support")
+            }
+        }
+
         val showNavRail = windowDimensions.useSideNavigationRail && !isFullscreen
         val showBottomNav = !windowDimensions.useSideNavigationRail && !isFullscreen
 
@@ -1471,6 +1477,47 @@ fun AppNavHost(
                 popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
             ) {
                 com.euthopiar.ui.settings.pages.PlaybackSettingsPage(
+                    onBack = { navController.popBackStack() },
+                    onOpenSubtitleStudio = { navController.navigateSafely("settings/playback/subtitles") },
+                    onOpenAudioLanguage = { navController.navigateSafely("settings/playback/audio_language") },
+                    onOpenSubtitleLanguage = { navController.navigateSafely("settings/playback/subtitle_language") }
+                )
+            }
+
+            composable(
+                route = "settings/playback/audio_language",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.SettingsLanguagePickerPage(
+                    kind = com.euthopiar.ui.settings.pages.LanguagePickerKind.AUDIO,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = "settings/playback/subtitle_language",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.SettingsLanguagePickerPage(
+                    kind = com.euthopiar.ui.settings.pages.LanguagePickerKind.SUBTITLE,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = "settings/playback/subtitles",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.SubtitleStudioPage(
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -1486,7 +1533,21 @@ fun AppNavHost(
                     onBack = { navController.popBackStack() },
                     onOpenCatalogRegions = { navController.navigateSafely("settings/appearance/catalog_regions") },
                     onOpenTypography = { navController.navigateSafely("settings/appearance/typography") },
+                    onOpenAppLanguage = { navController.navigateSafely("settings/appearance/language") },
                     onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                )
+            }
+
+            composable(
+                route = "settings/appearance/language",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.SettingsLanguagePickerPage(
+                    kind = com.euthopiar.ui.settings.pages.LanguagePickerKind.APP,
+                    onBack = { navController.popBackStack() }
                 )
             }
 
@@ -1616,7 +1677,15 @@ fun AppNavHost(
             ) {
                 com.euthopiar.ui.settings.pages.HelpAndFeedbackSettingsPage(
                     onBack = { navController.popBackStack() },
-                    onShowMessage = { snackbarController.show(it) }
+                    onShowMessage = { snackbarController.show(it) },
+                    onNavigateHome = {
+                        navController.navigate("home") {
+                            popUpTo(navController.graph.startDestinationId) {
+                                inclusive = false
+                            }
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
 
@@ -1631,7 +1700,35 @@ fun AppNavHost(
                     onBack = { navController.popBackStack() },
                     onNavigateToUpdates = { navController.navigateSafely("settings/updates") },
                     onNavigateToSupporters = { navController.navigateSafely("settings/supporters") },
-                    onNavigateToHelpFeedback = { navController.navigateSafely("settings/help_feedback") }
+                    onNavigateToHelpFeedback = { navController.navigateSafely("settings/help_feedback") },
+                    onOpenLicenses = { navController.navigateSafely("settings/about/licenses") },
+                    onOpenSupport = { navController.navigateSafely("settings/support") }
+                )
+            }
+
+            composable(
+                route = "settings/support",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.SupportHubPage(
+                    onBack = { navController.popBackStack() },
+                    onOpenSupportersWall = { navController.navigateSafely("settings/supporters") },
+                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                )
+            }
+
+            composable(
+                route = "settings/about/licenses",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.OpenSourceLicensesPage(
+                    onBack = { navController.popBackStack() }
                 )
             }
 
@@ -1658,7 +1755,8 @@ fun AppNavHost(
             ) {
                 com.euthopiar.ui.gifts.SupportersWallScreen(
                     onBack = { navController.popBackStack() },
-                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") },
+                    onOpenSupport = { navController.navigateSafely("settings/support") }
                 )
             }
 

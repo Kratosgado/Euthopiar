@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.euthopiar.ui.components.LocalSnackbarController
-import com.euthopiar.ui.settings.components.OpenSettingsSectionHeader
 import com.euthopiar.ui.settings.components.SettingsScaffold
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.tv.TvCompanionPanel
@@ -22,12 +21,9 @@ fun TvCompanionSettingsPage(
         onBack = onBack,
         modifier = modifier
     ) { _ ->
-        OpenSettingsSectionHeader(title = "TV Companion & Remote")
-
-        Spacer(modifier = Modifier.height(Dimens.spacing12))
-
         TvCompanionPanel(
-            onShowMessage = { msg -> snackbarController.show(msg) }
+            onShowMessage = { msg -> snackbarController.show(msg) },
+            showHeaderTitle = false
         )
 
         Spacer(modifier = Modifier.height(Dimens.spacing24))

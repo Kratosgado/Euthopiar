@@ -40,8 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -54,20 +52,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.euthopiar.core.model.ContentRegionPreset
-import com.euthopiar.ui.settings.components.OpenSettingsSectionHeader
 import com.euthopiar.ui.settings.components.SettingsScaffold
-import com.euthopiar.ui.settings.components.SettingsTokens
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3SectionLabel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.theme.AppFontFamily
-import com.euthopiar.ui.theme.AppGlassTypography
-import com.euthopiar.ui.theme.AppTypography
-import com.euthopiar.ui.theme.Dimens
-import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.AppSmallFontFamily
+import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeFull
-import com.euthopiar.ui.theme.ShapeM
-import com.euthopiar.ui.theme.adaptiveGlassPressable
 import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.tabularNumbers
 
@@ -126,6 +120,10 @@ private val CatalogRegionGroups = listOf(
     )
 )
 
+/**
+ * Option A V3.1 Catalog Regions subpage — grouped 20dp tonal slabs, solid white removable blend pills,
+ * 44dp search bar, 28dp code rail, and crisp white check circles.
+ */
 @Composable
 fun CatalogRegionsSettingsPage(
     onBack: () -> Unit,
@@ -133,6 +131,7 @@ fun CatalogRegionsSettingsPage(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
     val selectedPresets by viewModel.contentRegionPresets.collectAsState()
     var searchQuery by remember { mutableStateOf("") }
@@ -161,17 +160,17 @@ fun CatalogRegionsSettingsPage(
         onBack = onBack,
         modifier = modifier
     ) { _ ->
-        // Concise explanatory lead & live slot counter
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Blend up to ${ContentRegionPreset.MAX_SELECTED_REGIONS} regions on Home without adding extra rows.",
-                style = AppGlassTypography.body.copy(
-                    fontSize = 13.sp,
-                    color = SettingsTokens.TextWhite54
+                text = "Blend up to ${ContentRegionPreset.MAX_SELECTED_REGIONS} regions on Home",
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontSize = 12.5.sp,
+                    color = SettingsV3Tokens.IconTint
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -179,16 +178,18 @@ fun CatalogRegionsSettingsPage(
             )
             Text(
                 text = "${selectedPresets.size}/${ContentRegionPreset.MAX_SELECTED_REGIONS}",
-                style = AppTypography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (atMax) Color.White else SettingsTokens.TextWhite72
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    color = if (atMax) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.TextPrimary
                 ).tabularNumbers()
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Active blend strip (removable pills + quiet reset action)
+        // Active blend strip (solid white removable capsules)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -203,14 +204,13 @@ fun CatalogRegionsSettingsPage(
                 val canRemove = selectedPresets.size > 1
                 Row(
                     modifier = Modifier
-                        .clip(ShapeFull)
-                        .background(Color.White.copy(alpha = 0.12f))
-                        .border(SettingsTokens.HairlineWidth, Color.White.copy(alpha = 0.24f), ShapeFull)
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(SettingsV3Tokens.ActiveWhite)
                         .then(
                             if (canRemove) {
-                                Modifier.adaptiveGlassPressable(
-                                    liquidSwellScale = 1.04f,
-                                    frostedScaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                Modifier.pressable(
+                                    scaleDown = 0.96f,
                                     role = Role.Button,
                                     onClickLabel = "Remove ${preset.cleanName}",
                                     onClick = {
@@ -222,15 +222,17 @@ fun CatalogRegionsSettingsPage(
                                 Modifier
                             }
                         )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = preset.cleanName,
-                        style = AppTypography.labelSmall.copy(
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Medium,
-                            color = Color.White
+                            fontSize = 12.sp,
+                            color = SettingsV3Tokens.DarkInk
                         ),
                         maxLines = 1
                     )
@@ -238,7 +240,7 @@ fun CatalogRegionsSettingsPage(
                         Icon(
                             imageVector = Icons.Outlined.Close,
                             contentDescription = "Remove ${preset.cleanName}",
-                            tint = Color.White.copy(alpha = 0.72f),
+                            tint = SettingsV3Tokens.DarkInk,
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -252,9 +254,10 @@ fun CatalogRegionsSettingsPage(
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(ShapeFull)
+                        .height(30.dp)
+                        .clip(CircleShape)
                         .pressable(
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            scaleDown = 0.96f,
                             role = Role.Button,
                             onClickLabel = "Reset to Global",
                             onClick = {
@@ -262,38 +265,40 @@ fun CatalogRegionsSettingsPage(
                                 viewModel.setContentRegionPresets(listOf(ContentRegionPreset.GLOBAL))
                             }
                         )
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "Reset",
-                        style = AppTypography.labelSmall.copy(
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Medium,
-                            color = SettingsTokens.TextWhite54
+                            fontSize = 12.sp,
+                            color = SettingsV3Tokens.IconTint
                         )
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Quiet inline search filter
+        // Search bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(44.dp)
-                .clip(ShapeM)
-                .background(EuthopiarColors.SurfaceSubtle)
-                .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, ShapeM)
-                .padding(horizontal = 12.dp),
+                .clip(SettingsV3Tokens.SearchShape)
+                .background(SettingsV3Tokens.slab(isAmoled))
+                .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SearchShape)
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Outlined.Search,
                 contentDescription = null,
-                tint = SettingsTokens.TextWhite54,
-                modifier = Modifier.size(18.dp)
+                tint = SettingsV3Tokens.IconTint,
+                modifier = Modifier.size(17.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Box(
@@ -303,9 +308,10 @@ fun CatalogRegionsSettingsPage(
                 if (searchQuery.isEmpty()) {
                     Text(
                         text = "Search countries or languages",
-                        style = AppTypography.bodyMedium.copy(
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
                             fontSize = 14.sp,
-                            color = SettingsTokens.TextWhite42
+                            color = SettingsV3Tokens.TextMuted
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -315,12 +321,12 @@ fun CatalogRegionsSettingsPage(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     singleLine = true,
-                    cursorBrush = SolidColor(Color.White),
+                    cursorBrush = SolidColor(SettingsV3Tokens.ActiveWhite),
                     textStyle = TextStyle(
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 14.sp,
-                        color = SettingsTokens.TextWhite96
+                        color = SettingsV3Tokens.TextPrimary
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -328,10 +334,10 @@ fun CatalogRegionsSettingsPage(
             if (searchQuery.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .pressable(
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            scaleDown = 0.94f,
                             role = Role.Button,
                             onClickLabel = "Clear search",
                             onClick = { searchQuery = "" }
@@ -341,7 +347,7 @@ fun CatalogRegionsSettingsPage(
                     Icon(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "Clear search",
-                        tint = SettingsTokens.TextWhite72,
+                        tint = SettingsV3Tokens.TextSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -349,66 +355,81 @@ fun CatalogRegionsSettingsPage(
         }
 
         if (trimmedQuery.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
             if (filteredPresets.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 32.dp),
+                        .padding(vertical = 36.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = "No regions match \"$trimmedQuery\"",
-                        style = AppTypography.bodyMedium.copy(color = SettingsTokens.TextWhite72)
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontSize = 14.sp,
+                            color = SettingsV3Tokens.TextSecondary
+                        )
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Box(
                         modifier = Modifier
-                            .clip(ShapeFull)
-                            .background(EuthopiarColors.SurfaceSubtle)
-                            .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, ShapeFull)
-                            .pressable(
-                                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                                role = Role.Button,
-                                onClick = { searchQuery = "" }
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(SettingsV3Tokens.slab(isAmoled))
+                            .border(1.dp, SettingsV3Tokens.HairlineStrong, CircleShape)
+                            .pressable(scaleDown = 0.96f, role = Role.Button, onClick = { searchQuery = "" })
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "Clear filter",
-                            style = AppTypography.labelSmall.copy(color = Color.White)
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.5.sp,
+                                color = SettingsV3Tokens.TextPrimary
+                            )
                         )
                     }
                 }
             } else {
-                OpenSettingsSectionHeader(title = "Matches (${filteredPresets.size})")
-                filteredPresets.forEach { preset ->
-                    CatalogRegionRow(
-                        preset = preset,
-                        isSelected = preset in selectedPresets,
-                        atMax = atMax,
-                        reduceMotion = reduceMotion,
-                        onToggle = {
-                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                            viewModel.toggleContentRegionPreset(preset)
-                        }
-                    )
+                SettingsV3SectionLabel(title = "Matches (${filteredPresets.size})", topSpacing = 20.dp)
+                SettingsV3Slab(isAmoled = isAmoled) {
+                    filteredPresets.forEachIndexed { index, preset ->
+                        if (index > 0) SettingsV3Divider(startIndent = SettingsV3Tokens.DividerIndentWithIcon)
+                        CatalogRegionRow(
+                            preset = preset,
+                            isSelected = preset in selectedPresets,
+                            atMax = atMax,
+                            reduceMotion = reduceMotion,
+                            onToggle = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                viewModel.toggleContentRegionPreset(preset)
+                            }
+                        )
+                    }
                 }
             }
         } else {
-            CatalogRegionGroups.forEach { group ->
-                OpenSettingsSectionHeader(title = group.title)
-                group.presets.forEach { preset ->
-                    CatalogRegionRow(
-                        preset = preset,
-                        isSelected = preset in selectedPresets,
-                        atMax = atMax,
-                        reduceMotion = reduceMotion,
-                        onToggle = {
-                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                            viewModel.toggleContentRegionPreset(preset)
-                        }
-                    )
+            CatalogRegionGroups.forEachIndexed { groupIdx, group ->
+                SettingsV3SectionLabel(
+                    title = group.title,
+                    topSpacing = if (groupIdx == 0) 20.dp else SettingsV3Tokens.SectionTopGap
+                )
+                SettingsV3Slab(isAmoled = isAmoled) {
+                    group.presets.forEachIndexed { index, preset ->
+                        if (index > 0) SettingsV3Divider(startIndent = SettingsV3Tokens.DividerIndentWithIcon)
+                        CatalogRegionRow(
+                            preset = preset,
+                            isSelected = preset in selectedPresets,
+                            atMax = atMax,
+                            reduceMotion = reduceMotion,
+                            onToggle = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                viewModel.toggleContentRegionPreset(preset)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -425,12 +446,12 @@ private fun CatalogRegionRow(
 ) {
     val isDisabled = atMax && !isSelected
     val checkBg by animateColorAsState(
-        targetValue = if (isSelected) Color.White else Color.Transparent,
+        targetValue = if (isSelected) SettingsV3Tokens.ActiveWhite else Color.Transparent,
         animationSpec = if (reduceMotion) snap() else tween(Motion.DurationMicro, easing = Motion.EaseOutQuint),
         label = "regionCheckBg_${preset.id}"
     )
     val checkBorder by animateColorAsState(
-        targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.28f),
+        targetValue = if (isSelected) SettingsV3Tokens.ActiveWhite else Color.White.copy(alpha = 0.28f),
         animationSpec = if (reduceMotion) snap() else tween(Motion.DurationMicro, easing = Motion.EaseOutQuint),
         label = "regionCheckBorder_${preset.id}"
     )
@@ -438,16 +459,8 @@ private fun CatalogRegionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
+            .defaultMinSize(minHeight = 58.dp)
             .alpha(if (isDisabled) 0.38f else 1f)
-            .drawBehind {
-                drawLine(
-                    color = SettingsTokens.HairlineDivider,
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                )
-            }
             .then(
                 if (!isDisabled) {
                     Modifier.pressable(
@@ -460,32 +473,32 @@ private fun CatalogRegionRow(
                     Modifier
                 }
             )
-            .padding(vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = ContentRegionPreset.shortCode(preset),
             style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                fontFamily = AppSmallFontFamily,
+                fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
-                letterSpacing = 0.6.sp,
-                color = if (isSelected) Color.White else SettingsTokens.TextWhite42
+                letterSpacing = 0.5.sp,
+                color = if (isSelected) SettingsV3Tokens.TextPrimary else SettingsV3Tokens.TextMuted
             ).tabularNumbers(),
-            modifier = Modifier.width(28.dp)
+            modifier = Modifier.width(26.dp)
         )
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = preset.displayName,
                 style = TextStyle(
                     fontFamily = AppFontFamily,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 15.sp,
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    fontSize = 14.5.sp,
                     lineHeight = 19.sp,
-                    color = if (isSelected) Color.White else SettingsTokens.TextWhite96
+                    color = SettingsV3Tokens.TextPrimary
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -494,11 +507,11 @@ private fun CatalogRegionRow(
             Text(
                 text = preset.subtitle,
                 style = TextStyle(
-                    fontFamily = AppFontFamily,
+                    fontFamily = AppSmallFontFamily,
                     fontWeight = FontWeight.Normal,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = if (isSelected) SettingsTokens.TextWhite72 else SettingsTokens.TextWhite54
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = if (isSelected) SettingsV3Tokens.TextSecondary else SettingsV3Tokens.TextMuted
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -523,7 +536,7 @@ private fun CatalogRegionRow(
                 Icon(
                     imageVector = Icons.Outlined.Check,
                     contentDescription = "Selected",
-                    tint = EuthopiarColors.TextDark,
+                    tint = SettingsV3Tokens.DarkInk,
                     modifier = Modifier.size(12.dp)
                 )
             }

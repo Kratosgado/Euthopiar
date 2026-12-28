@@ -359,7 +359,12 @@ object CatalogMetadataMediator {
             sourceOriginalLanguage = detail.originalLanguage,
             sourceOriginCountry = detail.originCountry,
             candidates = snapshot.mapIndexed { index, item ->
-                RecommendationMatcher.RankedCandidate(item = item, originalIndex = index)
+                RecommendationMatcher.RankedCandidate(
+                    item = item,
+                    originalLanguage = item.originalLanguage,
+                    originCountry = item.originCountry,
+                    originalIndex = index
+                )
             },
             limit = limit,
             allowZeroOverlapWhenSourceEmpty = false,

@@ -133,7 +133,7 @@ fun HomeGiftBanner(
                             Modifier.background(fallbackFill)
                         }
                     )
-                    .border(EuthopiarGlassTokens.HairlineWidth, Color(0xFF46D2FF).copy(alpha = 0.45f), ShapeFull)
+                    .border(EuthopiarGlassTokens.HairlineWidth, Color.White.copy(alpha = 0.18f), ShapeFull)
                     .defaultMinSize(minHeight = 36.dp)
                     .pressable(
                         scaleDown = 0.98f,
@@ -147,12 +147,12 @@ fun HomeGiftBanner(
                 Icon(
                     imageVector = Icons.Outlined.CardGiftcard,
                     contentDescription = null,
-                    tint = Color(0xFF46D2FF),
+                    tint = Color.White,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(Dimens.spacing8))
                 Text(
-                    text = if (unopenedCount == 1) "A creator gift is waiting · Unwrap" else "$unopenedCount creator gifts waiting · Unwrap",
+                    text = if (unopenedCount == 1) "New gift · Open" else "$unopenedCount new gifts · Open",
                     style = TextStyle(
                         fontFamily = AppFontFamily,
                         fontWeight = FontWeight.Medium,

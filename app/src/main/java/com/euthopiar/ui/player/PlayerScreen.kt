@@ -129,6 +129,8 @@ fun PlayerScreen(
     var showTvCompanionSheet by remember { mutableStateOf(false) }
     var preselectedTvForSheet by remember { mutableStateOf<com.euthopiar.data.tv.TvDevice?>(null) }
     var showRemainingTime by remember { mutableStateOf(true) }
+    val reduceMotion = com.euthopiar.ui.theme.LocalReduceMotion.current
+    val playerHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val playerFocusRequester = remember { FocusRequester() }
 
     val exoPlayer = remember(uiState.playerInstanceVersion) { viewModel.getPlayer() }
@@ -156,29 +158,30 @@ fun PlayerScreen(
         }
     }
 
-    val displayMetrics = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics
-    val screenW = displayMetrics.widthPixels.toFloat()
-    val screenH = displayMetrics.heightPixels.toFloat()
-    val screenAspect = if (screenH > 0f) maxOf(screenW, screenH) / minOf(screenW, screenH) else (16f / 9f)
-    val videoAspect = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else (16f / 9f)
-    val fillScale = if (videoAspect > 0f && screenAspect > 0f) {
-        maxOf(screenAspect / videoAspect, videoAspect / screenAspect).coerceIn(1.08f, 2.2f)
-    } else {
-        1.28f
-    }
+    val playerViewportConfig = androidx.compose.ui.platform.LocalConfiguration.current
+    val viewportDensity = LocalDensity.current
+    val isPortraitViewport = playerViewportConfig.screenHeightDp > playerViewportConfig.screenWidthDp
+    val fillScale = PlayerMotionMath.computeFillScale(
+        screenWidthPx = with(viewportDensity) { playerViewportConfig.screenWidthDp.dp.toPx() },
+        screenHeightPx = with(viewportDensity) { playerViewportConfig.screenHeightDp.dp.toPx() },
+        videoWidth = videoWidth,
+        videoHeight = videoHeight
+    )
 
     var isPinchGestureInProgress by remember { mutableStateOf(false) }
     var videoSurfaceScale by remember {
         mutableFloatStateOf(if (uiState.aspectRatioMode == AspectRatioMode.ZOOM) fillScale else 1.0f)
     }
 
-    LaunchedEffect(uiState.aspectRatioMode, fillScale) {
+    LaunchedEffect(uiState.aspectRatioMode, fillScale, reduceMotion) {
         if (!isPinchGestureInProgress) {
             val targetScale = when (uiState.aspectRatioMode) {
                 AspectRatioMode.ZOOM -> fillScale
                 else -> 1.0f
             }
-            if (kotlin.math.abs(videoSurfaceScale - targetScale) > 0.005f) {
+            if (reduceMotion) {
+                videoSurfaceScale = targetScale
+            } else if (kotlin.math.abs(videoSurfaceScale - targetScale) > 0.005f) {
                 val isZoomingOut = targetScale <= 1.01f
                 val anim = Animatable(videoSurfaceScale)
                 anim.animateTo(
@@ -606,11 +609,13 @@ fun PlayerScreen(
                     if (view.subtitleView?.visibility != android.view.View.GONE) {
                         view.subtitleView?.visibility = android.view.View.GONE
                     }
-                    val targetResizeMode = when (uiState.aspectRatioMode) {
-                        AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        AspectRatioMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        AspectRatioMode.FIXED_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    val targetResizeMode = when {
+                        isPinchGestureInProgress && uiState.aspectRatioMode == AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        uiState.aspectRatioMode == AspectRatioMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        uiState.aspectRatioMode == AspectRatioMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        uiState.aspectRatioMode == AspectRatioMode.FIXED_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        uiState.aspectRatioMode == AspectRatioMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
                     if (view.resizeMode != targetResizeMode) {
                         view.resizeMode = targetResizeMode
@@ -989,6 +994,24 @@ fun PlayerScreen(
                 onSelectVideoDecoderMode = { mode -> viewModel.setVideoDecoderMode(mode) },
                 onSelectSpeed = { speed -> viewModel.setPlaybackSpeed(speed) },
                 onLockScreen = { viewModel.setScreenLocked(true) },
+                isPortraitMode = isPortraitViewport,
+                onToggleOrientation = if (windowDimensions.isTV) null else {
+                    {
+                        if (!isInPip) {
+                            val nextPortrait = !isPortraitViewport
+                            try {
+                                playerHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            } catch (_: Exception) {}
+                            activity?.requestedOrientation = if (nextPortrait) {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            }
+                            viewModel.showOrientationIndicator(nextPortrait)
+                            viewModel.resetAutoHideTimer()
+                        }
+                    }
+                },
                 onOpenSettings = { viewModel.openSidePanel(PlayerSidePanelType.SETTINGS) },
                 onNextEpisode = { viewModel.playNextEpisode() },
                 subtitlesActive = uiState.selectedSubtitle.id != "off" && !uiState.selectedSubtitle.label.equals("Off", ignoreCase = true),
@@ -1667,6 +1690,8 @@ private fun PlayerBottomControlsWithProgress(
     onSelectVideoDecoderMode: (VideoDecoderMode) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onLockScreen: () -> Unit,
+    isPortraitMode: Boolean = false,
+    onToggleOrientation: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onNextEpisode: () -> Unit,
     subtitlesActive: Boolean,
@@ -1729,6 +1754,8 @@ private fun PlayerBottomControlsWithProgress(
         onSelectVideoDecoderMode = onSelectVideoDecoderMode,
         onSelectSpeed = onSelectSpeed,
         onLockScreen = onLockScreen,
+        isPortraitMode = isPortraitMode,
+        onToggleOrientation = onToggleOrientation,
         onOpenSettings = onOpenSettings,
         onNextEpisode = onNextEpisode,
         subtitlesActive = subtitlesActive,

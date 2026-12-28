@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,12 +34,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -57,23 +57,25 @@ import com.euthopiar.core.streams.StreamBadgeEngine
 import com.euthopiar.data.badges.StreamBadgeManager
 import com.euthopiar.ui.badges.MatchedStreamBadgesFlow
 import com.euthopiar.ui.components.EuthopiarSwitch
-import com.euthopiar.ui.settings.components.SettingsTokens
+import com.euthopiar.ui.components.EuthopiarSwitchSize
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3DrawerHeaderRow
+import com.euthopiar.ui.settings.components.SettingsV3DrawerWell
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppSmallFontFamily
-import com.euthopiar.ui.theme.Dimens
-import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarGlassTokens
-import com.euthopiar.ui.theme.ShapeS
+import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.pressable
 import kotlinx.coroutines.launch
 
 /**
- * Quiet 1.9.7-styled Stream Badges section inside Appearance Settings.
- * Supports Xperience, FR-Badges, and Nuvio/Fusion `.json` URLs or GitHub repo links.
- * Compiles & pre-matches badges off the main thread immediately when changed.
+ * Minimal Option A V3.1 Stream Badges inline drawer inside Home & catalog.
+ * Collapsed by default until tapped or enabled so the page stays calm.
  */
 @Composable
-fun StreamBadgesSettingsSection() {
+fun StreamBadgesSettingsSection(
+    isAmoled: Boolean = LocalAmoledMode.current,
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val clipboard = LocalClipboardManager.current
@@ -86,6 +88,7 @@ fun StreamBadgesSettingsSection() {
     val isLoading by manager.isLoading.collectAsState()
     val lastError by manager.lastError.collectAsState()
 
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf("") }
 
     val submitUrl: (String) -> Unit = { raw ->
@@ -118,271 +121,256 @@ fun StreamBadgesSettingsSection() {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                drawLine(
-                    color = SettingsTokens.HairlineDivider,
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                )
-            }
-            .padding(vertical = 15.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Stream badges",
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (activeRuleset.isEmpty) {
-                        "Paste an Xperience, FR-Badges, or Fusion JSON URL"
-                    } else {
-                        "${activeRuleset.packSummaries.size} pack${if (activeRuleset.packSummaries.size == 1) "" else "s"} · ${activeRuleset.rules.size} active badges"
+    val statusSubtitle = when {
+        activeRuleset.isEmpty && !enabled -> "Off · Tap to add pack"
+        activeRuleset.isEmpty -> "No packs added"
+        else -> {
+            val packCount = activeRuleset.packSummaries.size
+            "$packCount pack${if (packCount == 1) "" else "s"} · ${activeRuleset.rules.size} active badges"
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsV3DrawerHeaderRow(
+            title = "Stream badges",
+            subtitle = statusSubtitle,
+            expanded = expanded,
+            onToggleExpand = {
+                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                expanded = !expanded
+            },
+            trailingControl = {
+                EuthopiarSwitch(
+                    checked = enabled,
+                    onCheckedChange = { next ->
+                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                        scope.launch { manager.setEnabled(next) }
+                        if (next && activeRuleset.isEmpty) expanded = true
                     },
-                    style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
+                    size = EuthopiarSwitchSize.STANDARD
                 )
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            EuthopiarSwitch(
-                checked = enabled,
-                onCheckedChange = { next ->
-                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                    scope.launch { manager.setEnabled(next) }
-                },
-            )
-        }
+        )
 
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Add URL input row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        SettingsV3DrawerWell(
+            isAmoled = isAmoled,
+            expanded = expanded
         ) {
-            Row(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 42.dp)
-                    .clip(ShapeS)
-                    .background(Color.White.copy(alpha = 0.055f))
-                    .border(EuthopiarGlassTokens.HairlineWidth, SettingsTokens.HairlineBorder, ShapeS)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (urlInput.isBlank()) {
-                        Text(
-                            text = "https://.../badges.json or GitHub repo",
-                            style = TextStyle(
-                                fontFamily = AppSmallFontFamily,
-                                fontSize = 12.5.sp,
-                                color = SettingsTokens.TextWhite42
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BasicTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontFamily = AppSmallFontFamily,
-                            fontSize = 12.5.sp,
-                            color = Color.White,
-                        ),
-                        cursorBrush = SolidColor(Color.White),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { submitUrl(urlInput) }),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (urlInput.isNotBlank()) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription = "Clear",
-                        tint = SettingsTokens.TextWhite54,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .pressable(role = Role.Button, onClick = { urlInput = "" })
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.ContentPaste,
-                        contentDescription = "Paste URL",
-                        tint = SettingsTokens.TextWhite54,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .pressable(role = Role.Button, onClick = {
-                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
-                                if (pasted.isNotBlank()) urlInput = pasted
-                            })
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 44.dp, minHeight = 42.dp)
-                    .clip(ShapeS)
-                    .background(if (urlInput.isNotBlank()) Color.White else Color.White.copy(alpha = 0.08f))
-                    .pressable(
-                        enabled = urlInput.isNotBlank() && !isLoading,
-                        role = Role.Button,
-                        onClickLabel = "Add badge pack",
-                        onClick = { submitUrl(urlInput) },
-                    )
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = if (urlInput.isNotBlank()) Color.Black else Color.White,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(16.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = "Add",
-                        tint = if (urlInput.isNotBlank()) Color(0xFF0A0B0E) else SettingsTokens.TextWhite54,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
-        // Quick-add public preset buttons when empty
-        if (installedUrls.isEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PresetBadgeChip(
-                    label = "+ FR-Badges (Default)",
-                    enabled = !isLoading,
-                    onClick = { submitUrl(StreamBadgeManager.PRESET_FR_BADGES_URL) },
-                )
-                PresetBadgeChip(
-                    label = "+ FR-Badges (Frost)",
-                    enabled = !isLoading,
-                    onClick = { submitUrl(StreamBadgeManager.PRESET_FR_BADGES_FROST_URL) },
-                )
-            }
-        }
-
-        if (!lastError.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = lastError.orEmpty(),
-                style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontSize = 11.5.sp,
-                    color = Color(0xFFFF7A85),
-                ),
-            )
-        }
-
-        if (previewSampleBadges.isNotEmpty() && enabled) {
-            Spacer(modifier = Modifier.height(12.dp))
-            MatchedStreamBadgesFlow(
-                badges = previewSampleBadges,
-                badgeHeight = 19.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        if (installedUrls.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                installedUrls.forEach { url ->
-                    val summary = activeRuleset.packSummaries.firstOrNull { it.url.equals(url, ignoreCase = true) }
+                // Minimal URL input + Add button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.04f))
-                            .border(EuthopiarGlassTokens.HairlineWidth, SettingsTokens.HairlineDivider, RoundedCornerShape(10.dp))
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(SettingsV3Tokens.ControlShape)
+                            .background(SettingsV3Tokens.ControlFill)
+                            .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape)
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = summary?.title ?: url.substringAfterLast('/').ifBlank { "Badge Pack" },
-                                style = TextStyle(
-                                    fontFamily = AppFontFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp,
-                                    color = Color.White,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (summary != null) {
-                                    "${summary.enabledRuleCount} badges · ${summary.imageBadgeCount} images"
-                                } else {
-                                    url
-                                },
-                                style = TextStyle(
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (urlInput.isBlank()) {
+                                Text(
+                                    text = "Badge pack URL or GitHub repo",
+                                    style = TextStyle(
+                                        fontFamily = AppSmallFontFamily,
+                                        fontSize = 12.sp,
+                                        color = SettingsV3Tokens.TextMuted
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = urlInput,
+                                onValueChange = { urlInput = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
                                     fontFamily = AppSmallFontFamily,
-                                    fontSize = 11.sp,
-                                    color = SettingsTokens.TextWhite54,
+                                    fontSize = 12.sp,
+                                    color = SettingsV3Tokens.TextPrimary,
                                 ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                cursorBrush = SolidColor(SettingsV3Tokens.ActiveWhite),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { submitUrl(urlInput) }),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = "Refresh pack",
-                            tint = SettingsTokens.TextWhite54,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .pressable(enabled = !isLoading, role = Role.Button, onClick = {
-                                    scope.launch {
-                                        val res = manager.refreshAllPacks()
-                                        Toast.makeText(
-                                            context,
-                                            res.getOrElse { it.message ?: "Refresh failed" },
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
-                                })
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = "Remove pack",
-                            tint = EuthopiarColors.TextWhite54,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .pressable(role = Role.Button, onClick = {
-                                    scope.launch { manager.removePack(url) }
-                                })
-                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        if (urlInput.isNotBlank()) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear",
+                                tint = SettingsV3Tokens.IconTint,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .pressable(role = Role.Button, onClick = { urlInput = "" })
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.ContentPaste,
+                                contentDescription = "Paste URL",
+                                tint = SettingsV3Tokens.IconTint,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .pressable(role = Role.Button, onClick = {
+                                        val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                        if (pasted.isNotBlank()) urlInput = pasted
+                                    })
+                            )
+                        }
+                    }
+
+                    val hasInput = urlInput.isNotBlank()
+                    Box(
+                        modifier = Modifier
+                            .size(width = 42.dp, height = 40.dp)
+                            .clip(SettingsV3Tokens.ControlShape)
+                            .background(if (hasInput) SettingsV3Tokens.ActiveWhite else Color(0xFF1C1C22))
+                            .border(
+                                1.dp,
+                                if (hasInput) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.Hairline,
+                                SettingsV3Tokens.ControlShape
+                            )
+                            .pressable(
+                                enabled = hasInput && !isLoading,
+                                role = Role.Button,
+                                onClickLabel = "Add badge pack",
+                                onClick = { submitUrl(urlInput) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                color = if (hasInput) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextPrimary,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Add",
+                                tint = if (hasInput) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Minimal quick-add preset capsules
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MinimalPresetBadgeChip(
+                        label = "FR-Badges",
+                        enabled = !isLoading,
+                        onClick = { submitUrl(StreamBadgeManager.PRESET_FR_BADGES_URL) },
+                    )
+                    MinimalPresetBadgeChip(
+                        label = "FR-Badges Frost",
+                        enabled = !isLoading,
+                        onClick = { submitUrl(StreamBadgeManager.PRESET_FR_BADGES_FROST_URL) },
+                    )
+                }
+
+                if (!lastError.isNullOrBlank()) {
+                    Text(
+                        text = lastError.orEmpty(),
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.5.sp,
+                            color = Color(0xFFFF7A85),
+                        ),
+                    )
+                }
+
+                if (previewSampleBadges.isNotEmpty() && enabled) {
+                    MatchedStreamBadgesFlow(
+                        badges = previewSampleBadges,
+                        badgeHeight = 19.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (installedUrls.isNotEmpty()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        installedUrls.forEachIndexed { index, url ->
+                            SettingsV3Divider(startIndent = 0.dp, endIndent = 0.dp)
+                            val summary = activeRuleset.packSummaries.firstOrNull { it.url.equals(url, ignoreCase = true) }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = if (index == 0) 10.dp else 8.dp, bottom = if (index == installedUrls.lastIndex) 0.dp else 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = summary?.title ?: url.substringAfterLast('/').ifBlank { "Badge Pack" },
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            color = SettingsV3Tokens.TextPrimary,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = if (summary != null) {
+                                            "${summary.enabledRuleCount} badges · ${summary.imageBadgeCount} images"
+                                        } else {
+                                            url
+                                        },
+                                        style = TextStyle(
+                                            fontFamily = AppSmallFontFamily,
+                                            fontSize = 11.sp,
+                                            color = SettingsV3Tokens.TextMuted,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh pack",
+                                    tint = SettingsV3Tokens.IconTint,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .pressable(enabled = !isLoading, role = Role.Button, onClick = {
+                                            scope.launch {
+                                                val res = manager.refreshAllPacks()
+                                                Toast.makeText(
+                                                    context,
+                                                    res.getOrElse { it.message ?: "Refresh failed" },
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        })
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Remove pack",
+                                    tint = SettingsV3Tokens.IconTint,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .pressable(role = Role.Button, onClick = {
+                                            scope.launch { manager.removePack(url) }
+                                        })
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -391,26 +379,35 @@ fun StreamBadgesSettingsSection() {
 }
 
 @Composable
-private fun PresetBadgeChip(
+private fun MinimalPresetBadgeChip(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Box(
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(EuthopiarGlassTokens.HairlineWidth, SettingsTokens.HairlineBorder, RoundedCornerShape(999.dp))
+            .height(28.dp)
+            .clip(CircleShape)
+            .background(SettingsV3Tokens.ControlFill)
+            .border(1.dp, SettingsV3Tokens.Hairline, CircleShape)
             .pressable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        Icon(
+            imageVector = Icons.Outlined.Add,
+            contentDescription = null,
+            tint = SettingsV3Tokens.IconTint,
+            modifier = Modifier.size(12.dp)
+        )
         Text(
             text = label,
             style = TextStyle(
                 fontFamily = AppSmallFontFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 11.5.sp,
-                color = SettingsTokens.TextWhite82,
+                fontSize = 11.sp,
+                color = SettingsV3Tokens.TextPrimary,
             ),
             maxLines = 1,
         )

@@ -1,13 +1,20 @@
 package com.euthopiar.ui.gifts
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,21 +25,26 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -55,6 +67,7 @@ import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
@@ -67,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,9 +93,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
@@ -330,6 +348,7 @@ fun GiftBoxScreen(
     val currentSession = session
     val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
+    val haptic = LocalHapticFeedback.current
     val windowDims = rememberWindowDimensions()
     val density = LocalDensity.current
     val hazeState = remember { HazeState() }
@@ -338,22 +357,47 @@ fun GiftBoxScreen(
     val scrollState = rememberScrollState()
     val screenBg = if (isAmoled) Color.Black else Color(0xFF06070B)
 
+    val allCatalogAvatars = remember {
+        PixelArtCatalog.allBundledCosmeticDescriptors()[CosmeticSlot.AVATAR_PRESET].orEmpty()
+    }
+    val ownedBannerKeys = remember(unlockedBanners) {
+        unlockedBanners.map { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() }.toSet()
+    }
+    val ownedAvatarKeys = remember(unlockedAvatars) {
+        unlockedAvatars.map { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() }.toSet()
+    }
     val initialEquippedBannerKey = activeProfile.equippedPixelBannerKey()
         ?.takeIf { entitlements.hasCosmetic(CosmeticSlot.PIXEL_BANNER, it) }
         ?: unlockedBanners.firstOrNull()?.key
-    val ownedAccent = remember(initialEquippedBannerKey) {
-        initialEquippedBannerKey?.let { PixelArtCatalog.resolveBanner(it).accentColor } ?: GoldAccent
-    }
-    var previewSceneAccent by remember { mutableStateOf(GoldAccent) }
-    var activeTierCta by remember { mutableStateOf("Member") }
-    var activeTierPrice by remember { mutableStateOf(com.euthopiar.core.gifts.SupporterConfig.MEMBERSHIP_MEMBER_PRICE_TAG) }
+        ?: PixelArtCatalog.bundledBannerKeys.firstOrNull()
+    val initialEquippedAvatarKey = activeProfile.avatarId
+        .takeIf { it.startsWith("gift:") && entitlements.hasCosmetic(CosmeticSlot.AVATAR_PRESET, it) }
+        ?: unlockedAvatars.firstOrNull()?.key
+        ?: allCatalogAvatars.firstOrNull()?.key
 
+    var previewBannerKey by remember(activeProfile.id, initialEquippedBannerKey) {
+        mutableStateOf(initialEquippedBannerKey)
+    }
+    var previewAvatarKey by remember(activeProfile.id, initialEquippedAvatarKey) {
+        mutableStateOf(initialEquippedAvatarKey)
+    }
+    var previewContextTab by remember { mutableIntStateOf(0) }
+    var iconAccentOverride by remember { mutableStateOf<Color?>(null) }
+    var previewSceneAccent by remember { mutableStateOf(GoldAccent) }
+    var iconRefreshTick by remember { mutableIntStateOf(0) }
+
+    val ownedAccent = remember(previewBannerKey, iconAccentOverride) {
+        iconAccentOverride
+            ?: previewBannerKey?.let { PixelArtCatalog.resolveBanner(it).accentColor }
+            ?: GoldAccent
+    }
     val targetAmbientAccent = if (isSupporterOrCollector) ownedAccent else previewSceneAccent
     val ambientAccent by animateColorAsState(
         targetValue = targetAmbientAccent,
-        animationSpec = if (reduceMotion) snap() else tween(460, easing = Motion.EaseOutQuint),
+        animationSpec = if (reduceMotion) snap() else tween(420, easing = Motion.EaseOutQuint),
         label = "giftScreenAmbientAccent"
     )
+    val tintedPrimaryPillFill = lerp(Color.White, ambientAccent, 0.22f)
 
     val topBarHeight = EuthopiarHeaderTokens.barHeight(windowDims.isCompactHeight)
     val headerScrollFadePx = with(density) { 88.dp.toPx() }
@@ -384,13 +428,24 @@ fun GiftBoxScreen(
                     .then(if (!isAmoled) Modifier.hazeSource(state = ambientHazeState) else Modifier)
                     .drawBehind {
                         drawRect(screenBg)
+                        val boost = if (isAmoled) 0.78f else 1f
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to ambientAccent.copy(alpha = 0.20f * boost),
+                                0.36f to ambientAccent.copy(alpha = 0.09f * boost),
+                                0.72f to ambientAccent.copy(alpha = 0.025f * boost),
+                                1.0f to Color.Transparent,
+                                startY = 0f,
+                                endY = 560.dp.toPx(),
+                            )
+                        )
                         drawRect(
                             brush = Brush.radialGradient(
-                                0.0f to ambientAccent.copy(alpha = if (isAmoled) 0.16f else 0.22f),
-                                0.55f to ambientAccent.copy(alpha = 0.05f),
+                                0.0f to ambientAccent.copy(alpha = 0.24f * boost),
+                                0.55f to ambientAccent.copy(alpha = 0.06f * boost),
                                 1.0f to Color.Transparent,
-                                center = Offset(size.width * 0.56f, 120.dp.toPx()),
-                                radius = size.width * 0.92f
+                                center = Offset(size.width * 0.52f, 118.dp.toPx()),
+                                radius = size.width * 1.05f
                             )
                         )
                     }
@@ -423,7 +478,11 @@ fun GiftBoxScreen(
                                 hazeState = if (!isAmoled) ambientHazeState else null,
                                 onChooseRewards = { choicePickerGrant = grant },
                                 onRequestUnwrap = {
-                                    val uid = currentSession?.userId ?: return@UnopenedDropRevealCard
+                                    val uid = currentSession?.userId
+                                    if (uid == null) {
+                                        onShowMessage("Sign in with Google to open this gift.")
+                                        return@UnopenedDropRevealCard
+                                    }
                                     if (unwrappingGrantId != null) return@UnopenedDropRevealCard
                                     unwrappingGrantId = grant.id
                                     coroutineScope.launch {
@@ -462,13 +521,42 @@ fun GiftBoxScreen(
                 }
 
         if (isSupporterOrCollector) {
-            // STATE A — Supporter / Collector Mode
+            // STATE A — Interactive Living Product Showcase (Partial & Full Unlock)
+            val resolvedPreviewBanner = previewBannerKey ?: initialEquippedBannerKey
+            val resolvedPreviewAvatar = previewAvatarKey
+                ?.let { key -> allCatalogAvatars.firstOrNull { it.key == key } ?: unlockedAvatars.firstOrNull { it.key == key } }
+                ?: unlockedAvatars.firstOrNull()
+                ?: allCatalogAvatars.firstOrNull()
+            val normPrevBanner = resolvedPreviewBanner?.let { (CosmeticSanitizer.sanitizeCosmeticKey(it) ?: it).lowercase() }
+            val normPrevAvatar = resolvedPreviewAvatar?.key?.let { (CosmeticSanitizer.sanitizeCosmeticKey(it) ?: it).lowercase() }
+            val isBannerOwned = entitlements.hasAllCosmeticsAccess || (normPrevBanner != null && normPrevBanner in ownedBannerKeys)
+            val isAvatarOwned = entitlements.hasAllCosmeticsAccess || (normPrevAvatar != null && normPrevAvatar in ownedAvatarKeys)
+            val isBannerOnActive = resolvedPreviewBanner != null && activeProfile.equippedPixelBannerKey() == resolvedPreviewBanner
+            val isAvatarOnActive = resolvedPreviewAvatar != null && activeProfile.avatarId == resolvedPreviewAvatar.key
+            val bannerOtherOwner = resolvedPreviewBanner?.let { key ->
+                if (isBannerOwned) ProfileRepository.findProfileWearingCosmetic(CosmeticSlot.PIXEL_BANNER.wireName, key, activeProfile.id) else null
+            }
+            val avatarOtherOwner = resolvedPreviewAvatar?.key?.let { key ->
+                if (isAvatarOwned) ProfileRepository.findProfileWearingCosmetic(CosmeticSlot.AVATAR_PRESET.wireName, key, activeProfile.id) else null
+            }
+            val activeEquippedBanner = activeProfile.equippedPixelBannerKey()
+                ?.takeIf { entitlements.hasCosmetic(CosmeticSlot.PIXEL_BANNER, it) }
+
             SupporterShowcaseHeroCard(
                 activeProfileName = activeProfile.name,
                 activeProfileAvatarId = activeProfile.avatarId,
-                equippedBannerKey = activeProfile.equippedPixelBannerKey()
-                    ?.takeIf { entitlements.hasCosmetic(CosmeticSlot.PIXEL_BANNER, it) },
-                unlockedBanners = unlockedBanners,
+                previewBannerKey = resolvedPreviewBanner,
+                previewAvatarItem = resolvedPreviewAvatar,
+                allAvatarsCatalog = (unlockedAvatars + allCatalogAvatars).distinctBy { it.key },
+                isBannerOwned = isBannerOwned,
+                isAvatarOwned = isAvatarOwned,
+                isBannerOnActive = isBannerOnActive,
+                isAvatarOnActive = isAvatarOnActive,
+                bannerOtherOwnerName = bannerOtherOwner?.name,
+                avatarOtherOwnerName = avatarOtherOwner?.name,
+                contextTabIndex = previewContextTab,
+                onContextTabChange = { previewContextTab = it },
+                unlockedBannersCount = unlockedBanners.size,
                 unlockedAvatarsCount = unlockedAvatars.size,
                 unlockedAppIconsCount = unlockedAppIcons.size,
                 entitlements = entitlements,
@@ -476,47 +564,115 @@ fun GiftBoxScreen(
                 isSignedIn = currentSession != null,
                 isSyncing = isSyncing,
                 clockTampered = clockTampered,
-                hazeState = ambientHazeState,
+                ambientAccent = ambientAccent,
+                primaryPillFill = tintedPrimaryPillFill,
+                reduceMotion = reduceMotion,
+                scrollPxProvider = { scrollState.value.toFloat() },
                 onRefreshClick = {
                     if (currentSession != null) refreshGifts() else startGoogleSignIn()
                 },
-                onEquipHeroBanner = { bannerKey ->
-                    val currentOwner = ProfileRepository.findProfileWearingCosmetic(
-                        slot = CosmeticSlot.PIXEL_BANNER.wireName,
-                        key = bannerKey,
-                        excludeProfileId = activeProfile.id,
-                    )
-                    val matchingItem = unlockedBanners.firstOrNull { it.key == bannerKey }
-                    if (currentOwner != null && matchingItem != null) {
-                        quickEquipCosmetic = matchingItem
+                onCycleScene = {
+                    val pool = if (entitlements.hasAllCosmeticsAccess) {
+                        unlockedBanners.map { it.key }.ifEmpty { PixelArtCatalog.bundledBannerKeys }
                     } else {
-                        ProfileRepository.equipCosmeticExclusive(
-                            activeProfile.id,
-                            CosmeticSlot.PIXEL_BANNER.wireName,
-                            bannerKey,
-                        )
-                        val title = matchingItem?.label ?: PixelArtCatalog.resolveBanner(bannerKey).title
-                        onShowMessage("Equipped $title on ${activeProfile.name}")
+                        PixelArtCatalog.bundledBannerKeys
+                    }
+                    if (pool.size > 1) {
+                        val cur = pool.indexOf(resolvedPreviewBanner).coerceAtLeast(0)
+                        iconAccentOverride = null
+                        previewBannerKey = pool[(cur + 1) % pool.size]
+                    }
+                },
+                onStagePrimaryAction = {
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                    when {
+                        // Locked preview -> open Support chooser (never inline tier list)
+                        (resolvedPreviewBanner != null && !isBannerOwned) || (resolvedPreviewAvatar != null && !isAvatarOwned) -> {
+                            showSupportChooser = true
+                        }
+                        // Owned on another profile -> open transfer confirmation dialog
+                        bannerOtherOwner != null && !isBannerOnActive -> {
+                            unlockedBanners.firstOrNull { it.key == resolvedPreviewBanner }?.let { quickEquipCosmetic = it }
+                        }
+                        avatarOtherOwner != null && !isAvatarOnActive -> {
+                            unlockedAvatars.firstOrNull { it.key == resolvedPreviewAvatar?.key }?.let { quickEquipCosmetic = it }
+                        }
+                        // Owned & free -> equip live onto active profile immediately
+                        else -> {
+                            val didEquipBanner = resolvedPreviewBanner != null && !isBannerOnActive
+                            val didEquipAvatar = resolvedPreviewAvatar != null && !isAvatarOnActive
+                            if (didEquipBanner) {
+                                ProfileRepository.equipCosmeticExclusive(
+                                    activeProfile.id,
+                                    CosmeticSlot.PIXEL_BANNER.wireName,
+                                    resolvedPreviewBanner!!,
+                                )
+                            }
+                            if (didEquipAvatar) {
+                                ProfileRepository.equipCosmeticExclusive(
+                                    activeProfile.id,
+                                    CosmeticSlot.AVATAR_PRESET.wireName,
+                                    resolvedPreviewAvatar!!.key,
+                                )
+                            }
+                            val msg = when {
+                                didEquipBanner && didEquipAvatar -> "Equipped look on ${activeProfile.name}"
+                                didEquipBanner -> "Equipped ${PixelArtCatalog.resolveBanner(resolvedPreviewBanner!!).title} on ${activeProfile.name}"
+                                didEquipAvatar -> "Equipped ${shortAvatarLabel(resolvedPreviewAvatar!!.label)} on ${activeProfile.name}"
+                                else -> "Already equipped on ${activeProfile.name}"
+                            }
+                            onShowMessage(msg)
+                        }
                     }
                 },
             )
 
-            // A2. Interactive Unlocked Wardrobe
-            if (unlockedBanners.isNotEmpty() || unlockedAvatars.isNotEmpty() || unlockedAppIcons.isNotEmpty()) {
-                GiftBoxUnlockedWardrobeSection(
-                    unlockedBanners = unlockedBanners,
-                    unlockedAvatars = unlockedAvatars,
-                    unlockedAppIcons = unlockedAppIcons,
-                    profiles = profiles,
-                    activeProfile = activeProfile,
-                    onQuickEquip = { quickEquipCosmetic = it },
-                )
-            }
+            // A2. Kinetic Interactive Wardrobe (spring icon shelf, uncropped scenes w/ Owned/All toggle, swipeable companion deck, portraits)
+            GiftBoxUnlockedWardrobeSection(
+                unlockedBanners = unlockedBanners,
+                unlockedAvatars = unlockedAvatars,
+                unlockedAppIcons = unlockedAppIcons,
+                entitlements = entitlements,
+                profiles = profiles,
+                activeProfile = activeProfile,
+                activeEquippedBannerKey = activeEquippedBanner,
+                previewBannerKey = resolvedPreviewBanner,
+                previewAvatarKey = resolvedPreviewAvatar?.key,
+                ambientAccent = ambientAccent,
+                primaryPillFill = tintedPrimaryPillFill,
+                reduceMotion = reduceMotion,
+                iconRefreshTick = iconRefreshTick,
+                onPreviewBanner = { key ->
+                    iconAccentOverride = null
+                    previewBannerKey = key
+                    previewContextTab = 0
+                },
+                onPreviewAvatar = { key ->
+                    previewAvatarKey = key
+                    previewContextTab = 0
+                },
+                onPreviewIconAccent = { accent ->
+                    iconAccentOverride = accent
+                },
+                onApplyIcon = { spec ->
+                    val ok = com.euthopiar.data.icons.AppIconManager.applyAppIcon(context, spec.id)
+                    if (ok) {
+                        iconRefreshTick++
+                        onShowMessage("Switched app icon to ${spec.label}")
+                    } else {
+                        onShowMessage("${spec.label} isn't available on this build")
+                    }
+                },
+                onQuickEquip = { quickEquipCosmetic = it },
+                onUpgradeClick = { showSupportChooser = true },
+            )
 
             // A3. Quiet Upgrade Card
             if (CoreBuildConfig.IS_SIDELOAD_BUILD && !entitlements.hasAllCosmeticsAccess) {
                 GiftBoxQuietUpgradeCard(
                     ambientHazeState = ambientHazeState,
+                    ambientAccent = ambientAccent,
+                    primaryPillFill = tintedPrimaryPillFill,
                     onUpgradeClick = { showSupportChooser = true },
                 )
             }
@@ -580,10 +736,6 @@ fun GiftBoxScreen(
                     hazeState = if (!isAmoled) ambientHazeState else null,
                     showEmbeddedCta = false,
                     onActiveSceneAccentChange = { previewSceneAccent = it },
-                    onSelectedTierChange = { _, price, cta ->
-                        activeTierPrice = price
-                        activeTierCta = cta
-                    },
                 )
                 Spacer(modifier = Modifier.height(14.dp))
             }
@@ -634,8 +786,6 @@ fun GiftBoxScreen(
             reduceMotion = reduceMotion,
             screenBg = screenBg,
             ambientAccent = ambientAccent,
-            activeTierCta = activeTierCta,
-            activeTierPrice = activeTierPrice,
             onSupportClick = { showSupportChooser = true },
         )
     }
@@ -666,7 +816,10 @@ fun GiftBoxScreen(
     quickEquipCosmetic?.let { item ->
         QuickCosmeticEquipDialog(
             cosmetic = item,
-            onDismiss = { quickEquipCosmetic = null },
+            onDismiss = {
+                quickEquipCosmetic = null
+                iconRefreshTick++
+            },
             onEquippedFeedback = onShowMessage,
         )
     }
@@ -800,409 +953,166 @@ private fun GiftBoxUnlockedWardrobeSection(
     unlockedBanners: List<UnlockedCosmeticItem>,
     unlockedAvatars: List<UnlockedCosmeticItem>,
     unlockedAppIcons: List<UnlockedCosmeticItem> = emptyList(),
+    entitlements: EntitlementSnapshot,
     profiles: List<com.euthopiar.data.profile.UserProfile>,
     activeProfile: com.euthopiar.data.profile.UserProfile,
-    onQuickEquip: (UnlockedCosmeticItem) -> Unit,
+    activeEquippedBannerKey: String?,
+    previewBannerKey: String?,
+    previewAvatarKey: String?,
+    ambientAccent: Color,
+    primaryPillFill: Color,
+    reduceMotion: Boolean,
+    iconRefreshTick: Int = 0,
+    onPreviewBanner: (String) -> Unit,
+    onPreviewAvatar: (String) -> Unit,
+    onPreviewIconAccent: (Color) -> Unit,
+    onApplyIcon: (com.euthopiar.data.icons.AppIconOption) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onQuickEquip: (UnlockedCosmeticItem) -> Unit,
+    onUpgradeClick: () -> Unit = {},
 ) {
-    OpenSettingsSectionHeader(title = "Your collection")
-    Spacer(modifier = Modifier.height(Dimens.spacing8))
-
-    if (unlockedBanners.isNotEmpty()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(GoldAccent),
-                )
-                Text(
-                    text = "Pixel scenes",
-                    style = AppGlassTypography.sectionLabel,
-                )
-                Text(
-                    text = "${unlockedBanners.size}",
-                    style = AppGlassTypography.caption.tabularNumbers().copy(
-                        fontSize = 11.sp,
-                        color = GoldAccent.copy(alpha = 0.85f),
-                    ),
-                )
-            }
-            Text(
-                text = "Tap to equip",
-                style = AppGlassTypography.caption.copy(
-                    fontSize = 11.sp,
-                    color = EuthopiarColors.TextWhite45,
-                ),
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            itemsIndexed(
-                items = unlockedBanners,
-                key = { idx, item -> "vault_banner_${item.key}_$idx" },
-            ) { _, item ->
-                val wornBy = profiles.firstOrNull { it.equippedPixelBannerKey() == item.key }
-                val isOnActive = wornBy?.id == activeProfile.id
-                val resolvedMeta = remember(item.key, item.label) {
-                    PixelArtCatalog.resolveBanner(item.key, item.label)
-                }
-                Column(
-                    modifier = Modifier
-                        .width(216.dp)
-                        .clip(ShapeL)
-                        .background(Color(0xFF101117))
-                        .border(
-                            width = if (isOnActive) 1.5.dp else EuthopiarGlassTokens.HairlineWidth,
-                            color = if (isOnActive) Color.White else EuthopiarGlassTokens.HairlineBorder,
-                            shape = ShapeL,
-                        )
-                        .pressable(
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                            role = Role.Button,
-                            onClick = { onQuickEquip(item) },
-                        ),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(70.dp),
-                    ) {
-                        PixelArtBannerBackdrop(
-                            bannerKey = item.key,
-                            animate = false,
-                            topScrimAlpha = 0.08f,
-                            bottomScrimAlpha = 0.24f,
-                            horizontalLeftScrimAlpha = 0.14f,
-                            showBottomAccentHairline = isOnActive,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (isOnActive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = "Equipped",
-                                    tint = EuthopiarColors.TextDark,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                            }
-                        } else if (wornBy != null) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(8.dp)
-                                    .clip(ShapeFull)
-                                    .background(Color.Black.copy(alpha = 0.68f))
-                                    .border(
-                                        EuthopiarGlassTokens.HairlineWidth,
-                                        GoldAccent.copy(alpha = 0.50f),
-                                        ShapeFull,
-                                    )
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            ) {
-                                Text(
-                                    text = "On ${wornBy.name}",
-                                    style = AppGlassTypography.caption.copy(
-                                        fontSize = 10.sp,
-                                        color = GoldAccent,
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    ) {
-                        Text(
-                            text = resolvedMeta.title,
-                            style = TextStyle(
-                                fontFamily = AppFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = if (isOnActive) Color.White else EuthopiarColors.TextWhite88,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = when {
-                                isOnActive -> "On ${activeProfile.name}"
-                                wornBy != null -> "On ${wornBy.name} · Tap to move"
-                                else -> "Tap to equip"
-                            },
-                            style = AppGlassTypography.caption.copy(
-                                fontSize = 11.sp,
-                                color = if (isOnActive) GoldAccent else EuthopiarColors.TextWhite54,
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
+    val iconCtx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val allCatalogBanners = remember { PixelArtCatalog.bundledBannerKeys }
+    val allCatalogAvatars = remember {
+        PixelArtCatalog.allBundledCosmeticDescriptors()[CosmeticSlot.AVATAR_PRESET].orEmpty()
     }
-
-    if (unlockedAvatars.isNotEmpty()) {
-        if (unlockedBanners.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(GoldAccent),
-                )
-                Text(
-                    text = "Collector avatars",
-                    style = AppGlassTypography.sectionLabel,
-                )
-                Text(
-                    text = "${unlockedAvatars.size}",
-                    style = AppGlassTypography.caption.tabularNumbers().copy(
-                        fontSize = 11.sp,
-                        color = GoldAccent.copy(alpha = 0.85f),
-                    ),
-                )
-            }
-            Text(
-                text = "1 per profile",
-                style = AppGlassTypography.caption.copy(
-                    fontSize = 11.sp,
-                    color = EuthopiarColors.TextWhite45,
-                ),
-            )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            itemsIndexed(
-                items = unlockedAvatars,
-                key = { idx, item -> "vault_avatar_${item.key}_$idx" },
-            ) { _, item ->
-                val wornBy = profiles.firstOrNull {
-                    it.avatarId == item.key || it.avatarPresetId == item.key
-                }
-                val isOnActive = wornBy?.id == activeProfile.id
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(72.dp)
-                        .pressable(
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                            role = Role.Button,
-                            onClick = { onQuickEquip(item) },
-                        ),
-                ) {
-                    Box(
-                        modifier = Modifier.size(62.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    width = if (isOnActive) 2.dp else 0.75.dp,
-                                    color = when {
-                                        isOnActive -> Color.White
-                                        wornBy != null -> EuthopiarGlassTokens.HairlineBorder
-                                        else -> GoldAccent.copy(alpha = 0.45f)
-                                    },
-                                    shape = CircleShape,
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            GiftedAvatarThumbnail(
-                                avatarKey = item.key,
-                                label = item.label,
-                                artUrl = item.artUrl,
-                                contentDescription = item.label,
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape),
-                            )
-                        }
-                        if (isOnActive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White)
-                                    .border(Dimens.StrokeWidth, EuthopiarColors.TextDark, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = "Equipped",
-                                    tint = EuthopiarColors.TextDark,
-                                    modifier = Modifier.size(11.dp),
-                                )
-                            }
-                        } else if (wornBy != null) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .background(EuthopiarColors.Background)
-                                    .border(0.75.dp, GoldAccent.copy(alpha = 0.55f), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SwapHoriz,
-                                    contentDescription = "On ${wornBy.name}",
-                                    tint = GoldAccent,
-                                    modifier = Modifier.size(11.dp),
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = if (wornBy != null) {
-                            "On ${wornBy.name}"
-                        } else {
-                            item.label.replace("Premium Avatar ", "Edition ")
-                        },
-                        style = AppGlassTypography.caption.copy(
-                            fontSize = 10.sp,
-                            color = when {
-                                wornBy != null -> GoldAccent
-                                isOnActive -> Color.White
-                                else -> EuthopiarColors.TextWhite54
-                            },
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
+    val ownedBannerKeys = remember(unlockedBanners) {
+        unlockedBanners.map { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() }.toSet()
     }
+    val ownedAvatarKeys = remember(unlockedAvatars) {
+        unlockedAvatars.map { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() }.toSet()
+    }
+    val ownedIconKeys = remember(unlockedAppIcons) {
+        unlockedAppIcons.map { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() }.toSet()
+    }
+    val isFullLibrary = entitlements.hasAllCosmeticsAccess ||
+        (allCatalogBanners.isNotEmpty() && unlockedBanners.size >= allCatalogBanners.size)
+    val slabShape = RoundedCornerShape(12.dp)
+    val slabBorder = lerp(Color.White, ambientAccent, 0.16f).copy(alpha = 0.08f)
 
-    if (unlockedAppIcons.isNotEmpty()) {
-        val iconCtx = androidx.compose.ui.platform.LocalContext.current
-        val currentIconId = remember(unlockedAppIcons) {
+    // 1. Launcher Icons — spring-elevated interactive shelf with inline Apply/Unlock action bar
+    val premiumIcons = remember { com.euthopiar.data.icons.AppIconManager.premiumIcons }
+    if (premiumIcons.isNotEmpty()) {
+        val currentIconId = remember(unlockedAppIcons, iconRefreshTick) {
             com.euthopiar.data.icons.AppIconManager.getActiveIconId(iconCtx)
         }
-        if (unlockedBanners.isNotEmpty() || unlockedAvatars.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
+        var selectedIconId by remember(currentIconId) {
+            mutableStateOf(
+                premiumIcons.firstOrNull { it.id == currentIconId }?.id
+                    ?: unlockedAppIcons.firstOrNull()?.let { com.euthopiar.data.icons.AppIconManager.findByCosmeticKey(it.key)?.id }
+            )
         }
+        val selectedIconSpec = remember(selectedIconId, premiumIcons) {
+            premiumIcons.firstOrNull { it.id == selectedIconId }
+        }
+        val selectedIconOwned = selectedIconSpec?.let { spec ->
+            com.euthopiar.data.icons.AppIconManager.isUnlocked(spec, entitlements) ||
+                spec.cosmeticKey?.lowercase()?.let { it in ownedIconKeys } == true
+        } ?: false
+        val selectedIconApplied = selectedIconSpec?.id == currentIconId
+        val activeIconLabel = remember(premiumIcons, currentIconId) {
+            premiumIcons.firstOrNull { it.id == currentIconId }?.label
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(GoldAccent),
-                )
-                Text(
-                    text = "App icons",
-                    style = AppGlassTypography.sectionLabel,
-                )
-                Text(
-                    text = "${unlockedAppIcons.size}",
-                    style = AppGlassTypography.caption.tabularNumbers().copy(
-                        fontSize = 11.sp,
-                        color = GoldAccent.copy(alpha = 0.85f),
-                    ),
-                )
-            }
             Text(
-                text = "Device launcher",
-                style = AppGlassTypography.caption.copy(
-                    fontSize = 11.sp,
-                    color = EuthopiarColors.TextWhite45,
+                text = "Launcher icons",
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.2).sp,
+                    color = Color.White,
                 ),
+            )
+            Text(
+                text = activeIconLabel?.let { "$it active" } ?: "${unlockedAppIcons.size}/${premiumIcons.size} unlocked",
+                style = AppGlassTypography.caption.tabularNumbers().copy(
+                    fontSize = 11.5.sp,
+                    color = EuthopiarColors.TextWhite54,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(modifier = Modifier.height(10.dp))
-
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(
-                items = unlockedAppIcons,
-                key = { idx, item -> "vault_icon_${item.key}_$idx" },
-            ) { _, item ->
-                val spec = com.euthopiar.data.icons.AppIconManager.findByCosmeticKey(item.key)
-                val isApplied = spec?.id == currentIconId
-                val sqShape = RoundedCornerShape(16.dp)
+            premiumIcons.take(5).forEach { spec ->
+                val isOwned = com.euthopiar.data.icons.AppIconManager.isUnlocked(spec, entitlements) ||
+                    spec.cosmeticKey?.lowercase()?.let { it in ownedIconKeys } == true
+                val isApplied = spec.id == currentIconId
+                val isSelected = spec.id == selectedIconId
+                val liftDp by animateFloatAsState(
+                    targetValue = if (isSelected && !reduceMotion) -4f else 0f,
+                    animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 380f),
+                    label = "iconLift_${spec.id}",
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (isSelected && !reduceMotion) 1.07f else 1f,
+                    animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 380f),
+                    label = "iconScale_${spec.id}",
+                )
+                val sqShape = RoundedCornerShape(14.dp)
+
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .width(68.dp)
+                        .weight(1f)
+                        .graphicsLayer {
+                            translationY = liftDp * density
+                            scaleX = iconScale
+                            scaleY = iconScale
+                        }
                         .pressable(
                             scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                             role = Role.Button,
-                            onClick = { onQuickEquip(item) },
+                            onClickLabel = spec.label,
+                            onClick = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                selectedIconId = spec.id
+                                onPreviewIconAccent(spec.accentColor)
+                            },
                         ),
                 ) {
                     Box(
-                        modifier = Modifier.size(60.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(58.dp)
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = if (isOwned) 1f else 0.42f }
                                 .clip(sqShape)
                                 .background(Color(0xFF0E1015))
                                 .border(
-                                    width = if (isApplied) 2.dp else 0.75.dp,
-                                    color = if (isApplied) Color.White else (spec?.accentColor?.copy(alpha = 0.45f) ?: EuthopiarGlassTokens.HairlineBorder),
+                                    width = when {
+                                        isSelected -> 1.8.dp
+                                        isApplied -> 1.2.dp
+                                        else -> 0.75.dp
+                                    },
+                                    color = when {
+                                        isSelected -> spec.accentColor
+                                        isApplied -> Color.White.copy(alpha = 0.78f)
+                                        else -> Color.White.copy(alpha = 0.14f)
+                                    },
                                     shape = sqShape,
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
                             com.euthopiar.ui.icons.AppIconArtwork(
                                 icon = spec,
-                                contentDescription = item.label,
-                                usePreviewTeaser = false,
+                                contentDescription = spec.label,
+                                usePreviewTeaser = !isOwned,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1210,31 +1120,618 @@ private fun GiftBoxUnlockedWardrobeSection(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .size(18.dp)
+                                    .padding(2.dp)
+                                    .size(16.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White)
-                                    .border(Dimens.StrokeWidth, EuthopiarColors.TextDark, CircleShape),
+                                    .background(Color(0xFF34D399))
+                                    .border(1.dp, Color.Black, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Check,
                                     contentDescription = "Active",
-                                    tint = EuthopiarColors.TextDark,
-                                    modifier = Modifier.size(11.dp),
+                                    tint = Color(0xFF062116),
+                                    modifier = Modifier.size(10.dp),
+                                )
+                            }
+                        } else if (!isOwned) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(2.dp)
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xCC0D0D12))
+                                    .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Locked",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(9.dp),
                                 )
                             }
                         }
                     }
                     Spacer(modifier = Modifier.height(5.dp))
                     Text(
-                        text = if (isApplied) "Active" else item.label.substringBefore(" "),
-                        style = AppGlassTypography.caption.copy(
-                            fontSize = 10.sp,
-                            color = if (isApplied) Color.White else EuthopiarColors.TextWhite54,
+                        text = spec.label.substringBefore(" "),
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = if (isSelected || isApplied) FontWeight.Medium else FontWeight.Normal,
+                            fontSize = 10.5.sp,
+                            color = if (isSelected || isApplied) Color.White else EuthopiarColors.TextWhite54,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = selectedIconSpec != null,
+            enter = if (reduceMotion) fadeIn(snap()) else fadeIn(tween(160, easing = Motion.EaseOutQuint)) + expandVertically(tween(200, easing = Motion.EaseOutQuint)),
+            exit = if (reduceMotion) fadeOut(snap()) else fadeOut(tween(110)) + shrinkVertically(tween(160, easing = Motion.DrawerCurve)),
+        ) {
+            selectedIconSpec?.let { spec ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .clip(slabShape)
+                        .background(lerp(Color(0xFF1C1C1E), spec.accentColor, 0.08f))
+                        .border(0.75.dp, slabBorder, slabShape)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = spec.label,
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.5.sp,
+                                color = Color.White,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = when {
+                                selectedIconApplied -> "Active on home screen"
+                                selectedIconOwned -> "Unlocked · ready to apply"
+                                else -> "Included in Legend"
+                            },
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontSize = 11.5.sp,
+                                color = if (selectedIconApplied) Color(0xFF34D399) else EuthopiarColors.TextWhite54,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    if (!selectedIconApplied) {
+                        Box(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(ShapeFull)
+                                .background(if (selectedIconOwned) primaryPillFill else Color.White.copy(alpha = 0.12f))
+                                .pressable(
+                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Button,
+                                    onClick = {
+                                        if (selectedIconOwned) onApplyIcon(spec) else onUpgradeClick()
+                                    },
+                                )
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (selectedIconOwned) "Apply" else "Unlock",
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = if (selectedIconOwned) Color(0xFF0A0A0D) else Color.White,
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Check,
+                            contentDescription = "Active",
+                            tint = Color(0xFF34D399),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Pixel Scenes — interactive lookbook (`Owned` / `All` toggle when Partial; editorial lead + 2-col grid when Full)
+    if (allCatalogBanners.isNotEmpty()) {
+        var sceneFilterMode by remember(isFullLibrary) { mutableIntStateOf(0) } // 0 = Owned, 1 = All
+        val shownSceneKeys = remember(sceneFilterMode, isFullLibrary, unlockedBanners, allCatalogBanners) {
+            if (isFullLibrary || sceneFilterMode == 1) {
+                (unlockedBanners.map { it.key } + allCatalogBanners).distinctBy {
+                    (CosmeticSanitizer.sanitizeCosmeticKey(it) ?: it).lowercase()
+                }
+            } else {
+                unlockedBanners.map { it.key }
+            }
+        }
+        val unlockedByNorm = remember(unlockedBanners) {
+            unlockedBanners.associateBy { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() }
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Scenes",
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.2).sp,
+                    color = Color.White,
+                ),
+            )
+            if (!isFullLibrary && allCatalogBanners.size > unlockedBanners.size) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    listOf("Owned (${unlockedBanners.size})", "All (${allCatalogBanners.size})").forEachIndexed { idx, label ->
+                        val active = sceneFilterMode == idx
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(IntrinsicSize.Max)
+                                .pressable(
+                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Tab,
+                                    onClick = { sceneFilterMode = idx },
+                                )
+                                .padding(vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                    fontSize = 12.sp,
+                                    color = if (active) Color.White else EuthopiarColors.TextWhite42,
+                                ).tabularNumbers(),
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .clip(ShapeFull)
+                                    .background(if (active) primaryPillFill else Color.Transparent),
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "${shownSceneKeys.size} scenes",
+                    style = AppGlassTypography.caption.tabularNumbers().copy(
+                        fontSize = 11.5.sp,
+                        color = EuthopiarColors.TextWhite54,
+                    ),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Staggered diagonal 3-card fan showcase (inspired by editorial print stacks)
+        if (shownSceneKeys.size >= 3) {
+            val fanKeys = remember(shownSceneKeys, previewBannerKey) {
+                val lead = previewBannerKey?.takeIf { it in shownSceneKeys } ?: shownSceneKeys.first()
+                (listOf(lead) + shownSceneKeys.filter { it != lead }).take(3)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(178.dp)
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                listOf(
+                    Triple(2, -4.5f, (-18).dp to (-28).dp),
+                    Triple(1, 3.0f, 16.dp to 2.dp),
+                    Triple(0, -1.5f, (-2).dp to 32.dp),
+                ).forEach { (idx, rot, offsetPair) ->
+                    val fk = fanKeys.getOrNull(idx) ?: return@forEach
+                    val norm = (CosmeticSanitizer.sanitizeCosmeticKey(fk) ?: fk).lowercase()
+                    val owned = entitlements.hasAllCosmeticsAccess || norm in ownedBannerKeys
+                    val isFront = idx == 0
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.84f)
+                            .height(92.dp)
+                            .offset(x = offsetPair.first, y = offsetPair.second)
+                            .graphicsLayer {
+                                rotationZ = rot
+                                shadowElevation = if (isFront) 28f else 14f
+                                shape = RoundedCornerShape(14.dp)
+                                clip = true
+                            }
+                            .border(
+                                width = if (isFront) 1.5.dp else 0.75.dp,
+                                color = if (isFront) Color.White.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(14.dp),
+                            )
+                            .pressable(scaleDown = 0.96f) { onPreviewBanner(fk) },
+                    ) {
+                        PixelArtBannerBackdrop(
+                            bannerKey = fk,
+                            animate = isFront && !reduceMotion,
+                            usePreviewTeaser = !owned,
+                            topScrimAlpha = 0.08f,
+                            bottomScrimAlpha = 0.24f,
+                            horizontalLeftScrimAlpha = 0.08f,
+                            showBottomAccentHairline = isFront,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        AnimatedContent(
+            targetState = sceneFilterMode to shownSceneKeys,
+            transitionSpec = {
+                if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                else fadeIn(tween(180, easing = Motion.EaseOutQuint)) togetherWith fadeOut(tween(120))
+            },
+            label = "wardrobeScenesMode",
+        ) { (_, sceneKeys) ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val leadKey = sceneKeys.firstOrNull()
+                if (leadKey != null) {
+                    val normLead = (CosmeticSanitizer.sanitizeCosmeticKey(leadKey) ?: leadKey).lowercase()
+                    val leadItem = unlockedByNorm[normLead]
+                    val leadOwned = entitlements.hasAllCosmeticsAccess || normLead in ownedBannerKeys
+                    val leadEquipped = activeEquippedBannerKey == leadKey
+                    val leadOtherOwner = if (leadOwned && !leadEquipped) {
+                        profiles.firstOrNull { it.id != activeProfile.id && it.equippedPixelBannerKey() == leadKey }
+                    } else null
+                    SceneLookbookTile(
+                        bannerKey = leadKey,
+                        remoteArtUrl = leadItem?.artUrl,
+                        isSelected = previewBannerKey == leadKey,
+                        isLead = true,
+                        animate = previewBannerKey == leadKey || leadEquipped,
+                        usePreviewTeaser = !leadOwned,
+                        isEquipped = leadEquipped,
+                        isLocked = !leadOwned,
+                        trailingMeta = when {
+                            leadEquipped -> "Equipped"
+                            leadOtherOwner != null -> leadOtherOwner.name
+                            !leadOwned -> "Preview"
+                            else -> null
+                        },
+                        onClick = { onPreviewBanner(leadKey) },
+                    )
+                }
+                val rest = sceneKeys.drop(1)
+                rest.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        pair.forEach { key ->
+                            val norm = (CosmeticSanitizer.sanitizeCosmeticKey(key) ?: key).lowercase()
+                            val item = unlockedByNorm[norm]
+                            val owned = entitlements.hasAllCosmeticsAccess || norm in ownedBannerKeys
+                            val equipped = activeEquippedBannerKey == key
+                            val otherOwner = if (owned && !equipped) {
+                                profiles.firstOrNull { it.id != activeProfile.id && it.equippedPixelBannerKey() == key }
+                            } else null
+                            SceneLookbookTile(
+                                bannerKey = key,
+                                remoteArtUrl = item?.artUrl,
+                                isSelected = previewBannerKey == key,
+                                isLead = false,
+                                animate = previewBannerKey == key || equipped,
+                                usePreviewTeaser = !owned,
+                                isEquipped = equipped,
+                                isLocked = !owned,
+                                trailingMeta = when {
+                                    equipped -> "Active"
+                                    otherOwner != null -> otherOwner.name
+                                    !owned -> "Locked"
+                                    else -> null
+                                },
+                                onClick = { onPreviewBanner(key) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Interactive Fanned Companion Deck (4 animated 16f mascots — swipe/flick OR tap!)
+    val allAnimatedCompanions = remember(allCatalogAvatars, unlockedAvatars) {
+        val merged = (unlockedAvatars + allCatalogAvatars).distinctBy {
+            (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase()
+        }
+        merged.filter { PixelArtCatalog.isAnimatedAvatar(it.key) }
+    }
+    val allStaticPortraits = remember(allCatalogAvatars, unlockedAvatars) {
+        val merged = (unlockedAvatars + allCatalogAvatars).distinctBy {
+            (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase()
+        }
+        merged.filterNot { PixelArtCatalog.isAnimatedAvatar(it.key) }
+    }
+    val companionOwnedSet = if (entitlements.hasAllCosmeticsAccess) null else ownedAvatarKeys
+
+    if (allAnimatedCompanions.isNotEmpty()) {
+        var activeCompIdx by remember(allAnimatedCompanions) {
+            val match = allAnimatedCompanions.indexOfFirst { it.key == previewAvatarKey || it.key == activeProfile.avatarId }
+            mutableIntStateOf(if (match >= 0) match else if (allAnimatedCompanions.size > 1) 1 else 0)
+        }
+        Spacer(modifier = Modifier.height(22.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Companions",
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.2).sp,
+                    color = Color.White,
+                ),
+            )
+            Text(
+                text = shortAvatarLabel(
+                    allAnimatedCompanions.getOrElse(activeCompIdx) { allAnimatedCompanions.first() }.label,
+                ),
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontSize = 12.sp,
+                    color = EuthopiarColors.TextWhite54,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        CompanionFanDeck(
+            companions = allAnimatedCompanions,
+            activeIndex = activeCompIdx,
+            selectedKey = previewAvatarKey,
+            ownedKeys = companionOwnedSet,
+            equippedKey = activeProfile.avatarId,
+            usePreviewTeaser = false,
+            accentColor = ambientAccent,
+            reduceMotion = reduceMotion,
+            onActiveIndexChange = { activeCompIdx = it },
+            onSelect = { comp -> onPreviewAvatar(comp.key) },
+        )
+    }
+
+    // 4. Illustrated Portraits — clean 5-col grid (owned crisp, locked muted preview for Partial)
+    if (allStaticPortraits.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(20.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Portraits",
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    letterSpacing = (-0.2).sp,
+                    color = Color.White,
+                ),
+            )
+            val ownedPortraitsCount = if (entitlements.hasAllCosmeticsAccess) allStaticPortraits.size else {
+                allStaticPortraits.count { (CosmeticSanitizer.sanitizeCosmeticKey(it.key) ?: it.key).lowercase() in ownedAvatarKeys }
+            }
+            Text(
+                text = "$ownedPortraitsCount/${allStaticPortraits.size} owned",
+                style = AppGlassTypography.caption.tabularNumbers().copy(
+                    fontSize = 11.5.sp,
+                    color = EuthopiarColors.TextWhite54,
+                ),
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Playful asymmetric bubble cluster preview (featured portraits)
+        if (allStaticPortraits.size >= 4) {
+            val cluster = remember(allStaticPortraits) { allStaticPortraits.take(4) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(172.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                listOf(
+                    Triple(0, 92.dp, (-62).dp to (-28).dp),
+                    Triple(1, 74.dp, 54.dp to (-26).dp),
+                    Triple(2, 64.dp, (-58).dp to 42.dp),
+                    Triple(3, 98.dp, 38.dp to 28.dp),
+                ).forEach { (idx, sizeDp, pos) ->
+                    val item = cluster.getOrNull(idx) ?: return@forEach
+                    val norm = (CosmeticSanitizer.sanitizeCosmeticKey(item.key) ?: item.key).lowercase()
+                    val owned = entitlements.hasAllCosmeticsAccess || norm in ownedAvatarKeys
+                    val selected = previewAvatarKey == item.key
+                    Box(
+                        modifier = Modifier
+                            .offset(x = pos.first, y = pos.second)
+                            .size(sizeDp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF16161B))
+                            .border(
+                                width = if (selected) 2.5.dp else 1.5.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.80f),
+                                shape = CircleShape,
+                            )
+                            .pressable(scaleDown = 0.93f) { onPreviewAvatar(item.key) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        com.euthopiar.ui.profile.GiftedAvatarThumbnail(
+                            avatarKey = item.key,
+                            label = item.label,
+                            animate = false,
+                            usePreviewTeaser = !owned,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            allStaticPortraits.chunked(5).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    rowItems.forEach { item ->
+                        val normKey = (CosmeticSanitizer.sanitizeCosmeticKey(item.key) ?: item.key).lowercase()
+                        val isOwned = entitlements.hasAllCosmeticsAccess || normKey in ownedAvatarKeys
+                        val wornBy = if (isOwned) {
+                            profiles.firstOrNull { it.avatarId == item.key || it.avatarPresetId == item.key }
+                        } else null
+                        val isOnActive = wornBy?.id == activeProfile.id
+                        val isPreviewed = previewAvatarKey == item.key
+                        val scale by animateFloatAsState(
+                            targetValue = if (isPreviewed && !reduceMotion) 1.07f else 1f,
+                            animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringPress,
+                            label = "portScale_${item.key}",
+                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                }
+                                .pressable(
+                                    scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                    role = Role.Button,
+                                    onClickLabel = item.label,
+                                    onClick = { onPreviewAvatar(item.key) },
+                                ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = if (isOwned) 1f else 0.40f }
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (isPreviewed || isOnActive) 2.dp else 0.75.dp,
+                                            color = when {
+                                                isPreviewed -> primaryPillFill
+                                                isOnActive -> Color(0xFF34D399)
+                                                wornBy != null -> GoldAccent.copy(alpha = 0.60f)
+                                                else -> Color.White.copy(alpha = 0.14f)
+                                            },
+                                            shape = CircleShape,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    GiftedAvatarThumbnail(
+                                        avatarKey = item.key,
+                                        label = item.label,
+                                        artUrl = item.artUrl,
+                                        usePreviewTeaser = !isOwned,
+                                        contentDescription = item.label,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape),
+                                    )
+                                }
+                                if (isOnActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF34D399))
+                                            .border(1.dp, Color.Black, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Equipped",
+                                            tint = Color(0xFF062116),
+                                            modifier = Modifier.size(9.dp),
+                                        )
+                                    }
+                                } else if (!isOwned) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xCC0D0D12))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.22f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = "Locked",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(9.dp),
+                                        )
+                                    }
+                                } else if (wornBy != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF141418))
+                                            .border(0.75.dp, GoldAccent.copy(alpha = 0.6f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.SwapHoriz,
+                                            contentDescription = "On ${wornBy.name}",
+                                            tint = GoldAccent,
+                                            modifier = Modifier.size(9.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    repeat((5 - rowItems.size).coerceAtLeast(0)) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -1243,37 +1740,37 @@ private fun GiftBoxUnlockedWardrobeSection(
 
 @Composable
 private fun GiftBoxQuietUpgradeCard(
-    ambientHazeState: HazeState,
+    @Suppress("UNUSED_PARAMETER") ambientHazeState: HazeState,
+    ambientAccent: Color,
+    primaryPillFill: Color,
     onUpgradeClick: () -> Unit,
 ) {
-    val totalBundledAvatars = remember {
-        PixelArtCatalog.allBundledCosmeticDescriptors()[CosmeticSlot.AVATAR_PRESET].orEmpty().size
-    }
+    val slabShape = RoundedCornerShape(12.dp)
     Spacer(modifier = Modifier.height(Dimens.spacing20))
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ShapeCard)
-            .settingsGlass(shape = ShapeCard, hazeState = ambientHazeState)
-            .border(EuthopiarGlassTokens.HairlineWidth, GoldAccent.copy(alpha = 0.26f), ShapeCard)
+            .clip(slabShape)
+            .background(lerp(Color(0xFF1C1C1E), ambientAccent, 0.08f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.08f), slabShape)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Unlock the full vault",
+                text = "Unlock remaining items",
                 style = TextStyle(
                     fontFamily = AppFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
                     color = Color.White,
                 ),
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "All ${formatCountNoun(PixelArtCatalog.bundledBannerKeys.size, "scene", "scenes")}, ${formatCountNoun(totalBundledAvatars, "avatar", "avatars")}, ${com.euthopiar.data.icons.AppIconManager.premiumIcons.size} icons & future drops from \$5.",
-                style = AppGlassTypography.caption.tabularNumbers().copy(
-                    fontSize = 11.sp,
+                text = "Upgrade to Legend · Forever",
+                style = AppGlassTypography.caption.copy(
+                    fontSize = 11.5.sp,
                     color = EuthopiarColors.TextWhite54,
                 ),
             )
@@ -1283,14 +1780,13 @@ private fun GiftBoxQuietUpgradeCard(
             modifier = Modifier
                 .defaultMinSize(minHeight = 36.dp)
                 .clip(ShapeFull)
-                .background(Color.White.copy(alpha = 0.12f))
-                .border(EuthopiarGlassTokens.HairlineWidth, GoldAccent.copy(alpha = 0.42f), ShapeFull)
+                .background(primaryPillFill)
                 .pressable(
                     scaleDown = EuthopiarMotionTokens.PressScaleCompact,
                     role = Role.Button,
                     onClick = onUpgradeClick,
                 )
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -1299,7 +1795,7 @@ private fun GiftBoxQuietUpgradeCard(
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 12.sp,
-                    color = Color.White,
+                    color = Color(0xFF0A0A0D),
                 ),
                 maxLines = 1,
             )
@@ -1341,9 +1837,9 @@ private fun GiftBoxActivePassesSection(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(ShapeCard)
-                    .settingsGlass(shape = ShapeCard, hazeState = ambientHazeState)
-                    .border(EuthopiarGlassTokens.HairlineWidth, accent.copy(alpha = 0.30f), ShapeCard)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1C1C1E))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                     .padding(Dimens.spacing16),
             ) {
                 Row(
@@ -1459,8 +1955,9 @@ private fun GiftBoxSupporterUtilitiesCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ShapeCard)
-            .settingsGlass(shape = ShapeCard, hazeState = ambientHazeState)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1C1C1E))
+            .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .padding(Dimens.spacing16),
     ) {
         RedeemCodeExpanderBlock(
@@ -1612,8 +2109,9 @@ private fun GiftBoxNonSupporterAccountCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(ShapeCard)
-            .settingsGlass(shape = ShapeCard, hazeState = ambientHazeState)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1C1C1E))
+            .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .padding(Dimens.spacing16),
     ) {
         if (!isSignedIn) {
@@ -1858,8 +2356,6 @@ private fun BoxScope.GiftBoxStickyUnlockDock(
     reduceMotion: Boolean,
     screenBg: Color,
     ambientAccent: Color,
-    activeTierCta: String,
-    activeTierPrice: String,
     onSupportClick: () -> Unit,
 ) {
     AnimatedVisibility(
@@ -1878,16 +2374,18 @@ private fun BoxScope.GiftBoxStickyUnlockDock(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
                 ) { /* Block taps behind the dock */ }
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.28f to screenBg.copy(alpha = 0.88f),
-                        1.0f to screenBg.copy(alpha = 0.98f),
+                .background(screenBg)
+                .drawBehind {
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.08f),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, 0f),
+                        strokeWidth = 0.75.dp.toPx(),
                     )
-                )
+                }
                 .navigationBarsPadding()
                 .adaptiveHorizontalSafePadding(baseStart = 16.dp, baseEnd = 16.dp, includeRailClearance = false)
-                .padding(top = 14.dp, bottom = 10.dp),
+                .padding(top = 12.dp, bottom = 10.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1902,7 +2400,7 @@ private fun BoxScope.GiftBoxStickyUnlockDock(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = "$activeTierCta · $activeTierPrice · One Google account",
+                    text = "One-time or monthly · One Google account",
                     style = TextStyle(
                         fontFamily = AppFontFamily,
                         fontSize = 11.sp,
@@ -1921,8 +2419,18 @@ private fun BoxScope.GiftBoxStickyUnlockDock(
 private fun SupporterShowcaseHeroCard(
     activeProfileName: String,
     activeProfileAvatarId: String,
-    equippedBannerKey: String?,
-    unlockedBanners: List<UnlockedCosmeticItem>,
+    previewBannerKey: String?,
+    previewAvatarItem: UnlockedCosmeticItem?,
+    allAvatarsCatalog: List<UnlockedCosmeticItem>,
+    isBannerOwned: Boolean,
+    isAvatarOwned: Boolean,
+    isBannerOnActive: Boolean,
+    isAvatarOnActive: Boolean,
+    bannerOtherOwnerName: String?,
+    avatarOtherOwnerName: String?,
+    contextTabIndex: Int,
+    onContextTabChange: (Int) -> Unit,
+    unlockedBannersCount: Int,
     unlockedAvatarsCount: Int,
     unlockedAppIconsCount: Int,
     entitlements: EntitlementSnapshot,
@@ -1930,13 +2438,16 @@ private fun SupporterShowcaseHeroCard(
     isSignedIn: Boolean,
     isSyncing: Boolean,
     clockTampered: Boolean,
-    hazeState: HazeState,
+    ambientAccent: Color,
+    primaryPillFill: Color,
+    reduceMotion: Boolean,
+    scrollPxProvider: () -> Float,
     onRefreshClick: () -> Unit,
-    onEquipHeroBanner: (String) -> Unit,
+    onCycleScene: () -> Unit,
+    onStagePrimaryAction: () -> Unit,
 ) {
-    val heroBannerKey = equippedBannerKey ?: unlockedBanners.firstOrNull()?.key
-    val activeSceneTitle = remember(equippedBannerKey) {
-        equippedBannerKey?.let { PixelArtCatalog.resolveBanner(it).title }
+    val bannerMeta = remember(previewBannerKey) {
+        previewBannerKey?.let { PixelArtCatalog.resolveBanner(it) }
     }
     val statusTitle = remember(entitlements) {
         when {
@@ -1948,216 +2459,525 @@ private fun SupporterShowcaseHeroCard(
             else -> "Supporter Vault"
         }
     }
+    val stageShape = RoundedCornerShape(18.dp)
+    val needsUnlock = (previewBannerKey != null && !isBannerOwned) || (previewAvatarItem != null && !isAvatarOwned)
+    val needsMove = (bannerOtherOwnerName != null && !isBannerOnActive) || (avatarOtherOwnerName != null && !isAvatarOnActive)
+    val allPreviewedActive = (previewBannerKey == null || isBannerOnActive) && (previewAvatarItem == null || isAvatarOnActive)
+    val actionLabel = when {
+        needsUnlock -> "Unlock"
+        needsMove -> "Move here"
+        allPreviewedActive -> "Equipped"
+        else -> "Equip"
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ShapeCard)
-            .settingsGlass(shape = ShapeCard, hazeState = hazeState)
-            .border(EuthopiarGlassTokens.HairlineWidth, GoldAccent.copy(alpha = 0.34f), ShapeCard),
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Scroll-coupled GPU parallax live stage (zero recomposition per scroll pixel)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
-        ) {
-            if (heroBannerKey != null) {
-                PixelArtBannerBackdrop(
-                    bannerKey = heroBannerKey,
-                    animate = true,
-                    topScrimAlpha = 0.22f,
-                    bottomScrimAlpha = 0.78f,
-                    horizontalLeftScrimAlpha = 0.68f,
-                    showBottomAccentHairline = true,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(EuthopiarColors.SurfaceLow),
-                )
-            }
-
-            if (equippedBannerKey == null && heroBannerKey != null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                        .clip(ShapeFull)
-                        .background(Color.Black.copy(alpha = 0.56f))
-                        .border(EuthopiarGlassTokens.HairlineWidth, GoldAccent.copy(alpha = 0.45f), ShapeFull)
-                        .pressable(
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                            role = Role.Button,
-                            onClick = { onEquipHeroBanner(heroBannerKey) },
-                        )
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = "Equip on $activeProfileName",
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            color = GoldAccent,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                .graphicsLayer {
+                    if (!reduceMotion) {
+                        val sp = scrollPxProvider()
+                        translationY = (sp * 0.14f).coerceAtMost(28.dp.toPx())
+                        val sc = 1f - (sp / 920f).coerceIn(0f, 0.04f)
+                        scaleX = sc
+                        scaleY = sc
+                    }
                 }
-            }
+                .clip(stageShape)
+                .background(Color(0xFF0D0D10))
+                .border(0.75.dp, lerp(Color.White, ambientAccent, 0.22f).copy(alpha = 0.14f), stageShape)
+                .pressable(
+                    scaleDown = EuthopiarMotionTokens.PressScaleCard,
+                    role = Role.Button,
+                    onClickLabel = "Next scene",
+                    onClick = onCycleScene,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = contextTabIndex,
+                transitionSpec = {
+                    if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                    else fadeIn(tween(180, easing = Motion.EaseOutQuint)) togetherWith fadeOut(tween(120, easing = Motion.DrawerCurve))
+                },
+                contentAlignment = Alignment.Center,
+                label = "ownedContextStage",
+            ) { tab ->
+                when (tab) {
+                    0 -> Column(modifier = Modifier.fillMaxWidth()) {
+                        if (previewBannerKey != null) {
+                            Crossfade(
+                                targetState = previewBannerKey,
+                                animationSpec = if (reduceMotion) snap() else tween(220, easing = Motion.EaseOutQuint),
+                                label = "ownedHeroBanner",
+                            ) { sceneKey ->
+                                PixelBannerBitmapImage(
+                                    bundled = remember(sceneKey) { PixelArtCatalog.resolveBanner(sceneKey) },
+                                    animate = true,
+                                    usePreviewTeaser = !isBannerOwned,
+                                    contentDescription = bannerMeta?.title,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(180f / 40f),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF0D0D10))
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier.offset(y = if (previewBannerKey != null) (-20).dp else 0.dp),
+                            ) {
+                                if (previewAvatarItem != null) {
+                                    Crossfade(
+                                        targetState = previewAvatarItem.key,
+                                        animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
+                                        label = "ownedHeroAvatar",
+                                    ) { key ->
+                                        val av = allAvatarsCatalog.firstOrNull { it.key == key } ?: previewAvatarItem
+                                        GiftedAvatarThumbnail(
+                                            avatarKey = av.key,
+                                            label = av.label,
+                                            artUrl = av.artUrl,
+                                            usePreviewTeaser = !isAvatarOwned,
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF0D0D10))
+                                                .border(2.dp, primaryPillFill, CircleShape),
+                                        )
+                                    }
+                                } else {
+                                    AvatarWithThinRing(
+                                        avatarId = activeProfileAvatarId,
+                                        avatarSize = 50.dp,
+                                        ringGap = 2.dp,
+                                        ringBorderWidth = 1.5.dp,
+                                        ringColor = primaryPillFill.copy(alpha = 0.72f),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeProfileName,
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 16.sp,
+                                        letterSpacing = (-0.25).sp,
+                                        color = Color.White,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(bannerMeta?.title ?: "Select a scene")
+                                        if (previewAvatarItem != null) {
+                                            append(" · ")
+                                            append(shortAvatarLabel(previewAvatarItem.label))
+                                        }
+                                    },
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontSize = 12.sp,
+                                        color = EuthopiarColors.TextWhite72,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(ShapeFull)
+                                    .background(
+                                        when {
+                                            allPreviewedActive -> Color(0xFF34D399).copy(alpha = 0.14f)
+                                            needsUnlock -> ambientAccent.copy(alpha = 0.22f)
+                                            needsMove -> Color.White.copy(alpha = 0.12f)
+                                            else -> primaryPillFill
+                                        },
+                                    )
+                                    .then(
+                                        if (allPreviewedActive) Modifier
+                                        else Modifier.pressable(
+                                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                            role = Role.Button,
+                                            onClick = onStagePrimaryAction,
+                                        )
+                                    )
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = actionLabel,
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp,
+                                        color = when {
+                                            allPreviewedActive -> Color(0xFF34D399)
+                                            needsUnlock || needsMove -> Color.White
+                                            else -> Color(0xFF0A0A0D)
+                                        },
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
 
-            if (!isSignedIn) {
-                HeaderGlassActionButton(
-                    onClickLabel = "Sign in with Google",
-                    onClick = onRefreshClick,
-                    floatingOverArtwork = true,
-                    hazeState = null,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp),
-                ) { _ ->
-                    if (isSyncing) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.LockOpen,
-                            contentDescription = "Sign in",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp),
+                    1 -> Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(32.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                if (previewAvatarItem != null) {
+                                    GiftedAvatarThumbnail(
+                                        avatarKey = previewAvatarItem.key,
+                                        label = previewAvatarItem.label,
+                                        artUrl = previewAvatarItem.artUrl,
+                                        usePreviewTeaser = !isAvatarOwned,
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .border(2.dp, primaryPillFill, CircleShape),
+                                    )
+                                } else {
+                                    AvatarWithThinRing(
+                                        avatarId = activeProfileAvatarId,
+                                        avatarSize = 56.dp,
+                                        ringGap = 2.dp,
+                                        ringBorderWidth = 1.5.dp,
+                                        ringColor = primaryPillFill,
+                                    )
+                                }
+                                Text(
+                                    text = activeProfileName,
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = Color.White,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "G",
+                                        style = TextStyle(
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 17.sp,
+                                            color = EuthopiarColors.TextWhite42,
+                                        ),
+                                    )
+                                }
+                                Text(
+                                    text = "Guest",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontSize = 12.sp,
+                                        color = EuthopiarColors.TextWhite42,
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(ShapeFull)
+                                .border(0.6.dp, Color.White.copy(alpha = 0.18f), ShapeFull),
+                        ) {
+                            if (previewBannerKey != null) {
+                                PixelArtBannerBackdrop(
+                                    bannerKey = previewBannerKey,
+                                    requireEntitlementCheck = false,
+                                    animate = false,
+                                    usePreviewTeaser = !isBannerOwned,
+                                    topScrimAlpha = 0.25f,
+                                    bottomScrimAlpha = 0.62f,
+                                    horizontalLeftScrimAlpha = 0.78f,
+                                    showBottomAccentHairline = false,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "EUTHOPIAR",
+                                    style = TextStyle(
+                                        fontFamily = AppFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        letterSpacing = 1.1.sp,
+                                        color = Color.White,
+                                    ),
+                                )
+                                if (previewAvatarItem != null) {
+                                    GiftedAvatarThumbnail(
+                                        avatarKey = previewAvatarItem.key,
+                                        label = previewAvatarItem.label,
+                                        artUrl = previewAvatarItem.artUrl,
+                                        usePreviewTeaser = !isAvatarOwned,
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .border(1.dp, primaryPillFill, CircleShape),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Top bar on your home screen",
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontSize = 11.5.sp,
+                                color = EuthopiarColors.TextWhite42,
+                            ),
                         )
                     }
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AvatarWithThinRing(
-                    avatarId = activeProfileAvatarId,
-                    avatarSize = 50.dp,
-                    ringGap = 2.dp,
-                    ringBorderWidth = 1.dp,
-                    ringColor = GoldAccent.copy(alpha = 0.65f),
+        // Calm underline context switcher matching Zero-Unlock showcase
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
+        ) {
+            listOf("Profile", "Switcher", "Header").forEachIndexed { idx, label ->
+                val active = idx == contextTabIndex
+                val textColor by animateColorAsState(
+                    targetValue = if (active) Color.White else EuthopiarColors.TextWhite42,
+                    animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
+                    label = "ownedCtxInk_$idx",
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                val lineScale by animateFloatAsState(
+                    targetValue = if (active) 1f else 0f,
+                    animationSpec = if (reduceMotion) snap() else tween(200, easing = Motion.EaseOutQuint),
+                    label = "ownedCtxLine_$idx",
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .width(IntrinsicSize.Max)
+                        .pressable(
+                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            role = Role.Tab,
+                            onClick = { onContextTabChange(idx) },
+                        )
+                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                ) {
                     Text(
-                        text = activeProfileName,
+                        text = label,
                         style = TextStyle(
                             fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 17.sp,
-                            color = Color.White,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            color = textColor,
                         ),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = activeSceneTitle ?: "No scene equipped yet",
-                        style = AppGlassTypography.caption.copy(
-                            fontSize = 12.sp,
-                            color = EuthopiarColors.TextWhite72,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.5.dp)
+                            .graphicsLayer {
+                                scaleX = lineScale
+                                alpha = lineScale
+                                transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            }
+                            .clip(ShapeFull)
+                            .background(primaryPillFill),
                     )
                 }
             }
         }
 
+        // Calm Collection Status Strip (ambient-washed, zero heavy border glow)
+        val totalScenes = PixelArtCatalog.bundledBannerKeys.size.coerceAtLeast(1)
+        val totalAvatars = remember {
+            PixelArtCatalog.allBundledCosmeticDescriptors()[CosmeticSlot.AVATAR_PRESET].orEmpty().size.coerceAtLeast(1)
+        }
+        val totalIcons = com.euthopiar.data.icons.AppIconManager.premiumIcons.size.coerceAtLeast(1)
+        val slabShape = RoundedCornerShape(12.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(Dimens.spacing16),
+                .clip(slabShape)
+                .background(lerp(Color(0xFF1C1C1E), ambientAccent, 0.08f))
+                .border(0.75.dp, Color.White.copy(alpha = 0.07f), slabShape)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = statusTitle,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                        color = if (entitlements.hasAllCosmeticsAccess) primaryPillFill else Color.White,
+                    ),
+                )
+                if (!isSignedIn) {
+                    Text(
+                        text = if (isSyncing) "Signing in..." else "Sign in",
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = primaryPillFill,
+                        ),
+                        modifier = Modifier
+                            .pressable(
+                                scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                role = Role.Button,
+                                onClick = onRefreshClick,
+                            )
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                } else if (entitlements.hasAllCosmeticsAccess) {
+                    Text(
+                        text = "All unlocked",
+                        style = AppGlassTypography.caption.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF34D399),
+                        ),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = statusTitle,
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    color = Color.White,
-                ),
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = buildString {
-                    append(formatCountNoun(unlockedBanners.size, "scene", "scenes"))
-                    append(" · ")
-                    append(formatCountNoun(unlockedAvatarsCount, "avatar", "avatars"))
-                    if (unlockedAppIconsCount > 0) {
-                        append(" · ")
-                        append(formatCountNoun(unlockedAppIconsCount, "icon", "icons"))
-                    }
-                    append(" unlocked")
-                },
+                text = "$unlockedBannersCount/$totalScenes scenes · $unlockedAvatarsCount/$totalAvatars avatars · $unlockedAppIconsCount/$totalIcons icons",
                 style = AppGlassTypography.caption.tabularNumbers().copy(
                     fontSize = 12.sp,
-                    color = GoldAccent.copy(alpha = 0.90f),
+                    color = EuthopiarColors.TextWhite72,
                 ),
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            if (!entitlements.hasAllCosmeticsAccess) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        unlockedBannersCount.toFloat() / totalScenes,
+                        unlockedAvatarsCount.toFloat() / totalAvatars,
+                        unlockedAppIconsCount.toFloat() / totalIcons,
+                    ).forEachIndexed { i, rawFrac ->
+                        val frac by animateFloatAsState(
+                            targetValue = rawFrac.coerceIn(0f, 1f),
+                            animationSpec = if (reduceMotion) snap() else tween(420, delayMillis = i * 40, easing = Motion.EaseOutQuint),
+                            label = "colProg_$i",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(3.dp)
+                                .clip(ShapeFull)
+                                .background(Color.White.copy(alpha = 0.12f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .height(3.dp)
+                                    .clip(ShapeFull)
+                                    .background(primaryPillFill),
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = when {
-                    clockTampered -> "Device clock out of sync — tap Refresh to verify"
-                    isSignedIn -> userEmail ?: "Signed in with Google"
+                    clockTampered -> "Device clock out of sync — tap Refresh above"
+                    isSignedIn -> userEmail ?: "Synced with Google"
                     else -> "Sign in with Google to keep gifts synced"
                 },
                 style = AppGlassTypography.caption.copy(
                     fontSize = 11.sp,
-                    color = if (clockTampered) EuthopiarColors.Warning else EuthopiarColors.TextWhite54,
+                    color = if (clockTampered) EuthopiarColors.Warning else EuthopiarColors.TextWhite42,
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-
             if (entitlements.unlockedBadges.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     entitlements.unlockedBadges.forEach { badge ->
-                        Row(
+                        Text(
+                            text = badge.label.ifBlank { badge.key },
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                color = lerp(Color.White, ambientAccent, 0.25f),
+                            ),
                             modifier = Modifier
                                 .clip(ShapeFull)
-                                .background(GoldAccent.copy(alpha = 0.14f))
-                                .border(
-                                    EuthopiarGlassTokens.HairlineWidth,
-                                    GoldAccent.copy(alpha = 0.42f),
-                                    ShapeFull,
-                                )
+                                .background(ambientAccent.copy(alpha = 0.14f))
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = GoldAccent,
-                                modifier = Modifier.size(12.dp),
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = badge.label.ifBlank { badge.key },
-                                style = TextStyle(
-                                    fontFamily = AppFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
-                                    color = Color.White,
-                                ),
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -2325,19 +3145,23 @@ private fun BmacReceiptClaimDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         IsolateSeparateWindowOverlayLocals {
-            ApplyWindowBlurEffect(dismissing = isClaiming)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scrimTint.copy(alpha = scrimAlpha))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                    .padding(Dimens.spacing20),
-                contentAlignment = Alignment.Center,
-            ) {
+            ApplyWindowBlurEffect(
+                blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+                dismissing = false,
+            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+                    onClick = onDismiss,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(Dimens.spacing20),
+                    contentAlignment = Alignment.Center,
+                ) {
                 Column(
                     modifier = Modifier
                         .widthIn(max = 460.dp)
@@ -2369,16 +3193,7 @@ private fun BmacReceiptClaimDialog(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "SUPPORTER PERKS",
-                            style = AppGlassTypography.caption.copy(
-                                color = GoldAccent,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
-                                letterSpacing = 0.6.sp,
-                            ),
-                        )
-                        Text(
-                            text = "Link Supporter Receipt",
+                            text = "Link supporter receipt",
                             style = AppGlassTypography.sheetTitle.copy(fontSize = 18.sp),
                         )
                     }
@@ -2502,6 +3317,7 @@ private fun BmacReceiptClaimDialog(
                     }
                 }
             }
+        }
         }
         }
     }

@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -73,6 +74,8 @@ import androidx.compose.material.icons.outlined.Replay30
 import androidx.compose.material.icons.outlined.Replay5
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.StayCurrentLandscape
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1658,6 +1661,8 @@ fun PlayerBottomControls(
     onSelectVideoDecoderMode: ((VideoDecoderMode) -> Unit)? = null,
     onSelectSpeed: ((Float) -> Unit)? = null,
     onLockScreen: (() -> Unit)? = null,
+    isPortraitMode: Boolean = false,
+    onToggleOrientation: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onNextEpisode: () -> Unit,
     subtitlesActive: Boolean = false,
@@ -1690,8 +1695,8 @@ fun PlayerBottomControls(
             val slidePx = with(density) { PlayerTokens.ControlsSlideOffset.roundToPx() }
             slideOutVertically(
                 targetOffsetY = { slidePx },
-                animationSpec = tween(PlayerTokens.ControlsHideDuration, easing = PlayerTokens.EaseIn)
-            ) + fadeOut(tween(PlayerTokens.ControlsHideDuration, easing = PlayerTokens.EaseIn))
+                animationSpec = tween(PlayerTokens.ControlsHideDuration, easing = PlayerTokens.EaseOut)
+            ) + fadeOut(tween(PlayerTokens.ControlsHideDuration, easing = PlayerTokens.EaseOut))
         }
     }
 
@@ -1825,7 +1830,12 @@ fun PlayerBottomControls(
                     exit = fadeOut(tween(if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else 120))
                 ) {
                 Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+                ) {
+                Row(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = Dimens.spacing4),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2203,6 +2213,65 @@ fun PlayerBottomControls(
                             }
                         }
                     }
+
+                }
+
+                    // Pinned Manual Screen Rotation Toggle (#59): kept OUTSIDE horizontalScroll so it never scrolls off-screen in portrait
+                    if (onToggleOrientation != null) {
+                        val rotatePressState = rememberLiquidPressState()
+                        val rotatePressProgress = animateLiquidPressProgress(rotatePressState.isPressed)
+                        val rotateDesc = stringResource(
+                            if (isPortraitMode) R.string.player_rotate_to_landscape_desc
+                            else R.string.player_rotate_to_portrait_desc
+                        )
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
+                                .playerPressable(
+                                    pressState = rotatePressState,
+                                    liquidSwellScale = EuthopiarMotionTokens.LiquidButtonSwellScalePill,
+                                    role = Role.Button,
+                                    onClickLabel = rotateDesc,
+                                    onClick = onToggleOrientation
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 36.dp, height = 30.dp)
+                                    .videoOverlayGlass(
+                                        shape = PlayerTokens.RadiusPill,
+                                        pressState = rotatePressState,
+                                        pressProgress = rotatePressProgress
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AnimatedContent(
+                                    targetState = isPortraitMode,
+                                    transitionSpec = {
+                                        if (reduceMotion) {
+                                            fadeIn(snap()) togetherWith fadeOut(snap())
+                                        } else {
+                                            (fadeIn(tween(140, easing = PlayerTokens.EaseOut)) +
+                                                scaleIn(initialScale = 0.92f, animationSpec = tween(140, easing = PlayerTokens.EaseOut)))
+                                                .togetherWith(
+                                                    fadeOut(tween(100, easing = PlayerTokens.EaseOut)) +
+                                                        scaleOut(targetScale = 0.92f, animationSpec = tween(100, easing = PlayerTokens.EaseOut))
+                                                )
+                                        }
+                                    },
+                                    label = "playerOrientationIcon"
+                                ) { portrait ->
+                                    Icon(
+                                        imageVector = if (portrait) Icons.Outlined.StayCurrentLandscape else Icons.Outlined.StayCurrentPortrait,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(Dimens.iconS)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 }
             }
@@ -2417,6 +2486,7 @@ fun PinchAspectBadge(
 
             dismissJob = launch {
                 delay(holdDuration)
+                var completedNormally = false
                 try {
                     if (reduceMotion) {
                         badgeAlpha.animateTo(0.0f, tween(PlayerTokens.ReduceMotionFadeOutMs))
@@ -2425,8 +2495,8 @@ fun PinchAspectBadge(
                             badgeScale.animateTo(
                                 targetValue = 0.92f,
                                 animationSpec = tween(
-                                    durationMillis = 180,
-                                    easing = PlayerTokens.EaseIn
+                                    durationMillis = 160,
+                                    easing = PlayerTokens.EaseOut
                                 )
                             )
                         }
@@ -2434,24 +2504,28 @@ fun PinchAspectBadge(
                             badgeOffsetY.animateTo(
                                 targetValue = -6f,
                                 animationSpec = tween(
-                                    durationMillis = 180,
-                                    easing = PlayerTokens.EaseIn
+                                    durationMillis = 160,
+                                    easing = PlayerTokens.EaseOut
                                 )
                             )
                         }
                         badgeAlpha.animateTo(
                             targetValue = 0.0f,
                             animationSpec = tween(
-                                durationMillis = 180,
-                                easing = PlayerTokens.EaseIn
+                                durationMillis = 160,
+                                easing = PlayerTokens.EaseOut
                             )
                         )
                     }
+                    completedNormally = true
                 } finally {
-                    withContext(NonCancellable) {
-                        badgeAlpha.snapTo(0.0f)
-                        currentDisplayLabel = null
-                        onDismissed()
+                    // Only clear toast when this timer finished naturally; if superseded by a new label, leave the new toast intact.
+                    if (completedNormally) {
+                        withContext(NonCancellable) {
+                            badgeAlpha.snapTo(0.0f)
+                            currentDisplayLabel = null
+                            onDismissed()
+                        }
                     }
                 }
             }
@@ -2462,8 +2536,8 @@ fun PinchAspectBadge(
                     badgeAlpha.animateTo(
                         targetValue = 0.0f,
                         animationSpec = tween(
-                            durationMillis = if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else 160,
-                            easing = PlayerTokens.EaseIn
+                            durationMillis = if (reduceMotion) PlayerTokens.ReduceMotionFadeOutMs else 140,
+                            easing = PlayerTokens.EaseOut
                         )
                     )
                 } finally {
@@ -2506,7 +2580,15 @@ fun PinchAspectBadge(
         val raw = currentDisplayLabel?.trim() ?: ""
         val rawUpper = raw.uppercase()
 
+        val isPortraitBadge = rawUpper.contains("PORTRAIT")
+        val isLandscapeBadge = rawUpper.contains("LANDSCAPE")
         val (badgeIconRes, formattedLabel) = when {
+            isPortraitBadge -> {
+                null to stringResource(R.string.player_orientation_portrait_badge)
+            }
+            isLandscapeBadge -> {
+                null to stringResource(R.string.player_orientation_landscape_badge)
+            }
             rawUpper.contains("FIT") -> {
                 R.drawable.ic_player_aspect to stringResource(R.string.player_aspect_fit_badge)
             }
@@ -2572,8 +2654,8 @@ fun PinchAspectBadge(
                             (fadeIn(animationSpec = tween(140, easing = FastOutSlowInEasing)) +
                                 scaleIn(initialScale = 0.94f, animationSpec = tween(140, easing = FastOutSlowInEasing)))
                                 .togetherWith(
-                                    fadeOut(animationSpec = tween(100, easing = LinearEasing)) +
-                                        scaleOut(targetScale = 0.94f, animationSpec = tween(100, easing = LinearEasing))
+                                    fadeOut(animationSpec = tween(100, easing = PlayerTokens.EaseOut)) +
+                                        scaleOut(targetScale = 0.94f, animationSpec = tween(100, easing = PlayerTokens.EaseOut))
                                 )
                         }
                     },
@@ -2583,12 +2665,21 @@ fun PinchAspectBadge(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
                     ) {
-                        Icon(
-                            painter = painterResource(id = badgeIconRes),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(Dimens.iconS)
-                        )
+                        if (isPortraitBadge || isLandscapeBadge || badgeIconRes == null) {
+                            Icon(
+                                imageVector = if (isPortraitBadge) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(Dimens.iconS)
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(id = badgeIconRes),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(Dimens.iconS)
+                            )
+                        }
                         Text(
                             text = textLabel,
                             style = PlayerTokens.AspectPillText.copy(

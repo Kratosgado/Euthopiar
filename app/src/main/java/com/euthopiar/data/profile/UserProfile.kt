@@ -176,6 +176,24 @@ class ProfileManager private constructor(context: Context) {
         return prefs.getStringSet(KEY_DELETED_PROFILE_IDS, emptySet())?.toSet() ?: emptySet()
     }
 
+    fun getPendingDirtyProfileIds(): Set<String> {
+        return prefs.getStringSet(KEY_DIRTY_PROFILE_IDS, emptySet())?.toSet() ?: emptySet()
+    }
+
+    fun markProfilesDirty(ids: Set<String>) {
+        val clean = ids.filter { it.isNotBlank() }.toSet()
+        if (clean.isEmpty()) return
+        val updated = getPendingDirtyProfileIds() + clean
+        prefs.edit().putStringSet(KEY_DIRTY_PROFILE_IDS, updated).apply()
+    }
+
+    fun clearPendingDirtyProfileIds(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val current = getPendingDirtyProfileIds()
+        if (current.none { it in ids }) return
+        prefs.edit().putStringSet(KEY_DIRTY_PROFILE_IDS, current - ids).apply()
+    }
+
     fun clearPendingDeletedProfileIds(ids: Set<String>) {
         if (ids.isEmpty()) return
         val updated = getPendingDeletedProfileIds() - ids
@@ -366,7 +384,11 @@ class ProfileManager private constructor(context: Context) {
                 prof.avatarPresetId
             }
             val banner = prof.equippedCosmetics["pixel_banner"]
-            val cleanCosmetics = if (!banner.isNullOrBlank() && banner !in unlockedBannerKeys) {
+            val cleanCosmetics = if (
+                !banner.isNullOrBlank() &&
+                banner != com.euthopiar.core.gifts.EntitlementSnapshot.FREE_STARTER_BANNER_KEY &&
+                banner !in unlockedBannerKeys
+            ) {
                 changed = true
                 prof.equippedCosmetics - "pixel_banner"
             } else {
@@ -383,7 +405,12 @@ class ProfileManager private constructor(context: Context) {
             }
         }
         if (!changed) return false
+        val dirtyIds = current.zip(cleaned)
+            .filter { (before, after) -> before != after }
+            .map { (_, after) -> after.id }
+            .toSet()
         saveProfiles(cleaned)
+        markProfilesDirty(dirtyIds)
         cleaned.firstOrNull { it.id == _activeProfileId.value }?.let { _activeProfile.value = it }
         notifyProfileSync()
         return true
@@ -462,7 +489,13 @@ class ProfileManager private constructor(context: Context) {
         newList[index] = finalProfile
         val exclusiveList = enforceCosmeticExclusivity(newList, winnerProfileId = finalProfile.id)
         val winnerUpdated = exclusiveList.firstOrNull { it.id == finalProfile.id } ?: finalProfile
+        val prevById = currentList.associateBy { it.id }
+        val dirtyIds = exclusiveList
+            .filter { prevById[it.id] != it }
+            .map { it.id }
+            .toSet()
         saveProfiles(exclusiveList)
+        markProfilesDirty(dirtyIds)
         removePendingDeletedProfileId(winnerUpdated.id)
         exclusiveList.firstOrNull { it.id == _activeProfile.value.id }?.let { activeUpdated ->
             _activeProfile.value = activeUpdated
@@ -498,8 +531,14 @@ class ProfileManager private constructor(context: Context) {
             isKids = isKids || type == ProfileType.KIDS,
             equippedCosmetics = equippedCosmetics
         )
+        val prevById = _profiles.value.associateBy { it.id }
         val updated = enforceCosmeticExclusivity(_profiles.value + newProfile, winnerProfileId = newProfile.id)
+        val dirtyIds = updated
+            .filter { prevById[it.id] != it }
+            .map { it.id }
+            .toSet() + newProfile.id
         saveProfiles(updated)
+        markProfilesDirty(dirtyIds)
         updated.firstOrNull { it.id == _activeProfileId.value }?.let { activeUpdated ->
             _activeProfile.value = activeUpdated
         }
@@ -522,8 +561,14 @@ class ProfileManager private constructor(context: Context) {
         if (previousId != finalProfile.id) {
             _unlockedProfileIds.value = _unlockedProfileIds.value - previousId
         }
+        val prevById = _profiles.value.associateBy { it.id }
         val updated = enforceCosmeticExclusivity(_profiles.value + finalProfile, winnerProfileId = finalProfile.id)
+        val dirtyIds = updated
+            .filter { prevById[it.id] != it }
+            .map { it.id }
+            .toSet() + finalProfile.id
         saveProfiles(updated)
+        markProfilesDirty(dirtyIds)
         removePendingDeletedProfileId(finalProfile.id)
         val activeAfter = updated.firstOrNull { it.id == finalProfile.id } ?: finalProfile
         _activeProfileId.value = activeAfter.id
@@ -590,7 +635,14 @@ class ProfileManager private constructor(context: Context) {
                 }
                 updated
             }
-        saveProfiles(listOf(mainProfile) + additionalProfiles)
+        val prevById = _profiles.value.associateBy { it.id }
+        val newList = listOf(mainProfile) + additionalProfiles
+        val dirtyIds = newList
+            .filter { prevById[it.id] != it }
+            .map { it.id }
+            .toSet() + mainProfile.id
+        saveProfiles(newList)
+        markProfilesDirty(dirtyIds)
         _activeProfileId.value = mainProfile.id
         _activeProfile.value = mainProfile
         prefs.edit().putString(KEY_ACTIVE_ID, mainProfile.id).apply()
@@ -602,11 +654,13 @@ class ProfileManager private constructor(context: Context) {
      */
     fun mergeRemoteProfiles(
         remoteProfiles: List<com.euthopiar.core.sync.supabase.CloudUserProfile>,
-        allowRemotePinClear: Boolean = false
+        allowRemotePinClear: Boolean = false,
+        skipRemoteOverwriteIds: Set<String> = emptySet()
     ) {
         if (remoteProfiles.isEmpty()) return
         val currentMap = _profiles.value.associateBy { it.id }.toMutableMap()
         val pendingDeleted = getPendingDeletedProfileIds()
+        val protectedIds = pendingDeleted + skipRemoteOverwriteIds
         val previouslySynced = getSyncedProfileIds()
         val remoteIds = mutableSetOf<String>()
         val remoteActiveIds = mutableSetOf<String>()
@@ -614,6 +668,10 @@ class ProfileManager private constructor(context: Context) {
         for (remote in remoteProfiles) {
             val normId = if (remote.profileId == "primary_profile") "default_user" else remote.profileId
             remoteIds.add(normId)
+            // Preserve unsynced local profile edits & deletions instead of clobbering with stale server rows.
+            if (normId in skipRemoteOverwriteIds) {
+                continue
+            }
             if (remote.isDeleted) {
                 if (normId != "default_user") {
                     currentMap.remove(normId)
@@ -656,11 +714,11 @@ class ProfileManager private constructor(context: Context) {
         }
         // Fallback reconciliation if server filtered out deleted profiles instead of returning tombstones
         for (syncedId in previouslySynced) {
-            if (syncedId != "default_user" && syncedId !in remoteIds) {
+            if (syncedId != "default_user" && syncedId !in remoteIds && syncedId !in protectedIds) {
                 currentMap.remove(syncedId)
             }
         }
-        markProfilesSynced(remoteActiveIds)
+        markProfilesSynced(remoteActiveIds - skipRemoteOverwriteIds)
 
         val finalList = enforceCosmeticExclusivity(currentMap.values.toList().ifEmpty { defaultProfiles() })
         saveProfiles(finalList)
@@ -683,6 +741,7 @@ class ProfileManager private constructor(context: Context) {
             prof.copy(avatarId = normAvatar, avatarPresetId = normAvatar)
         }
         saveProfiles(normalized)
+        markProfilesDirty(normalized.map { it.id }.toSet())
         val targetActive = if (activeId != null && normalized.any { it.id == activeId }) {
             activeId
         } else {
@@ -722,6 +781,7 @@ class ProfileManager private constructor(context: Context) {
         private const val KEY_PROFILES = "profiles_list"
         private const val KEY_ACTIVE_ID = "active_profile_id"
         private const val KEY_DELETED_PROFILE_IDS = "deleted_profile_ids"
+        private const val KEY_DIRTY_PROFILE_IDS = "dirty_profile_ids"
         private const val KEY_SYNCED_PROFILE_IDS = "synced_profile_ids"
 
         @Volatile

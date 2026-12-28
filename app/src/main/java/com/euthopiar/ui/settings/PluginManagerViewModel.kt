@@ -14,13 +14,18 @@ import com.euthopiar.core.model.PluginManifest
 import com.euthopiar.core.registry.PluginRegistry
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.data.sync.supabase.SupabaseSyncManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 class PluginManagerViewModel(
     application: Application,
@@ -88,8 +93,33 @@ class PluginManagerViewModel(
     private val _pluginHealthMap = MutableStateFlow<Map<String, PluginHealth>>(emptyMap())
     val pluginHealthMap: StateFlow<Map<String, PluginHealth>> = _pluginHealthMap.asStateFlow()
 
+    data class BulkInstallProgress(
+        val completed: Int,
+        val total: Int,
+        val repoUrl: String
+    )
+
+    private val _bulkInstallProgress = MutableStateFlow<BulkInstallProgress?>(null)
+    val bulkInstallProgress: StateFlow<BulkInstallProgress?> = _bulkInstallProgress.asStateFlow()
+
+    private var activeOperationJob: Job? = null
+    private var activeBulkInstallJob: Job? = null
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    fun cancelActiveOperation() {
+        activeOperationJob?.cancel()
+        activeOperationJob = null
+        _isRefreshing.value = false
+    }
+
+    fun cancelBulkInstall() {
+        activeBulkInstallJob?.cancel()
+        activeBulkInstallJob = null
+        _bulkInstallProgress.value = null
+        _isRefreshing.value = false
+    }
 
     val p2pStreamsEnabled: StateFlow<Boolean> = preferencesRepository.p2pStreamsEnabled
         .stateIn(
@@ -107,6 +137,16 @@ class PluginManagerViewModel(
     ) { enabled, provider, rdKey, adKey, tbKey ->
         enabled && provider != "NONE" && (rdKey.isNotBlank() || adKey.isNotBlank() || tbKey.isNotBlank())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val debridStreamsFirst: StateFlow<Boolean> = preferencesRepository.debridStreamsFirst
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun setDebridStreamsFirst(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDebridStreamsFirst(enabled)
+            com.euthopiar.core.streams.StreamsRepository.clear()
+        }
+    }
 
     fun setP2pStreamsEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -198,7 +238,8 @@ class PluginManagerViewModel(
     val refreshingAddonUrls: StateFlow<Set<String>> = _refreshingAddonUrls.asStateFlow()
 
     fun syncCommunityRepository(onResult: (Boolean, String?) -> Unit) {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        val job = viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 val officialUrl = PluginRepositoryService.OFFICIAL_REPO_URL
@@ -219,6 +260,8 @@ class PluginManagerViewModel(
                 withContext(Dispatchers.Main) {
                     onResult(true, "Synced $total $scraperWord across ${urls.size} $repoWord")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     onResult(false, e.message ?: "Failed to sync repositories")
@@ -227,6 +270,8 @@ class PluginManagerViewModel(
                 _isRefreshing.value = false
             }
         }
+        activeOperationJob = job
+        job.invokeOnCompletion { if (activeOperationJob === job) activeOperationJob = null }
     }
 
     fun fetchTestEupsRepository(onResult: (Boolean, String?) -> Unit) = syncCommunityRepository(onResult)
@@ -353,7 +398,8 @@ class PluginManagerViewModel(
     }
 
     fun addRepository(url: String, onResult: (Boolean, String?) -> Unit) {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        val job = viewModelScope.launch {
             val trimmed = url.trim()
             if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
                 withContext(Dispatchers.Main) {
@@ -362,6 +408,7 @@ class PluginManagerViewModel(
                 return@launch
             }
 
+            _isRefreshing.value = true
             try {
                 val count = pluginService.installAllFromRepo(trimmed)
                 if (count >= 0) {
@@ -369,41 +416,108 @@ class PluginManagerViewModel(
                     preferencesRepository.removePendingDeletedAddonUrl(trimmed)
                     loadPlugins()
                     SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
+                    val scraperWord = if (count == 1) "scraper" else "scrapers"
                     withContext(Dispatchers.Main) {
-                        onResult(true, "Installed $count plugins from repository")
+                        onResult(true, "Installed $count $scraperWord from repository")
                     }
                 } else {
                     withContext(Dispatchers.Main) {
                         onResult(false, "Failed to load repository")
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.w("PluginManagerViewModel", "Failed to load repository: $trimmed", e)
                 withContext(Dispatchers.Main) {
                     onResult(false, "Failed to load repository")
                 }
+            } finally {
+                _isRefreshing.value = false
             }
         }
+        activeOperationJob = job
+        job.invokeOnCompletion { if (activeOperationJob === job) activeOperationJob = null }
     }
 
     fun installAllInRepo(repoUrl: String, onResult: (Int) -> Unit) {
-        viewModelScope.launch {
+        activeBulkInstallJob?.cancel()
+        val job = viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                val count = pluginService.installAllFromRepo(repoUrl)
-                loadPlugins()
-                withContext(Dispatchers.Main) {
-                    onResult(count)
+                val candidatePlugins = (
+                    _providerRepos.value.find { it.url == repoUrl }?.plugins
+                        ?: pluginService.fetchRepository(repoUrl).plugins
+                ).filterNot { it.isAdultPlugin }.distinctBy { it.id }
+
+                if (candidatePlugins.isEmpty()) {
+                    val fallbackCount = pluginService.installAllFromRepo(repoUrl)
+                    if (fallbackCount >= 0) {
+                        preferencesRepository.addRepositoryUrl(repoUrl)
+                        preferencesRepository.removePendingDeletedAddonUrl(repoUrl)
+                        loadPlugins()
+                        SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
+                    }
+                    withContext(Dispatchers.Main) {
+                        onResult(fallbackCount)
+                    }
+                    return@launch
                 }
+
+                val total = candidatePlugins.size
+                val completedCounter = AtomicInteger(0)
+                val installedCounter = AtomicInteger(0)
+                val semaphore = Semaphore(4)
+                _bulkInstallProgress.value = BulkInstallProgress(0, total, repoUrl)
+
+                coroutineScope {
+                    candidatePlugins.map { manifest ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                _installingPluginIds.update { it + manifest.id }
+                                try {
+                                    val ok = pluginService.downloadAndInstallPlugin(manifest)
+                                    if (ok) {
+                                        installedCounter.incrementAndGet()
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    android.util.Log.w("PluginManagerViewModel", "Failed to install ${manifest.id} from $repoUrl", e)
+                                } finally {
+                                    _installingPluginIds.update { it - manifest.id }
+                                    val done = completedCounter.incrementAndGet()
+                                    _bulkInstallProgress.value = BulkInstallProgress(done, total, repoUrl)
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+
+                val installed = installedCounter.get()
+                if (installed > 0) {
+                    preferencesRepository.addRepositoryUrl(repoUrl)
+                    preferencesRepository.removePendingDeletedAddonUrl(repoUrl)
+                    loadPlugins()
+                    SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
+                }
+                withContext(Dispatchers.Main) {
+                    onResult(if (installed > 0) installed else -1)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("PluginManagerViewModel", "Failed to install all plugins from repo: $repoUrl", e)
                 withContext(Dispatchers.Main) {
                     onResult(-1)
                 }
             } finally {
+                _bulkInstallProgress.value = null
                 _isRefreshing.value = false
             }
         }
+        activeBulkInstallJob = job
+        job.invokeOnCompletion { if (activeBulkInstallJob === job) activeBulkInstallJob = null }
     }
 
     fun removeRepository(url: String) {
@@ -416,40 +530,50 @@ class PluginManagerViewModel(
     }
 
     fun installAddon(url: String, onResult: (Boolean, String?) -> Unit) {
-        viewModelScope.launch {
-            val cleanUrl = url.trim()
-            if (com.euthopiar.core.streams.StreamBadgeEngine.looksLikeBadgePackUrl(cleanUrl)) {
-                val badgeRes = com.euthopiar.data.badges.StreamBadgeManager.getInstance(getApplication()).addOrUpdatePack(cleanUrl)
-                withContext(Dispatchers.Main) {
-                    if (badgeRes.isSuccess) {
-                        onResult(true, badgeRes.getOrNull())
-                    } else {
-                        onResult(false, badgeRes.exceptionOrNull()?.message ?: "Could not install stream badge pack.")
+        activeOperationJob?.cancel()
+        val job = viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                val cleanUrl = url.trim()
+                if (com.euthopiar.core.streams.StreamBadgeEngine.looksLikeBadgePackUrl(cleanUrl)) {
+                    val badgeRes = com.euthopiar.data.badges.StreamBadgeManager.getInstance(getApplication()).addOrUpdatePack(cleanUrl)
+                    withContext(Dispatchers.Main) {
+                        if (badgeRes.isSuccess) {
+                            onResult(true, badgeRes.getOrNull())
+                        } else {
+                            onResult(false, badgeRes.exceptionOrNull()?.message ?: "Could not install stream badge pack.")
+                        }
                     }
-                }
-                return@launch
-            }
-            val res = addonRepository.installAddon(cleanUrl)
-            if (res.isSuccess) {
-                preferencesRepository.removePendingDeletedAddonUrl(cleanUrl)
-                SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
-            } else if (!cleanUrl.contains("manifest.json", ignoreCase = true) &&
-                (cleanUrl.endsWith(".json", ignoreCase = true) || cleanUrl.contains("github.com/", ignoreCase = true))
-            ) {
-                val badgeRes = com.euthopiar.data.badges.StreamBadgeManager.getInstance(getApplication()).addOrUpdatePack(cleanUrl)
-                if (badgeRes.isSuccess) {
-                    withContext(Dispatchers.Main) { onResult(true, badgeRes.getOrNull()) }
                     return@launch
                 }
-            }
-            withContext(Dispatchers.Main) {
+                val res = addonRepository.installAddon(cleanUrl)
                 if (res.isSuccess) {
-                    onResult(true, res.getOrNull()?.manifest?.name)
-                } else {
-                    onResult(false, "Could not install addon. Check the URL and try again.")
+                    preferencesRepository.removePendingDeletedAddonUrl(cleanUrl)
+                    SupabaseSyncManager.getInstance(getApplication()).scheduleSync()
+                } else if (!cleanUrl.contains("manifest.json", ignoreCase = true) &&
+                    (cleanUrl.endsWith(".json", ignoreCase = true) || cleanUrl.contains("github.com/", ignoreCase = true))
+                ) {
+                    val badgeRes = com.euthopiar.data.badges.StreamBadgeManager.getInstance(getApplication()).addOrUpdatePack(cleanUrl)
+                    if (badgeRes.isSuccess) {
+                        withContext(Dispatchers.Main) { onResult(true, badgeRes.getOrNull()) }
+                        return@launch
+                    }
                 }
+                withContext(Dispatchers.Main) {
+                    if (res.isSuccess) {
+                        onResult(true, res.getOrNull()?.manifest?.name)
+                    } else {
+                        onResult(false, "Could not install addon. Check the URL and try again.")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _isRefreshing.value = false
             }
         }
+        activeOperationJob = job
+        job.invokeOnCompletion { if (activeOperationJob === job) activeOperationJob = null }
     }
 
     fun removeAddon(manifestUrl: String) {
@@ -463,6 +587,23 @@ class PluginManagerViewModel(
     fun toggleAddon(manifestUrl: String, enabled: Boolean) {
         viewModelScope.launch {
             addonRepository.toggleAddon(manifestUrl, enabled)
+            com.euthopiar.core.streams.StreamsRepository.clear()
+        }
+    }
+
+    fun moveAddonUp(manifestUrl: String) {
+        viewModelScope.launch {
+            if (addonRepository.moveAddon(manifestUrl, delta = -1)) {
+                com.euthopiar.core.streams.StreamsRepository.clear()
+            }
+        }
+    }
+
+    fun moveAddonDown(manifestUrl: String) {
+        viewModelScope.launch {
+            if (addonRepository.moveAddon(manifestUrl, delta = 1)) {
+                com.euthopiar.core.streams.StreamsRepository.clear()
+            }
         }
     }
 
@@ -490,7 +631,8 @@ class PluginManagerViewModel(
      * Updates and installs all plugins from all configured repositories and refreshes all Stremio addons.
      */
     fun updateAllReposAndAddons(onResult: ((Boolean, String) -> Unit)? = null) {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        val job = viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 val userUrls = preferencesRepository.repositoryUrls.first()
@@ -503,6 +645,8 @@ class PluginManagerViewModel(
                         async(Dispatchers.IO) {
                             try {
                                 pluginService.installAllFromRepo(repoUrl)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 android.util.Log.w("PluginManagerViewModel", "Failed to update repository: $repoUrl", e)
                                 -1
@@ -527,6 +671,8 @@ class PluginManagerViewModel(
                             try {
                                 addonRepository.refreshAddon(addon.manifestUrl)
                                 1
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 android.util.Log.w("PluginManagerViewModel", "Failed to refresh addon: ${addon.manifestUrl}", e)
                                 0
@@ -550,6 +696,8 @@ class PluginManagerViewModel(
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(true, summary)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("PluginManagerViewModel", "Failed to update all repos and addons", e)
                 withContext(Dispatchers.Main) {
@@ -559,13 +707,16 @@ class PluginManagerViewModel(
                 _isRefreshing.value = false
             }
         }
+        activeOperationJob = job
+        job.invokeOnCompletion { if (activeOperationJob === job) activeOperationJob = null }
     }
 
     /**
      * Updates a single repository and installs all plugins from its manifest.
      */
     fun updateRepositoryAndPlugins(repoUrl: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        val job = viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 val count = pluginService.installAllFromRepo(repoUrl)
@@ -578,6 +729,8 @@ class PluginManagerViewModel(
                         onResult(false, "Failed to update repository")
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("PluginManagerViewModel", "Failed to update repo $repoUrl", e)
                 withContext(Dispatchers.Main) {
@@ -587,13 +740,16 @@ class PluginManagerViewModel(
                 _isRefreshing.value = false
             }
         }
+        activeOperationJob = job
+        job.invokeOnCompletion { if (activeOperationJob === job) activeOperationJob = null }
     }
 
     /**
      * Refreshes all installed Stremio Addons.
      */
     fun updateAllAddons(onResult: ((Boolean, String) -> Unit)? = null) {
-        viewModelScope.launch {
+        activeOperationJob?.cancel()
+        val job = viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 val currentAddons = addonRepository.uiState.value.addons
@@ -602,6 +758,8 @@ class PluginManagerViewModel(
                     try {
                         addonRepository.refreshAddon(addon.manifestUrl)
                         count++
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         android.util.Log.w("PluginManagerViewModel", "Failed to refresh addon ${addon.manifestUrl}", e)
                     }
@@ -610,6 +768,8 @@ class PluginManagerViewModel(
                     val addonWord = if (count == 1) "addon" else "addons"
                     onResult?.invoke(true, "Refreshed $count $addonWord")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     onResult?.invoke(false, "Failed to refresh addons")
@@ -618,6 +778,8 @@ class PluginManagerViewModel(
                 _isRefreshing.value = false
             }
         }
+        activeOperationJob = job
+        job.invokeOnCompletion { if (activeOperationJob === job) activeOperationJob = null }
     }
 
     suspend fun fetchRepoDetails(url: String): com.euthopiar.core.model.PluginRepositoryIndex? =

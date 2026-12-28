@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
@@ -125,7 +126,7 @@ fun EuthopiarGlassDialog(
     itemPreview: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     hazeState: HazeState? = null,
-    useInWindowHost: Boolean = true,
+    useInWindowHost: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit = {},
     onDismissRequest: () -> Unit = onDismiss,
@@ -194,9 +195,15 @@ fun EuthopiarGlassDialog(
             contentAlignment = Alignment.Center
         ) {
             val overlayDepth = if (activeHazeState == null) 0 else LocalOverlayDepth.current
+            val blurActive = EuthopiarDialogTokens.isWindowBlurActive(uiBlurEnabled, isLowEnd)
             val spotlightRadiusPx = with(density) { maxOf(maxWidth, maxHeight).toPx() * 0.65f }
-            val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth) {
-                EuthopiarDialogTokens.spotlightScrimBrush(glassStyle, spotlightRadiusPx, overlayDepth = overlayDepth)
+            val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth, blurActive) {
+                EuthopiarDialogTokens.spotlightScrimBrush(
+                    glassStyle = glassStyle,
+                    radiusPx = spotlightRadiusPx,
+                    overlayDepth = overlayDepth,
+                    blurActive = activeHazeState != null || blurActive
+                )
             }
             Box(
                 modifier = Modifier
@@ -206,10 +213,11 @@ fun EuthopiarGlassDialog(
                     }
                     .background(spotlightBrush)
             )
+            val imeVisible = androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density) > 0
             val resolvedMaxHeight = EuthopiarDialogTokens.maxDialogHeight(
                 availableHeight = maxHeight,
                 isCuratedHero = false,
-                imeVisible = false
+                imeVisible = imeVisible
             )
             Box(
                 modifier = modifier
@@ -581,18 +589,68 @@ fun EuthopiarGlassDialog(
             properties = DialogProperties(
                 dismissOnBackPress = true,
                 dismissOnClickOutside = true,
-                usePlatformDefaultWidth = false
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
             )
         ) {
             IsolateSeparateWindowOverlayLocals {
                 ApplyWindowBlurEffect(
                     enabled = uiBlurEnabled && !isLowEnd,
-                    blurRadiusPx = 76,
+                    blurRadiusPx = EuthopiarDialogTokens.DefaultWindowBlurPx,
                     dismissing = isDismissing
                 )
                 renderModalBody(null)
             }
         }
+    }
+}
+
+/**
+ * Single canonical backdrop scrim for all standalone Euthopiar dialogs (strictly neutral AMOLED/Obsidian
+ * radial spotlight, automatically lifting alpha when OS window blur is unavailable or disabled).
+ */
+@Composable
+fun EuthopiarDialogSpotlightScrim(
+    alpha: Float = 1f,
+    overlayDepth: Int = 0,
+    blurActiveOverride: Boolean? = null,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val glassStyle = LocalGlassStyle.current
+    val uiBlurEnabled = LocalUiBlurEnabled.current
+    val isLowEnd = remember(context) { context.isLowEndHardware() }
+    val blurActive = blurActiveOverride ?: EuthopiarDialogTokens.isWindowBlurActive(uiBlurEnabled, isLowEnd)
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val spotlightRadiusPx = with(density) { maxOf(maxWidth, maxHeight).toPx() * 0.65f }
+        val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth, blurActive) {
+            EuthopiarDialogTokens.spotlightScrimBrush(
+                glassStyle = glassStyle,
+                radiusPx = spotlightRadiusPx,
+                overlayDepth = overlayDepth,
+                blurActive = blurActive,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { this.alpha = alpha.coerceIn(0f, 1f) }
+                .background(spotlightBrush)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClick,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        )
     }
 }
 

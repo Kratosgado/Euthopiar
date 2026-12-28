@@ -34,7 +34,9 @@ data class MediaItem(
     val releaseStatus: ReleaseStatus? = null,
     val episodeCount: Int? = null,
     val voteCount: Int? = null,
-    val tmdbRating: String? = null
+    val tmdbRating: String? = null,
+    val originalLanguage: String? = null,
+    val originCountry: List<String> = emptyList()
 ) {
     fun withEnrichment(
         logoUrl: String? = this.logoUrl,
@@ -49,7 +51,9 @@ data class MediaItem(
         releaseStatus: ReleaseStatus? = this.releaseStatus,
         episodeCount: Int? = this.episodeCount,
         voteCount: Int? = this.voteCount,
-        tmdbRating: String? = this.tmdbRating
+        tmdbRating: String? = this.tmdbRating,
+        originalLanguage: String? = this.originalLanguage,
+        originCountry: List<String> = this.originCountry
     ): MediaItem {
         return this.copy(
             logoUrl = logoUrl ?: this.logoUrl,
@@ -64,7 +68,9 @@ data class MediaItem(
             releaseStatus = releaseStatus ?: this.releaseStatus,
             episodeCount = episodeCount ?: this.episodeCount,
             voteCount = voteCount ?: this.voteCount,
-            tmdbRating = tmdbRating ?: this.tmdbRating
+            tmdbRating = tmdbRating ?: this.tmdbRating,
+            originalLanguage = originalLanguage ?: this.originalLanguage,
+            originCountry = if (originCountry.isNotEmpty()) originCountry else this.originCountry
         )
     }
 }

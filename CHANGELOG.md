@@ -1,3 +1,53 @@
+# Euthopiar v1.9.11
+
+A big polish and reliability update focused on making Euthopiar feel calmer, faster, and more personal across Settings, Profiles, Library, and Cloud Sync.
+
+## What's new
+
+### Redesigned Settings & Appearance
+- Cleaner, darker AMOLED Settings layout with grouped rounded slabs, white icons, and faster search.
+- Reorganized Playback, Appearance, System, Plugins, Integrations, and Help & Feedback pages so options sit where you expect them.
+- Subtitle preview moved right next to subtitle controls in a dedicated Subtitle Studio page.
+- Automatic refresh-rate matching replaces the manual picker.
+- New Settings Ambience toggle in Appearance: pull subtle top-left glow from your profile banner or your avatar.
+- Solid brand colors on Support cards (Patreon, Ko-fi, GitHub Sponsors, GRAM/TON).
+
+### Full-Screen Profile Studio & Scenic Banners
+- Editing or creating a profile now opens a full-screen studio with swipeable **Avatars**, **Scenes**, and **Access** tabs and a locked live preview at the top.
+- Avatars are grouped cleanly under **Free**, **Premium**, and **Premium animated**.
+- Added **Summer Meadow**, a free widescreen starter banner bundled in the app for everyone, alongside a new swipeable Scenes carousel and 8 supporter scenic banners delivered securely via the vault.
+- Locked supporter avatars and scenes now preview cleanly inside Profile Studio with a short info dialog if you want to help keep the project running.
+- Added edit pencil badges on active profile avatars so tapping to edit is obvious.
+- Redesigned **Who's watching?** switcher docked cleanly at the bottom.
+
+### Unified Glass Dialogs & Library Polish
+- Consistent blurred AMOLED spotlight backdrop (`Liquid` and `Frosted` glass modes) across Settings, Home, Library, and Profile dialogs.
+- **New playlist** is now a compact centered glass modal with a live title preview, `Done` key submit, and clear duplicate validation.
+- Delete and remove confirmations in Library and Playlists now show poster or mosaic previews and how much storage will be freed when deleting downloads.
+- Fixed a sluggish double animation in the Library sort dropdown and improved playlist overflow touch targets.
+
+### Home, Trailers & Notifications
+- Slimmer Home update banner and a redesigned Update dialog showing your current version next to the new release.
+- Crisp version pill in the Home header and refined long-press trailer previews with a live **Mute / Unmute** toggle.
+- Added optional notifications for new app updates (via GitHub Releases) and support ticket replies.
+- Close or reopen your own support tickets directly inside the app.
+
+### Cloud Sync & Fixes
+- Fixed a bug where editing profile details or app settings could revert back to older values during cloud sync. Changes now track per profile and sync only the specific setting keys you changed (also reducing unnecessary background traffic).
+- Added cloud sync support for your ambience source, Debrid-first stream preference, and remembered Home streaming provider.
+- Fixed downloaded media playback audio bugs reported in earlier versions.
+- Fixed Catalogs v2 loading reliability and cold-start ignition retry behavior.
+- Resolved side-panel touch responsiveness issues inside the video player.
+
+## What to test
+1. **Profiles & Sync:** Sign in with Google, edit your profile name/avatar/banner, toggle a few Appearance or Playback settings, wait ~10 seconds, then force-close and reopen the app (or trigger manual sync) to verify your changes stick and never revert.
+2. **Profile Studio:** Swipe between `Avatars`, `Scenes`, and `Access`; try the free **Summer Meadow** banner; tap a locked supporter item to confirm the teaser dialog opens Support cleanly.
+3. **Library:** Create a new playlist via the centered modal (test empty name, duplicate name, and keyboard `Done`), open the sort dropdown to verify smooth motion, and check delete/remove dialogs show poster/mosaic previews and freed MB/GB.
+4. **Settings & Subtitles:** Toggle **Ambience source** (banner vs avatar), adjust subtitle styling in **Subtitle Studio**, and check **Liquid** vs **Frosted** glass across dialogs.
+5. **Home & Trailers:** Long-press a title to test the trailer preview mute toggle, verify your selected streaming provider is remembered on restart, and check the update banner/dialog layout.
+6. **Tickets & Downloads:** Verify downloaded episodes play with audio and check ticket status controls under **Help & Feedback**.
+---
+
 ## What's New in v1.9.10
 
 ### Home & Navigation

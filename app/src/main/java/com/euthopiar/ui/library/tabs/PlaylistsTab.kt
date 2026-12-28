@@ -44,6 +44,7 @@ import com.euthopiar.data.repository.Playlist
 import com.euthopiar.ui.components.EuthopiarGlassDialog
 import com.euthopiar.ui.library.LibraryColors
 import com.euthopiar.ui.library.LibraryTypography
+import com.euthopiar.ui.library.components.LibraryDialogPlaylistPreviewRow
 import com.euthopiar.ui.library.components.LibraryGlassIconTile
 import com.euthopiar.ui.library.components.LibraryGlassPill
 import com.euthopiar.ui.library.components.PlaylistMosaic
@@ -85,6 +86,9 @@ fun PlaylistsTab(
             icon = Icons.Outlined.DeleteOutline,
             isDestructive = true,
             hazeState = hazeState,
+            itemPreview = {
+                LibraryDialogPlaylistPreviewRow(playlist = target)
+            },
             onConfirm = {
                 val id = target.id
                 playlistToDelete = null

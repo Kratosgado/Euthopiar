@@ -307,9 +307,21 @@
 
     <!-- Settings Root & Categories -->
     <string name="settings_search_placeholder">Buscar ajustes</string>
+    <string name="settings_search_short_placeholder">Buscar</string>
+    <string name="settings_search_cancel">Cancelar</string>
+    <string name="settings_search_recent">Recientes</string>
+    <string name="settings_search_suggestions">Sugerencias</string>
+    <string name="settings_search_clear_recent">Borrar</string>
+    <string name="settings_search_quick_jump">Acceso rápido</string>
     <string name="settings_search_clear_desc">Borrar búsqueda</string>
-    <string name="settings_search_empty_title">No hay ajustes coincidentes</string>
-    <string name="settings_search_empty_hint">Prueba buscar reproducción, pósteres o plugins</string>
+    <string name="settings_search_empty_title">No hay ajustes para \"%1$s\"</string>
+    <string name="settings_search_empty_hint">Prueba por página, función o códec</string>
+    <string name="settings_google_cloud_title">Google Cloud</string>
+    <string name="settings_section_community">Comunidad</string>
+    <string name="settings_section_system">Sistema</string>
+    <string name="settings_profile_kids_locked">Infantil · PIN bloqueado</string>
+    <string name="settings_account_unlock">Desbloquear</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s: %2$s</string>
     <string name="settings_account_manage_hint">Cambiar o administrar cuentas</string>
     <string name="settings_profile_kids">Infantil</string>
@@ -1014,4 +1026,28 @@
     <string name="catalog_addon_top_series">Series mejor valoradas</string>
     <string name="catalog_addon_popular_anime">Anime popular</string>
     <!-- End Home Screen Catalog & Widget Localization -->
+
+    <string name="home_all_loaded">Los %1$d cargados</string>
+    <string name="home_browse_by_provider">Explorar por proveedor</string>
+    <string name="home_load_more">Cargar más</string>
+    <string name="home_loading_more">Cargando…</string>
+    <string name="home_movies_on">Películas en</string>
+    <string name="home_provider_clear">Limpiar</string>
+    <string name="home_provider_loading">Cargando %1$s…</string>
+    <string name="home_provider_showing">Mostrando %1$s en Inicio</string>
+    <string name="home_series_on">Series en</string>
+    <string name="home_show_less">Mostrar menos</string>
+    <string name="home_view_more">Ver más</string>
+    <string name="player_orientation_landscape_badge">Horizontal</string>
+    <string name="player_orientation_portrait_badge">Vertical</string>
+    <string name="player_rotate_to_landscape_desc">Cambiar a horizontal</string>
+    <string name="player_rotate_to_portrait_desc">Cambiar a vertical</string>
+    <string name="settings_glass_perf_subtitle">Desenfoque más ligero sin refracción de lente para un desplazamiento y batería óptimos</string>
+    <string name="settings_glass_perf_title">Modo de rendimiento del cristal</string>
+    <string name="settings_progressive_blur_subtitle">Difumina suavemente el borde superior al desplazarse</string>
+    <string name="settings_progressive_blur_title">Desenfoque progresivo del encabezado</string>
+    <string name="settings_refresh_rate_auto">Auto</string>
+    <string name="settings_refresh_rate_auto_desc">Sigue la tasa de refresco adaptable del sistema</string>
+    <string name="settings_refresh_rate_fixed_desc">Prefiere %1$d Hz cuando sea compatible</string>
+    <string name="settings_refresh_rate_title">Tasa de refresco de pantalla</string>
 </resources>

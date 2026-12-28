@@ -307,9 +307,21 @@
 
     <!-- Settings Root & Categories -->
     <string name="settings_search_placeholder">البحث في الإعدادات</string>
+    <string name="settings_search_short_placeholder">بحث</string>
+    <string name="settings_search_cancel">إلغاء</string>
+    <string name="settings_search_recent">الأخيرة</string>
+    <string name="settings_search_suggestions">اقتراحات</string>
+    <string name="settings_search_clear_recent">مسح</string>
+    <string name="settings_search_quick_jump">انتقال سريع</string>
     <string name="settings_search_clear_desc">مسح البحث</string>
-    <string name="settings_search_empty_title">لا توجد إعدادات مطابقة</string>
-    <string name="settings_search_empty_hint">جرّب البحث عن التشغيل أو الملصقات أو الإضافات</string>
+    <string name="settings_search_empty_title">لا توجد إعدادات لـ \"%1$s\"</string>
+    <string name="settings_search_empty_hint">جرّب البحث بالصفحة أو الميزة أو الترميز</string>
+    <string name="settings_google_cloud_title">سحابة Google</string>
+    <string name="settings_section_community">المجتمع</string>
+    <string name="settings_section_system">النظام</string>
+    <string name="settings_profile_kids_locked">الأطفال · مقفل بـ PIN</string>
+    <string name="settings_account_unlock">إلغاء القفل</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s: %2$s</string>
     <string name="settings_account_manage_hint">تبديل الحسابات أو إدارتها</string>
     <string name="settings_profile_kids">أطفال</string>
@@ -1014,4 +1026,28 @@
     <string name="catalog_addon_top_series">المسلسلات الأعلى تقييماً</string>
     <string name="catalog_addon_popular_anime">الأنمي الشائع</string>
     <!-- End Home Screen Catalog & Widget Localization -->
+
+    <string name="home_all_loaded">تم تحميل الكل (%1$d)</string>
+    <string name="home_browse_by_provider">تصفح حسب المزوّد</string>
+    <string name="home_load_more">تحميل المزيد</string>
+    <string name="home_loading_more">جارٍ التحميل…</string>
+    <string name="home_movies_on">أفلام على</string>
+    <string name="home_provider_clear">مسح</string>
+    <string name="home_provider_loading">جارٍ تحميل %1$s…</string>
+    <string name="home_provider_showing">عرض %1$s في الرئيسية</string>
+    <string name="home_series_on">مسلسلات على</string>
+    <string name="home_show_less">عرض أقل</string>
+    <string name="home_view_more">عرض المزيد</string>
+    <string name="player_orientation_landscape_badge">أفقي</string>
+    <string name="player_orientation_portrait_badge">عمودي</string>
+    <string name="player_rotate_to_landscape_desc">التبديل إلى الوضع الأفقي</string>
+    <string name="player_rotate_to_portrait_desc">التبديل إلى الوضع العمودي</string>
+    <string name="settings_glass_perf_subtitle">تمويه أخف بدون انكسار عدسة لتمرير أكثر سلاسة وعمر بطارية أطول</string>
+    <string name="settings_glass_perf_title">وضع أداء الزجاج</string>
+    <string name="settings_progressive_blur_subtitle">يدمج الحافة العلوية بسلاسة مع المحتوى أثناء التمرير</string>
+    <string name="settings_progressive_blur_title">تمويه تدريجي للشريط العلوي</string>
+    <string name="settings_refresh_rate_auto">تلقائي</string>
+    <string name="settings_refresh_rate_auto_desc">يتبع معدل التحديث التكيفي للنظام</string>
+    <string name="settings_refresh_rate_fixed_desc">يفضّل %1$d Hz عند الدعم</string>
+    <string name="settings_refresh_rate_title">معدل تحديث الشاشة</string>
 </resources>

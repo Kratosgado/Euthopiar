@@ -1,11 +1,9 @@
 package com.euthopiar.ui.settings.pages
 
-import android.widget.Toast
-import androidx.compose.animation.*
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,7 +21,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -36,7 +32,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.euthopiar.core.js.computeCanonicalRepoId
 import com.euthopiar.core.model.PluginManifest
 import com.euthopiar.core.model.PluginRepositoryIndex
+import com.euthopiar.ui.components.EuthopiarBackButton
 import com.euthopiar.ui.settings.PluginManagerViewModel
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.settings.plugins.*
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppTypography
@@ -44,13 +42,10 @@ import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
-import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.rememberCenteredContentPadding
 import com.euthopiar.ui.theme.tabularNumbers
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 private val CATEGORY_FILTERS = listOf(
     "All",
@@ -72,15 +67,16 @@ fun RepoPluginsScreen(
     viewModel: PluginManagerViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val isAmoled = LocalAmoledMode.current
+    val reduceMotion = LocalReduceMotion.current
 
     val installedPlugins by viewModel.installedPlugins.collectAsState()
     val providerRepos by viewModel.providerRepos.collectAsState()
     val installingIds by viewModel.installingPluginIds.collectAsState()
     val testingIds by viewModel.testingPluginIds.collectAsState()
     val healthMap by viewModel.pluginHealthMap.collectAsState()
+    val bulkProgress by viewModel.bulkInstallProgress.collectAsState()
 
     var repoIndex by remember { mutableStateOf<PluginRepositoryIndex?>(null) }
     var isLoadingRepo by remember { mutableStateOf(true) }
@@ -88,11 +84,9 @@ fun RepoPluginsScreen(
     var selectedCategory by remember { mutableStateOf("All") }
     var selectedPluginForSheet by remember { mutableStateOf<PluginManifest?>(null) }
     var pluginToUninstall by remember { mutableStateOf<PluginManifest?>(null) }
-    var alreadyInstalledAlert by remember { mutableStateOf<Pair<String, String>?>(null) }
     var isInstallingAll by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
-    val repoHazeState = rememberHazeState()
     val scope = rememberCoroutineScope()
 
     // Fetch repository manifest
@@ -189,10 +183,15 @@ fun RepoPluginsScreen(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val activeBulk = bulkProgress?.takeIf { it.repoUrl == repoUrl }
             RepoPluginsTopHeader(
                 repoTitle = repoTitle,
                 sanitizedUrl = sanitizedUrl,
-                isInstallingAll = isInstallingAll,
+                isInstallingAll = isInstallingAll || activeBulk != null,
+                isAmoled = isAmoled,
+                reduceMotion = reduceMotion,
+                bulkCompleted = activeBulk?.completed ?: 0,
+                bulkTotal = activeBulk?.total ?: plugins.size,
                 totalPlugins = plugins.size,
                 uninstalledCount = uninstalledCount,
                 onBack = onBack,
@@ -201,7 +200,12 @@ fun RepoPluginsScreen(
                     isInstallingAll = true
                     viewModel.installAllInRepo(repoUrl) { count ->
                         isInstallingAll = false
-                        toastMessage = "Installed $count scrapers"
+                        toastMessage = when {
+                            count < 0 -> "Failed to install scrapers"
+                            count == 0 -> "No scrapers installed"
+                            count == 1 -> "Installed 1 scraper"
+                            else -> "Installed $count scrapers"
+                        }
                     }
                 },
                 onUpdateAll = {
@@ -209,7 +213,12 @@ fun RepoPluginsScreen(
                     isInstallingAll = true
                     viewModel.installAllInRepo(repoUrl) { count ->
                         isInstallingAll = false
-                        toastMessage = "Updated & reinstalled $count scrapers"
+                        toastMessage = when {
+                            count < 0 -> "Failed to update scrapers"
+                            count == 0 -> "All scrapers already up to date"
+                            count == 1 -> "Updated 1 scraper"
+                            else -> "Updated $count scrapers"
+                        }
                     }
                 },
             )
@@ -303,6 +312,33 @@ fun RepoPluginsScreen(
                     }
                 }
 
+                plugins.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Extension,
+                                contentDescription = null,
+                                tint = SettingsV3Tokens.TextMuted,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = "This repository has no scrapers yet",
+                                color = SettingsV3Tokens.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+
                 filteredPlugins.isEmpty() -> {
                     Box(
                         modifier = Modifier
@@ -310,12 +346,21 @@ fun RepoPluginsScreen(
                             .padding(32.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "No scrapers available for $selectedCategory",
-                            color = PluginsGlassTokens.TextTertiary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "No scrapers available for $selectedCategory",
+                                color = SettingsV3Tokens.TextSecondary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Normal
+                            )
+                            PluginsGlassPillButton(
+                                text = "Show all",
+                                onClick = { selectedCategory = "All" }
+                            )
+                        }
                     }
                 }
 
@@ -345,15 +390,11 @@ fun RepoPluginsScreen(
                                 isInstalling = isInstalling,
                                 modifier = Modifier.animateItem(),
                                 onRowClick = {
-                                    if (isInstalled) {
-                                        alreadyInstalledAlert = "Scraper Already Installed" to "\"${plugin.name}\" (v${plugin.versionName.ifBlank { plugin.version.toString() }}) is already installed on your device."
-                                    } else {
-                                        selectedPluginForSheet = plugin
-                                    }
+                                    selectedPluginForSheet = findInstalledPlugin(plugin) ?: plugin
                                 },
                                 onInstallClick = {
                                     if (isInstalled) {
-                                        alreadyInstalledAlert = "Scraper Already Installed" to "\"${plugin.name}\" (v${plugin.versionName.ifBlank { plugin.version.toString() }}) is already installed on your device."
+                                        selectedPluginForSheet = findInstalledPlugin(plugin) ?: plugin
                                     } else {
                                         try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
                                         viewModel.installPlugin(plugin) { success ->
@@ -411,21 +452,7 @@ fun RepoPluginsScreen(
                     toastMessage = "Uninstalled ${p.name}"
                 }
             },
-            onDismiss = { selectedPluginForSheet = null },
-            hazeState = repoHazeState
-        )
-    }
-
-    // Modal: Already Installed Alert Dialog
-    alreadyInstalledAlert?.let { (title, msg) ->
-        com.euthopiar.ui.components.EuthopiarGlassDialog(
-            title = title,
-            message = msg,
-            confirmText = "Got it",
-            dismissText = null,
-            icon = Icons.Outlined.CheckCircle,
-            onConfirm = { alreadyInstalledAlert = null },
-            onDismiss = { alreadyInstalledAlert = null }
+            onDismiss = { selectedPluginForSheet = null }
         )
     }
 
@@ -445,35 +472,11 @@ fun RepoPluginsScreen(
             },
             onDismiss = { pluginToUninstall = null },
             itemPreview = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pluginsRowGlass(shape = RoundedCornerShape(PluginsGlassTokens.RadiusIcon))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Extension,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = plugin.name,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "v${plugin.versionName.ifBlank { plugin.version.toString() }}",
-                            color = PluginsGlassTokens.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal
-                        )
-                    }
-                }
+                PluginsConfirmItemPreview(
+                    icon = Icons.Outlined.Extension,
+                    title = plugin.name,
+                    subtitle = "v${plugin.versionName.ifBlank { plugin.version.toString() }}"
+                )
             }
         )
     }
@@ -484,6 +487,10 @@ private fun RepoPluginsTopHeader(
     repoTitle: String,
     sanitizedUrl: String,
     isInstallingAll: Boolean,
+    isAmoled: Boolean,
+    reduceMotion: Boolean,
+    bulkCompleted: Int,
+    bulkTotal: Int,
     totalPlugins: Int,
     uninstalledCount: Int,
     onBack: () -> Unit,
@@ -499,10 +506,10 @@ private fun RepoPluginsTopHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        PluginsGlassCircleButton(
-            icon = Icons.AutoMirrored.Outlined.ArrowBack,
+        EuthopiarBackButton(
             onClick = onBack,
-            contentDescription = "Back"
+            isAmoled = isAmoled,
+            reduceMotion = reduceMotion
         )
 
         Column(
@@ -561,8 +568,8 @@ private fun RepoPluginsTopHeader(
                             color = Color.White
                         )
                         Text(
-                            text = "Installing ${totalPlugins - uninstalledCount} of $totalPlugins",
-                            style = AppTypography.labelMedium.copy(color = Color.White).tabularNumbers(),
+                            text = "Installing ${bulkCompleted.coerceIn(0, bulkTotal.coerceAtLeast(1))} of ${bulkTotal.coerceAtLeast(1)}",
+                            style = AppTypography.labelMedium.copy(color = SettingsV3Tokens.TextPrimary).tabularNumbers(),
                             maxLines = 1,
                             softWrap = false
                         )
@@ -751,15 +758,20 @@ private fun RepoScraperRow(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Meta line: "English — v1.0.0" + "Installed" badge if installed
+            // Meta line: "v1.0.0" + optional supported types + "Installed" badge
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
             ) {
+                val versionLabel = "v${plugin.versionName.ifBlank { plugin.version.toString() }}"
+                val typesLabel = plugin.supportedTypes
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                val metaText = if (typesLabel.isNotBlank()) "$typesLabel · $versionLabel" else versionLabel
                 Text(
-                    text = "English — v${plugin.versionName.ifBlank { plugin.version.toString() }}",
+                    text = metaText,
                     style = AppTypography.bodySmall.copy(
-                        color = EuthopiarColors.TextWhite54
+                        color = SettingsV3Tokens.TextSecondary
                     ).tabularNumbers(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

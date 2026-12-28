@@ -74,7 +74,7 @@ object TmdbBridge {
     private const val STATIC_SNAPSHOT_FUTURE_SKEW_MS = 24L * 60 * 60 * 1000L
     const val DISK_CACHE_DIR_NAME: String = "tmdb_disk_cache"
     const val QUOTA_BACKOFF_MS: Long = 5 * 60 * 1000L
-    const val STATIC_CATALOG_BACKOFF_MS: Long = 2L * 60 * 1000L
+    const val STATIC_CATALOG_BACKOFF_MS: Long = 10_000L
 
     @Serializable
     private data class DiskCatalogSnapshot(
@@ -187,6 +187,10 @@ object TmdbBridge {
     }
 
     fun isStaticCatalogReady(): Boolean = isStaticCatalogActive()
+
+    fun clearStaticCatalogBackoff() {
+        staticCatalogBackoffUntilMs = 0L
+    }
 
     private fun isStaticCatalogActive(): Boolean =
         staticCatalogBaseUrl.isNotBlank() && System.currentTimeMillis() >= staticCatalogBackoffUntilMs
@@ -1005,6 +1009,20 @@ object TmdbBridge {
             if (prev1 != cleanImdb || prev2 != cleanTmdb) {
                 scheduleImdbMapPersist()
             }
+        }
+    }
+
+    /**
+     * Seeds static Catalogs v2 IMDb->TMDB mappings without overwriting fresher live entries
+     * or triggering disk rewrites of the dynamic IMDb map snapshot.
+     */
+    fun seedImdbMappings(mappings: Map<String, Pair<String, Boolean>>) {
+        for ((rawImdb, pair) in mappings) {
+            val cleanImdb = rawImdb.trim().lowercase(Locale.US)
+            val cleanTmdb = pair.first.trim()
+            if (!cleanImdb.startsWith("tt") || cleanTmdb.isBlank()) continue
+            imdbIdCache.putIfAbsent(cleanImdb, cleanTmdb)
+            imdbIdCache.putIfAbsent("${if (pair.second) "tv" else "movie"}:$cleanTmdb", cleanImdb)
         }
     }
 

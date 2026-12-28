@@ -29,8 +29,9 @@ object FeedbackInboxManager {
     private const val KEY_LAST_CHECK_MS = "last_inbox_check_ms"
     private const val KEY_LAST_NOTIFIED_AT = "last_notified_admin_reply_at"
 
-    private const val MIN_POLL_INTERVAL_MS = 15L * 60L * 1000L
-    private const val SIGNED_IN_COLD_DISCOVERY_MS = 24L * 60L * 60L * 1000L
+    // Kept at 6 hours to keep Supabase log ingestion near zero (manual open passes force = true).
+    private const val MIN_POLL_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    private const val SIGNED_IN_COLD_DISCOVERY_MS = 48L * 60L * 60L * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val checkInFlight = AtomicBoolean(false)
@@ -127,11 +128,17 @@ object FeedbackInboxManager {
                         val lastNotified = prefs.getString(KEY_LAST_NOTIFIED_AT, null)
                         if (summary.unreadCount > 0 && !latest.isNullOrBlank() && latest != lastNotified) {
                             prefs.edit().putString(KEY_LAST_NOTIFIED_AT, latest).apply()
-                            _pendingReplyAlert.value = if (summary.unreadCount == 1) {
+                            val alertMsg = if (summary.unreadCount == 1) {
                                 "Euthopiar replied to your report"
                             } else {
                                 "${summary.unreadCount} new support replies waiting"
                             }
+                            _pendingReplyAlert.value = alertMsg
+                            com.euthopiar.data.notifications.EuthopiarNotifications.notifyTicketReply(
+                                context = appCtx,
+                                message = alertMsg,
+                                replyTimestamp = latest,
+                            )
                         }
                     }
             } catch (_: Exception) {

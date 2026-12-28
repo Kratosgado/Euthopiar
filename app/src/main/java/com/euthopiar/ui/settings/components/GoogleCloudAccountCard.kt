@@ -2,6 +2,7 @@ package com.euthopiar.ui.settings.components
 
 import android.app.Activity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -19,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -347,7 +349,8 @@ fun GoogleCloudAccountCard(
             title = "Google Cloud Account",
             message = "Signed in as $email.\n\nDisconnecting will stop cloud synchronization across devices. Your local watch history, watchlist, and playlists will remain safely on this device.",
             confirmText = "Disconnect",
-            dismissText = "Keep Connected",
+            dismissText = "Keep connected",
+            isDestructive = true,
             icon = Icons.Outlined.CloudOff,
             onConfirm = {
                 showDisconnectDialog = false
@@ -921,4 +924,598 @@ private fun formatRelativeTime(timestampMs: Long): String {
     val days = TimeUnit.MILLISECONDS.toDays(diffMs)
     return "Synced ${days}d ago"
 }
+
+/**
+ * Unslopped Option A V3 inline slide-down Google Cloud drawer designed to live directly
+ * underneath the minimal `Google Cloud` chevron row inside the Account & Cloud slab.
+ * Uses a subtly recessed surface, 4dp spacing rhythm, privacy-masked email toggle,
+ * single-announcement switch rows, and zero nested card borders.
+ */
+@Composable
+fun GoogleCloudInlineDrawer(
+    expanded: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val haptic = LocalHapticFeedback.current
+    val snackbarController = LocalSnackbarController.current
+    val scope = rememberCoroutineScope()
+    val isAmoled = LocalAmoledMode.current
+    val reduceMotion = LocalReduceMotion.current
+
+    val prefs = remember { PreferencesRepository.getInstance(context) }
+    val syncManager = remember { SupabaseSyncManager.getInstance(context) }
+
+    val session by syncManager.sessionFlow.collectAsState()
+    val syncStatus by syncManager.syncStatus.collectAsState()
+    val syncErrorMessage by syncManager.syncErrorMessage.collectAsState()
+    val lastSyncTs by syncManager.lastSyncTimestamp.collectAsState()
+
+    val syncPlayback by prefs.supabaseSyncPlayback.collectAsState(initial = true)
+    val syncWatchlist by prefs.supabaseSyncWatchlist.collectAsState(initial = true)
+    val syncPlaylists by prefs.supabaseSyncPlaylists.collectAsState(initial = true)
+    val syncSettings by prefs.supabaseSyncSettings.collectAsState(initial = true)
+    val syncAddons by prefs.supabaseSyncAddons.collectAsState(initial = true)
+
+    var isConnecting by remember { mutableStateOf(false) }
+    var emailMasked by remember { mutableStateOf(true) }
+    var showDisconnectDialog by remember { mutableStateOf(false) }
+
+    val isSyncingVisible = expanded && syncStatus == SyncStatus.SYNCING && !reduceMotion
+    val syncRotation = remember { Animatable(0f) }
+    LaunchedEffect(isSyncingVisible) {
+        if (isSyncingVisible) {
+            while (isActive) {
+                syncRotation.animateTo(
+                    targetValue = syncRotation.value + 360f,
+                    animationSpec = tween(durationMillis = 900, easing = LinearEasing)
+                )
+            }
+        } else {
+            syncRotation.snapTo(0f)
+        }
+    }
+
+    val pulseAlpha = if (isSyncingVisible) {
+        val infiniteTransition = rememberInfiniteTransition(label = "cloudDrawerPulse")
+        val anim by infiniteTransition.animateFloat(
+            initialValue = 0.40f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = Motion.EaseOutQuint),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "cloudDrawerPulseAlpha"
+        )
+        anim
+    } else {
+        1f
+    }
+
+    val drawerWellColor = if (isAmoled) Color(0xFF0A0A0D) else Color(0xFF0F0F13)
+    val hairlineColor = Color(0xFFEDEDF0).copy(alpha = 0.06f)
+    val primaryInk = Color(0xFFEDEDF0)
+    val secondaryInk = Color(0xFF9B9BA6)
+    val mutedInk = Color(0xFF6F6F7B)
+
+    AnimatedVisibility(
+        visible = expanded,
+        enter = if (reduceMotion) {
+            fadeIn(snap())
+        } else {
+            expandVertically(
+                animationSpec = tween(durationMillis = 260, easing = Motion.EaseOutQuint),
+                expandFrom = Alignment.Top
+            ) + fadeIn(
+                animationSpec = tween(durationMillis = 200, delayMillis = 30, easing = Motion.EaseOutQuint)
+            )
+        },
+        exit = if (reduceMotion) {
+            fadeOut(snap())
+        } else {
+            shrinkVertically(
+                animationSpec = tween(durationMillis = 190, easing = Motion.EaseOutQuint),
+                shrinkTowards = Alignment.Top
+            ) + fadeOut(
+                animationSpec = tween(durationMillis = 120, easing = Motion.EaseOutQuint)
+            )
+        },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(drawerWellColor)
+        ) {
+            HorizontalDivider(thickness = 0.75.dp, color = hairlineColor)
+
+            Crossfade(
+                targetState = session,
+                animationSpec = if (reduceMotion) snap() else tween(durationMillis = 180, easing = Motion.EaseOutQuint),
+                label = "cloudDrawerSessionCrossfade"
+            ) { currentSession ->
+                if (currentSession == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, Color(0xFFEDEDF0).copy(alpha = 0.08f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_google_logo),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(Dimens.spacing12))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Cloud backup off",
+                                    style = AppTypography.bodyMedium.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = primaryInk
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Sync history, watchlist & settings across devices",
+                                    style = AppTypography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        color = secondaryInk
+                                    ),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(Dimens.spacing16))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(CircleShape)
+                                .background(if (isConnecting) Color.White.copy(alpha = 0.72f) else Color(0xFFF5F5F7))
+                                .settingsPressable(
+                                    enabled = !isConnecting,
+                                    scaleDown = 0.985f,
+                                    onClickLabel = "Continue with Google",
+                                    onClick = {
+                                        if (activity == null) {
+                                            snackbarController.show("Unable to launch Google Sign-In here. Please try reopening Settings.")
+                                            return@settingsPressable
+                                        }
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        isConnecting = true
+                                        scope.launch {
+                                            val res = syncManager.signInWithGoogle(activity)
+                                            isConnecting = false
+                                            if (res.isFailure) {
+                                                val err = res.exceptionOrNull()?.message ?: "Sign in failed"
+                                                snackbarController.show(err)
+                                            }
+                                        }
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isConnecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = EuthopiarColors.TextDark,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_google_logo),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Continue with Google",
+                                        style = AppTypography.bodyMedium.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = EuthopiarColors.TextDark
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Private to your account · Local data stays on device",
+                            style = AppTypography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                color = mutedInk
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    val rawEmail = currentSession.email ?: "Cloud sync active"
+                    val displayedEmail = remember(rawEmail, emailMasked) {
+                        if (emailMasked) maskEmailForPrivacy(rawEmail) else rawEmail
+                    }
+                    val dotColor = when (syncStatus) {
+                        SyncStatus.SYNCING -> EuthopiarColors.Warning
+                        SyncStatus.ERROR -> EuthopiarColors.Error
+                        else -> Color(0xFF4CC38A)
+                    }
+                    val statusText = when (syncStatus) {
+                        SyncStatus.SYNCING -> "Syncing..."
+                        SyncStatus.ERROR -> "Sync failed — retry"
+                        else -> formatRelativeTime(lastSyncTs)
+                    }
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Account header band
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = Dimens.spacing16, end = 6.dp, top = Dimens.spacing12, bottom = Dimens.spacing12),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.07f))
+                                    .border(1.dp, Color(0xFFEDEDF0).copy(alpha = 0.10f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!currentSession.avatarUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(currentSession.avatarUrl)
+                                            .crossfade(!reduceMotion)
+                                            .build(),
+                                        contentDescription = currentSession.displayName ?: "Google avatar",
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
+                                } else {
+                                    val initial = (currentSession.displayName ?: currentSession.email ?: "G")
+                                        .take(1).uppercase()
+                                    Text(
+                                        text = initial,
+                                        style = AppTypography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Medium,
+                                            color = primaryInk
+                                        )
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(Dimens.spacing12))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = displayedEmail,
+                                        style = AppTypography.bodyMedium.tabularNumbers().copy(
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = primaryInk
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .graphicsLayer { alpha = pulseAlpha }
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Text(
+                                        text = statusText,
+                                        style = AppTypography.labelSmall.tabularNumbers().copy(
+                                            fontSize = 11.5.sp,
+                                            color = if (syncStatus == SyncStatus.ERROR) EuthopiarColors.DestructiveText else secondaryInk
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (syncStatus == SyncStatus.ERROR && !syncErrorMessage.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = syncErrorMessage.orEmpty(),
+                                        style = AppTypography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            color = EuthopiarColors.DestructiveText.copy(alpha = 0.85f)
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .settingsPressable(
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                        onClickLabel = if (emailMasked) "Show email" else "Hide email",
+                                        onClick = { emailMasked = !emailMasked }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (emailMasked) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (emailMasked) "Show email" else "Hide email",
+                                    tint = secondaryInk,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .settingsPressable(
+                                        enabled = syncStatus != SyncStatus.SYNCING,
+                                        scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                                        onClickLabel = "Sync now",
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            scope.launch {
+                                                syncManager.syncAll(forceFull = true)
+                                            }
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .border(1.dp, Color(0xFFEDEDF0).copy(alpha = 0.09f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Sync,
+                                        contentDescription = "Sync now",
+                                        tint = primaryInk,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .graphicsLayer { rotationZ = syncRotation.value }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(thickness = 0.75.dp, color = hairlineColor)
+
+                        Text(
+                            text = "Sync across devices",
+                            style = AppTypography.labelSmall.copy(
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = mutedInk
+                            ),
+                            modifier = Modifier.padding(
+                                start = Dimens.spacing16,
+                                end = Dimens.spacing16,
+                                top = Dimens.spacing12,
+                                bottom = 4.dp
+                            )
+                        )
+
+                        InlineSyncSwitchRow(
+                            title = "Playback & progress",
+                            subtitle = "Continue watching & history",
+                            checked = syncPlayback,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    prefs.setSupabaseSyncPlayback(checked)
+                                    if (checked) syncManager.scheduleSync(300L)
+                                }
+                            }
+                        )
+                        HorizontalDivider(thickness = 0.75.dp, color = hairlineColor, modifier = Modifier.padding(start = Dimens.spacing16))
+
+                        InlineSyncSwitchRow(
+                            title = "Watchlist",
+                            subtitle = "Saved titles & status",
+                            checked = syncWatchlist,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    prefs.setSupabaseSyncWatchlist(checked)
+                                    if (checked) syncManager.scheduleSync(300L)
+                                }
+                            }
+                        )
+                        HorizontalDivider(thickness = 0.75.dp, color = hairlineColor, modifier = Modifier.padding(start = Dimens.spacing16))
+
+                        InlineSyncSwitchRow(
+                            title = "Playlists",
+                            subtitle = "Custom collections",
+                            checked = syncPlaylists,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    prefs.setSupabaseSyncPlaylists(checked)
+                                    if (checked) syncManager.scheduleSync(300L)
+                                }
+                            }
+                        )
+                        HorizontalDivider(thickness = 0.75.dp, color = hairlineColor, modifier = Modifier.padding(start = Dimens.spacing16))
+
+                        InlineSyncSwitchRow(
+                            title = "Settings",
+                            subtitle = "Theme, player & captions",
+                            checked = syncSettings,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    prefs.setSupabaseSyncSettings(checked)
+                                    if (checked) syncManager.scheduleSync(300L)
+                                }
+                            }
+                        )
+                        HorizontalDivider(thickness = 0.75.dp, color = hairlineColor, modifier = Modifier.padding(start = Dimens.spacing16))
+
+                        InlineSyncSwitchRow(
+                            title = "Plugins & addons",
+                            subtitle = "Repos & stream scrapers",
+                            checked = syncAddons,
+                            onCheckedChange = { checked ->
+                                scope.launch {
+                                    prefs.setSupabaseSyncAddons(checked)
+                                    if (checked) syncManager.scheduleSync(300L)
+                                }
+                            }
+                        )
+
+                        HorizontalDivider(thickness = 0.75.dp, color = hairlineColor)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = Dimens.minTouchTarget)
+                                .settingsPressable(
+                                    scaleDown = 0.985f,
+                                    onClickLabel = "Disconnect Google account",
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showDisconnectDialog = true
+                                    }
+                                )
+                                .padding(horizontal = Dimens.spacing16, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudOff,
+                                contentDescription = null,
+                                tint = EuthopiarColors.DestructiveText,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(Dimens.spacing12))
+                            Text(
+                                text = "Disconnect account",
+                                style = AppTypography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = EuthopiarColors.DestructiveText
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDisconnectDialog) {
+        val email = session?.email ?: "this Google account"
+        EuthopiarGlassDialog(
+            title = "Google Cloud Account",
+            message = "Signed in as $email.\n\nDisconnecting will stop cloud synchronization across devices. Your local watch history, watchlist, and playlists will remain safely on this device.",
+            confirmText = "Disconnect",
+            dismissText = "Keep connected",
+            isDestructive = true,
+            icon = Icons.Outlined.CloudOff,
+            onConfirm = {
+                showDisconnectDialog = false
+                scope.launch {
+                    syncManager.signOut()
+                    snackbarController.show("Google account disconnected")
+                }
+            },
+            onDismiss = {
+                showDisconnectDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun InlineSyncSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = { next ->
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                    onCheckedChange(next)
+                }
+            )
+            .padding(horizontal = Dimens.spacing16, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = AppTypography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = Color(0xFFEDEDF0)
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = AppTypography.bodySmall.copy(
+                    fontSize = 11.5.sp,
+                    color = Color(0xFF8E8E98)
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(Dimens.spacing12))
+        com.euthopiar.ui.components.EuthopiarSwitch(
+            checked = checked,
+            onCheckedChange = null
+        )
+    }
+}
+
 

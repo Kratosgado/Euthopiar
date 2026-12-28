@@ -267,9 +267,21 @@
     <string name="nav_library">Ma liste</string>
     <string name="nav_profile">Profil</string>
     <string name="settings_search_placeholder">Rechercher dans les paramètres</string>
+    <string name="settings_search_short_placeholder">Rechercher</string>
+    <string name="settings_search_cancel">Annuler</string>
+    <string name="settings_search_recent">Récents</string>
+    <string name="settings_search_suggestions">Suggestions</string>
+    <string name="settings_search_clear_recent">Effacer</string>
+    <string name="settings_search_quick_jump">Accès rapide</string>
     <string name="settings_search_clear_desc">Effacer la recherche</string>
-    <string name="settings_search_empty_title">Aucun paramètre trouvé</string>
-    <string name="settings_search_empty_hint">Essayez lecture, affiches ou extensions</string>
+    <string name="settings_search_empty_title">Aucun résultat pour \"%1$s\"</string>
+    <string name="settings_search_empty_hint">Essayez une page, fonction ou codec</string>
+    <string name="settings_google_cloud_title">Google Cloud</string>
+    <string name="settings_section_community">Communauté</string>
+    <string name="settings_section_system">Système</string>
+    <string name="settings_profile_kids_locked">Enfants · PIN verrouillé</string>
+    <string name="settings_account_unlock">Déverrouiller</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s : %2$s</string>
     <string name="settings_account_manage_hint">Changer ou gérer les comptes</string>
     <string name="settings_profile_kids">Enfants</string>
@@ -960,4 +972,28 @@
     <string name="catalog_addon_top_series">Séries les mieux notées</string>
     <string name="catalog_addon_popular_anime">Anime populaires</string>
     <!-- End Home Screen Catalog & Widget Localization -->
+
+    <string name="home_all_loaded">Les %1$d chargés</string>
+    <string name="home_browse_by_provider">Parcourir par fournisseur</string>
+    <string name="home_load_more">Charger plus</string>
+    <string name="home_loading_more">Chargement…</string>
+    <string name="home_movies_on">Films sur</string>
+    <string name="home_provider_clear">Effacer</string>
+    <string name="home_provider_loading">Chargement de %1$s…</string>
+    <string name="home_provider_showing">Affichage de %1$s sur l\'accueil</string>
+    <string name="home_series_on">Séries sur</string>
+    <string name="home_show_less">Afficher moins</string>
+    <string name="home_view_more">Voir plus</string>
+    <string name="player_orientation_landscape_badge">Paysage</string>
+    <string name="player_orientation_portrait_badge">Portrait</string>
+    <string name="player_rotate_to_landscape_desc">Passer en paysage</string>
+    <string name="player_rotate_to_portrait_desc">Passer en portrait</string>
+    <string name="settings_glass_perf_subtitle">Flou plus léger sans réfraction pour un défilement fluide et plus d\'autonomie</string>
+    <string name="settings_glass_perf_title">Mode performance du verre</string>
+    <string name="settings_progressive_blur_subtitle">Fond en douceur le bord supérieur dans le contenu lors du défilement</string>
+    <string name="settings_progressive_blur_title">Flou progressif de l\'en-tête</string>
+    <string name="settings_refresh_rate_auto">Auto</string>
+    <string name="settings_refresh_rate_auto_desc">Suit le taux de rafraîchissement adaptatif du système</string>
+    <string name="settings_refresh_rate_fixed_desc">Privilégie %1$d Hz si pris en charge</string>
+    <string name="settings_refresh_rate_title">Taux de rafraîchissement</string>
 </resources>

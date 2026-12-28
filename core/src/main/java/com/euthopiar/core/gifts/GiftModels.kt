@@ -437,11 +437,21 @@ data class EntitlementSnapshot(
 
     fun unlockedAppIcons(): List<UnlockedCosmeticItem> = unlockedCosmetics(CosmeticSlot.APP_ICON)
 
-    fun hasCosmetic(slot: CosmeticSlot, key: String): Boolean =
-        unlockedCosmetics(slot).any { it.key == key }
+    fun hasCosmetic(slot: CosmeticSlot, key: String): Boolean {
+        val clean = CosmeticSanitizer.sanitizeCosmeticKey(key) ?: key.trim().lowercase()
+        if (slot == CosmeticSlot.PIXEL_BANNER && clean == FREE_STARTER_BANNER_KEY) return true
+        return unlockedCosmetics(slot).any { it.key == key }
+    }
 
-    fun findCosmetic(slot: CosmeticSlot, key: String?): UnlockedCosmeticItem? =
-        if (key.isNullOrBlank()) null else unlockedCosmetics(slot).firstOrNull { it.key == key }
+    fun findCosmetic(slot: CosmeticSlot, key: String?): UnlockedCosmeticItem? {
+        if (key.isNullOrBlank()) return null
+        val found = unlockedCosmetics(slot).firstOrNull { it.key == key }
+        if (found != null) return found
+        val clean = CosmeticSanitizer.sanitizeCosmeticKey(key) ?: key.trim().lowercase()
+        return if (slot == CosmeticSlot.PIXEL_BANNER && clean == FREE_STARTER_BANNER_KEY) {
+            FREE_STARTER_BANNER_ITEM
+        } else null
+    }
 
     /**
      * When a verified server-signed receipt carries [CREATOR_ALL_ACCESS_FEATURE] or
@@ -481,6 +491,14 @@ data class EntitlementSnapshot(
     companion object {
         const val CREATOR_ALL_ACCESS_FEATURE = "creator_all_access"
         const val ALL_COSMETICS_ACCESS_FEATURE = "all_cosmetics_access"
+        const val FREE_STARTER_BANNER_KEY = "scene.summer_meadow"
+        val FREE_STARTER_BANNER_ITEM = UnlockedCosmeticItem(
+            slot = CosmeticSlot.PIXEL_BANNER,
+            key = FREE_STARTER_BANNER_KEY,
+            label = "Summer Meadow",
+            sourceTitle = "Free starter scene",
+            grantCategory = GiftCategory.GOODWILL,
+        )
         val EMPTY = EntitlementSnapshot()
     }
 }

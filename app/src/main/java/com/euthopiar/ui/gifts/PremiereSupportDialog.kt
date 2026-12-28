@@ -232,7 +232,10 @@ fun PremiereSupportDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         IsolateSeparateWindowOverlayLocals {
-            ApplyWindowBlurEffect(dismissing = false)
+            ApplyWindowBlurEffect(
+                blurRadiusPx = EuthopiarDialogTokens.DefaultWindowBlurPx,
+                dismissing = false,
+            )
             PremiereSupportOverlayContent(
                 isReminderMode = isReminderMode,
                 hazeState = null,
@@ -440,14 +443,9 @@ fun PremiereSupportOverlayContent(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        val spotlightRadiusPx = with(density) { maxOf(maxWidth, maxHeight).toPx() * 0.65f }
-        val spotlightBrush = remember(glassStyle, spotlightRadiusPx, overlayDepth) {
-            EuthopiarDialogTokens.spotlightScrimBrush(glassStyle, spotlightRadiusPx, overlayDepth = overlayDepth)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(spotlightBrush)
+        com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+            overlayDepth = overlayDepth,
+            blurActiveOverride = if (hazeState != null) true else null,
         )
         val reservedVertical = if (isReminderMode) 112.dp else 48.dp
         val dialogHeight = EuthopiarDialogTokens.maxDialogHeight(

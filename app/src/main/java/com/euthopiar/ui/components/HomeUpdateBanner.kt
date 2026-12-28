@@ -132,24 +132,53 @@ fun HomeUpdateBanner(
                             onClick = { onOpenUpdatePopup(availableRelease, currentVersion) }
                         )
                         .tvFocusable(shape = ShapeFull, focusedScale = 1.02f)
-                        .padding(start = Dimens.spacing16, end = Dimens.spacing4, top = Dimens.spacing4, bottom = Dimens.spacing4),
+                        .padding(start = 14.dp, end = Dimens.spacing4, top = 5.dp, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
                         imageVector = LucideIcons.Download,
                         contentDescription = null,
-                        tint = EuthopiarColors.TextWhite88,
-                        modifier = Modifier.size(Dimens.iconS)
+                        tint = androidx.compose.ui.graphics.Color(0xFF6EF2B7),
+                        modifier = Modifier.size(15.dp)
                     )
-                    Text(
-                        text = "Update v${availableRelease.versionName} available",
-                        style = AppTypography.labelMedium.tabularNumbers(),
-                        color = EuthopiarColors.TextWhite96,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
+                    Column(modifier = Modifier.weight(1f, fill = true)) {
+                        Text(
+                            text = "Euthopiar ${availableRelease.versionName} ready",
+                            style = AppTypography.labelMedium.tabularNumbers(),
+                            color = EuthopiarColors.TextWhite96,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val sizeMb = if (availableRelease.apkSizeBytes > 0L) {
+                            String.format(java.util.Locale.US, "%.1f MB · Release APK", availableRelease.apkSizeBytes / 1048576.0)
+                        } else {
+                            "Release APK"
+                        }
+                        Text(
+                            text = sizeMb,
+                            style = AppTypography.labelSmall.tabularNumbers(),
+                            color = EuthopiarColors.TextWhite54,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(ShapeFull)
+                            .background(androidx.compose.ui.graphics.Color(0xFFF5F5F7))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "View",
+                            style = AppTypography.labelSmall.copy(
+                                color = androidx.compose.ui.graphics.Color(0xFF09090C),
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
+                            ),
+                            maxLines = 1
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .size(Dimens.minTouchTarget)

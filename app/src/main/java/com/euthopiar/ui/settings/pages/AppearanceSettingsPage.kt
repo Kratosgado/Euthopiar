@@ -12,23 +12,35 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.foundation.Image
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -48,89 +61,98 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.euthopiar.R
 import com.euthopiar.core.model.ContentRegionPreset
+import com.euthopiar.data.gifts.LocalEntitlements
+import com.euthopiar.data.icons.AppIconManager
+import com.euthopiar.data.preferences.AppFontManager
 import com.euthopiar.data.preferences.AppLanguage
 import com.euthopiar.data.preferences.CardScaleMode
 import com.euthopiar.data.preferences.EpisodeLayoutStyle
 import com.euthopiar.data.preferences.GlassStyle
 import com.euthopiar.data.preferences.MediaDetailsLayoutStyle
+import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.data.preferences.SectionLabelStyle
+import com.euthopiar.data.preferences.SettingsAmbienceSource
 import com.euthopiar.data.preferences.Top10Style
+import com.euthopiar.ui.components.EuthopiarControlSurface
 import com.euthopiar.ui.components.EuthopiarGlassDialog
+import com.euthopiar.ui.components.EuthopiarSegmentOption
+import com.euthopiar.ui.components.EuthopiarSegmentShape
+import com.euthopiar.ui.components.EuthopiarSegmentSize
+import com.euthopiar.ui.components.EuthopiarSegmentedControl
+import com.euthopiar.ui.icons.AppIconArtwork
 import com.euthopiar.ui.longpress.LongPressSheetStyle
-import com.euthopiar.ui.settings.components.*
+import com.euthopiar.ui.settings.components.AppLanguagePickerDialog
+import com.euthopiar.ui.settings.components.SettingsScaffold
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3DrawerHeaderRow
+import com.euthopiar.ui.settings.components.SettingsV3DrawerWell
+import com.euthopiar.ui.settings.components.SettingsV3NavRow
+import com.euthopiar.ui.settings.components.SettingsV3ResetPill
+import com.euthopiar.ui.settings.components.SettingsV3SectionLabel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3ToggleRow
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.theme.AppFontFamily
-import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.Dimens
-import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
-import com.euthopiar.ui.util.findActivity
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeL
-import com.euthopiar.ui.theme.ShapeM
-import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.pressable
-import com.euthopiar.ui.theme.tabularNumbers
-import dev.chrisbanes.haze.HazeState
 
 /**
- * Redesigned "Appearance" Settings Screen (formerly "Appearance & Interface").
+ * Option A V3.1 Appearance Settings — resectioned from 2 overloaded walls into 5 calm tonal slabs:
+ * 1. Theme & glass (AMOLED promoted first, Glass material, collapsed Blur & effects drawer, App icon)
+ * 2. Home & catalog (Catalog regions, Poster size, Section header style, Top 10, minimal Stream badges drawer)
+ * 3. Details & cards (5 Media details wireframes, 2-up Episodes layout, Long-press preview)
+ * 4. Language & typography (App language picker dialog, Typography subpage)
+ * 5. Motion & display (Reduce motion, Haptic feedback; refresh rate is automatic via system adaptive mode)
  *
- * Strict High-Fidelity Design Specifications:
- * - Editorial Top Bar with 40x40dp glass back button & crossfading collapsed title.
- * - Bold 32sp Medium headline ("Appearance").
- * - Upgraded "LIVE INTERFACE STAGE" preview card:
- *   - Architectural glass frame (20dp corners, 5% white glass fill, 18dp blur).
- *   - Live section title preview reacting to Accent bar / Eyebrow / Rule line (pure white accent bar, never yellow).
- *   - 3-Poster miniature row with live width/height resizing matching Flagship / Balanced / Compact.
- *   - Live Top 10 rank reactivity ("01", "02", "03" tabular numerals with white glow or glass corner badge).
- * - Section 1: HOME CATALOG & SCALING with 3 Monochrome Segmented Pill Rows (no red borders or fills).
- * - Section 2: CARDS & MICRO-INTERACTIONS with Frosted Glass Floating Popover for Long-Press style,
- *   and Custom Glass Toggles (48x28dp) for Reduce Motion and AMOLED True Black.
- * - Bottom "Reset interface defaults" glass pill wired to shared Glass Confirmation Dialog.
- * - 100% monochrome design language, 98% press scale on all interactive elements.
+ * Every segmented selector uses `EuthopiarControlSurface.AMOLED` for crisp white active thumbs.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppearanceSettingsPage(
     onBack: () -> Unit,
     onOpenCatalogRegions: () -> Unit = {},
     onOpenTypography: () -> Unit = {},
+    onOpenAppLanguage: () -> Unit = {},
     onOpenGiftBox: () -> Unit = {},
     viewModel: AppearanceSettingsViewModel = viewModel(),
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
+    val context = LocalContext.current
+    val isAmoled = LocalAmoledMode.current
+    val reduceMotion = LocalReduceMotion.current
+    val entitlements = LocalEntitlements.current
 
     val contentRegionPresets by viewModel.contentRegionPresets.collectAsState()
     val cardScale by viewModel.cardScaleMode.collectAsState()
     val top10Style by viewModel.top10Style.collectAsState()
     val sectionLabelStyle by viewModel.sectionLabelStyle.collectAsState()
     val longPressStyle by viewModel.longPressStyle.collectAsState()
-    val reduceMotion by viewModel.reduceMotion.collectAsState()
+    val reduceMotionPref by viewModel.reduceMotion.collectAsState()
     val hapticFeedbackEnabled by viewModel.hapticFeedbackEnabled.collectAsState()
     val amoledMode by viewModel.amoledMode.collectAsState()
     val uiBlurEnabled by viewModel.uiBlurEnabled.collectAsState()
     val glassStyle by viewModel.glassStyle.collectAsState()
+    val settingsAmbienceSource by viewModel.settingsAmbienceSource.collectAsState()
     val glassPerformanceMode by viewModel.glassPerformanceMode.collectAsState()
     val progressiveTopBlur by viewModel.progressiveTopBlur.collectAsState()
-    val preferredRefreshRateHz by viewModel.preferredRefreshRateHz.collectAsState()
     val mediaDetailsLayoutStyle by viewModel.mediaDetailsLayoutStyle.collectAsState()
     val episodeLayoutStyle by viewModel.episodeLayoutStyle.collectAsState()
     val appLanguageTag by viewModel.appLanguageTag.collectAsState()
     val activeAppIconId by viewModel.appIconId.collectAsState()
-    val entitlements = com.euthopiar.data.gifts.LocalEntitlements.current
-    val context = LocalContext.current
 
     var showResetDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var blurDrawerExpanded by rememberSaveable { mutableStateOf(false) }
 
     val activeLanguage = AppLanguage.fromTag(appLanguageTag)
     val languageSummary = if (activeLanguage == AppLanguage.SYSTEM) {
@@ -139,814 +161,498 @@ fun AppearanceSettingsPage(
         activeLanguage.nativeName
     }
 
+    val regionSummary = remember(contentRegionPresets) {
+        ContentRegionPreset.formatSelectionSummary(contentRegionPresets)
+    }
+
+    val typoPrefs = remember(context) { PreferencesRepository.getInstance(context) }
+    val typoSync = remember(context) { AppFontManager.readSyncState(context) }
+    val typoState by typoPrefs.typographyState.collectAsState(initial = typoSync)
+
     SettingsScaffold(
         title = stringResource(R.string.settings_appearance_title),
         onBack = onBack,
         modifier = modifier
     ) { hazeState ->
 
-        // Upgraded Top Preview Card — "LIVE INTERFACE STAGE"
-        LiveInterfaceStageCard(
+        // Top Hero — Live preview
+        LivePreviewStageCard(
             cardScale = cardScale,
             top10Style = top10Style,
             sectionLabelStyle = sectionLabelStyle,
-            hazeState = hazeState
+            isAmoled = isAmoled,
+            reduceMotion = reduceMotion,
         )
 
-        // Section 1: Home Catalog & Scaling
-        OpenSettingsSectionHeader(title = stringResource(R.string.settings_appearance_section_catalog))
+        // ==================== SLAB 1: THEME & GLASS ====================
+        SettingsV3SectionLabel(title = "Theme & glass")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3ToggleRow(
+                title = stringResource(R.string.settings_amoled_title),
+                subtitle = "Pure black OLED surface",
+                checked = amoledMode,
+                onCheckedChange = { viewModel.setAmoledMode(it) }
+            )
 
-        OpenSettingsRow(
-            title = stringResource(R.string.settings_app_language_title),
-            subtitle = stringResource(R.string.settings_app_language_subtitle),
-            onClick = { showLanguageDialog = true },
-            trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = languageSummary,
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = SettingsTokens.TextWhite72
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 148.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = SettingsTokens.TextWhite42,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+            SettingsV3Divider()
+
+            V3SegmentedRow(
+                title = stringResource(R.string.settings_glass_material_title),
+                subtitle = if (!uiBlurEnabled) {
+                    "Enable blur below to preview optics"
+                } else if (glassStyle == GlassStyle.LIQUID) {
+                    "Lens refraction and edge blur"
+                } else {
+                    "24dp frosted acrylic blur"
+                },
+                options = GlassStyle.entries,
+                selected = glassStyle,
+                onSelected = { viewModel.setGlassStyle(it) },
+                labelProvider = { it.label }
+            )
+
+            SettingsV3Divider()
+
+            V3SegmentedRow(
+                title = "Settings ambience",
+                subtitle = settingsAmbienceSource.description,
+                options = SettingsAmbienceSource.entries,
+                selected = settingsAmbienceSource,
+                onSelected = { viewModel.setSettingsAmbienceSource(it) },
+                labelProvider = { it.label }
+            )
+
+            SettingsV3Divider()
+
+            val blurSummary = buildString {
+                append(if (uiBlurEnabled) "Blur on" else "Blur off")
+                append(" · ")
+                append(if (glassPerformanceMode) "Perf on" else "Perf off")
+                append(" · ")
+                append(if (progressiveTopBlur) "Header on" else "Header off")
             }
-        )
-
-        val regionSummary = remember(contentRegionPresets) {
-            ContentRegionPreset.formatSelectionSummary(contentRegionPresets)
-        }
-        val multiRegionSubtitle = stringResource(R.string.settings_catalog_regions_multi_subtitle, contentRegionPresets.size)
-        val regionSubtitle = remember(contentRegionPresets, multiRegionSubtitle) {
-            if (contentRegionPresets.size <= 1) {
-                contentRegionPresets.firstOrNull()?.subtitle ?: ContentRegionPreset.GLOBAL.subtitle
-            } else {
-                multiRegionSubtitle
-            }
-        }
-
-        OpenSettingsRow(
-            title = stringResource(R.string.settings_catalog_regions_title),
-            subtitle = regionSubtitle,
-            onClick = onOpenCatalogRegions,
-            trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = regionSummary,
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = SettingsTokens.TextWhite72
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 148.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = SettingsTokens.TextWhite42,
-                        modifier = Modifier.size(18.dp)
-                    )
+            SettingsV3DrawerHeaderRow(
+                title = "Blur & effects",
+                subtitle = blurSummary,
+                expanded = blurDrawerExpanded,
+                onToggleExpand = {
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                    blurDrawerExpanded = !blurDrawerExpanded
                 }
-            }
-        )
-
-        val typoContext = androidx.compose.ui.platform.LocalContext.current
-        val typoPrefs = remember(typoContext) { com.euthopiar.data.preferences.PreferencesRepository.getInstance(typoContext) }
-        val typoSync = remember(typoContext) { com.euthopiar.data.preferences.AppFontManager.readSyncState(typoContext) }
-        val typoState by typoPrefs.typographyState.collectAsState(initial = typoSync)
-
-        OpenSettingsRow(
-            title = stringResource(R.string.settings_typography_title),
-            subtitle = stringResource(R.string.settings_typography_row_subtitle),
-            onClick = onOpenTypography,
-            trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = typoState.activeSummaryLabel(),
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = SettingsTokens.TextWhite72
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 148.dp)
-                    )
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = SettingsTokens.TextWhite42,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        )
-
-        // 1. Poster Card Scale Row
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            )
+            SettingsV3DrawerWell(
+                isAmoled = isAmoled,
+                expanded = blurDrawerExpanded
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+                SettingsV3ToggleRow(
+                    title = stringResource(R.string.settings_glass_blur_title),
+                    subtitle = "Blur behind menus and dialogs",
+                    checked = uiBlurEnabled,
+                    onCheckedChange = { viewModel.setUiBlurEnabled(it) }
+                )
+                SettingsV3Divider()
+                SettingsV3ToggleRow(
+                    title = stringResource(R.string.settings_glass_perf_title),
+                    subtitle = "Lighter blur for smoother scroll",
+                    checked = glassPerformanceMode,
+                    onCheckedChange = { viewModel.setGlassPerformanceMode(it) }
+                )
+                SettingsV3Divider()
+                SettingsV3ToggleRow(
+                    title = stringResource(R.string.settings_progressive_blur_title),
+                    subtitle = "Feathers top edge on scroll",
+                    checked = progressiveTopBlur,
+                    onCheckedChange = { viewModel.setProgressiveTopBlur(it) }
+                )
+            }
+
+            SettingsV3Divider()
+
+            // App Icon Picker (quiet monochrome chrome; artwork carries color)
+            val activeIcon = AppIconManager.findById(activeAppIconId)
+            val visibleIcons = remember(context) { AppIconManager.availableIcons(context) }
+            val freeCount = remember(visibleIcons) { visibleIcons.count { it.isFree } }
+            val vaultCount = remember(visibleIcons, freeCount) { visibleIcons.size - freeCount }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.spacing16, vertical = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = stringResource(R.string.settings_card_scale_title),
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                            color = SettingsTokens.TextWhite96
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = cardScale.description,
+                        text = "App icon",
                         style = TextStyle(
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Normal,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = SettingsTokens.TextWhite54
+                            fontSize = 15.sp,
+                            color = SettingsV3Tokens.TextPrimary
                         )
+                    )
+                    Text(
+                        text = "${activeIcon?.label ?: "Obsidian"} · $freeCount free, $vaultCount Vault",
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.5.sp,
+                            color = SettingsV3Tokens.IconTint
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                SettingsMetadataChip(
-                    text = "${cardScale.verticalFactor}x",
-                    hazeState = hazeState
-                )
-            }
+                Spacer(modifier = Modifier.height(12.dp))
 
-            MonochromeSegmentedPillRow(
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(visibleIcons, key = { it.id }) { icon ->
+                        val unlocked = AppIconManager.isUnlocked(icon, entitlements)
+                        val selected = icon.id == activeAppIconId
+                        val tileShape = SettingsV3Tokens.TileShape
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(58.dp)
+                                .pressable(
+                                    scaleDown = 0.94f,
+                                    role = Role.RadioButton,
+                                    onClickLabel = if (unlocked) icon.label else "${icon.label} (Supporter Vault)",
+                                    onClick = {
+                                        if (unlocked) {
+                                            if (!selected) {
+                                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                                val ok = viewModel.selectAppIcon(icon.id, entitlements)
+                                                if (ok) {
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        "Switched icon to ${icon.label}",
+                                                        android.widget.Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        } else {
+                                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                            onOpenGiftBox()
+                                        }
+                                    }
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(tileShape)
+                                    .background(SettingsV3Tokens.WellAmoled)
+                                    .border(
+                                        width = if (selected) 1.6.dp else 1.dp,
+                                        color = if (selected) Color.White else SettingsV3Tokens.HairlineStrong,
+                                        shape = tileShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AppIconArtwork(
+                                    icon = icon,
+                                    contentDescription = icon.label,
+                                    usePreviewTeaser = !unlocked,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = if (unlocked) 1f else 0.80f }
+                                )
+                                if (selected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(3.dp)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(SettingsV3Tokens.ActiveWhite),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = "Selected",
+                                            tint = SettingsV3Tokens.DarkInk,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                    }
+                                } else if (!unlocked) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(3.dp)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.82f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.30f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Lock,
+                                            contentDescription = "Locked",
+                                            tint = SettingsV3Tokens.TextPrimary,
+                                            modifier = Modifier.size(9.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = icon.label.substringBefore(" "),
+                                style = TextStyle(
+                                    fontFamily = AppSmallFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (selected) SettingsV3Tokens.TextPrimary else SettingsV3Tokens.IconTint
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ==================== SLAB 2: HOME & CATALOG ====================
+        SettingsV3SectionLabel(title = "Home & catalog")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3NavRow(
+                title = stringResource(R.string.settings_catalog_regions_title),
+                value = regionSummary,
+                onClick = onOpenCatalogRegions
+            )
+
+            SettingsV3Divider()
+
+            V3SegmentedRow(
+                title = stringResource(R.string.settings_card_scale_title),
+                subtitle = "${cardScale.verticalFactor}x vertical · ${cardScale.horizontalFactor}x horizontal",
+                trailingMeta = "${cardScale.verticalFactor}x",
                 options = CardScaleMode.entries,
                 selected = cardScale,
                 onSelected = { viewModel.setCardScaleMode(it) },
-                hazeState = hazeState,
-                labelProvider = { it.name.lowercase().replaceFirstChar { char -> char.uppercase() } }
-            )
-        }
-
-        // 2. Section Header Style Row
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
+                labelProvider = {
+                    when (it) {
+                        CardScaleMode.FLAGSHIP -> "Large"
+                        CardScaleMode.BALANCED -> "Balanced"
+                        CardScaleMode.COMPACT -> "Compact"
+                    }
                 }
-                .padding(vertical = 15.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_section_header_style_title),
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.settings_section_header_style_subtitle),
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
-                )
-            }
+            )
 
-            MonochromeSegmentedPillRow(
+            SettingsV3Divider()
+
+            V3SegmentedRow(
+                title = stringResource(R.string.settings_section_header_style_title),
+                subtitle = "Catalog row title marker",
                 options = SectionLabelStyle.entries,
                 selected = sectionLabelStyle,
                 onSelected = { viewModel.setSectionLabelStyle(it) },
-                hazeState = hazeState,
                 labelProvider = { it.label }
             )
-        }
 
-        // 3. Top 10 Row Styling Row
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_top10_style_title),
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = top10Style.description,
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
-                )
-            }
+            SettingsV3Divider()
 
-            MonochromeSegmentedPillRow(
+            V3SegmentedRow(
+                title = stringResource(R.string.settings_top10_style_title),
+                subtitle = if (top10Style == Top10Style.PosterTinted) "Color bleed numerals" else "Etched OLED outline numerals",
                 options = Top10Style.entries,
                 selected = top10Style,
                 onSelected = { viewModel.setTop10Style(it) },
-                hazeState = hazeState,
                 labelProvider = { it.label }
             )
+
+            SettingsV3Divider()
+
+            StreamBadgesSettingsSection(isAmoled = isAmoled)
         }
 
-        // 4. Media Details Layout Preset Row
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+        // ==================== SLAB 3: DETAILS & CARDS ====================
+        SettingsV3SectionLabel(title = "Details & cards")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Dimens.spacing16, vertical = 14.dp)
+            ) {
                 Text(
                     text = stringResource(R.string.settings_details_layout_title),
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
+                        color = SettingsV3Tokens.TextPrimary
                     )
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = mediaDetailsLayoutStyle.description,
+                    text = "${mediaDetailsLayoutStyle.label} · ${mediaDetailsLayoutStyle.description}",
                     style = TextStyle(
                         fontFamily = AppSmallFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        letterSpacing = 0.15.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = SettingsV3Tokens.TextMuted
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(MediaDetailsLayoutStyle.entries, key = { it.id }) { option ->
+                        DetailsPresetWireframeCard(
+                            style = option,
+                            selected = option == mediaDetailsLayoutStyle,
+                            isAmoled = isAmoled,
+                            reduceMotion = reduceMotion,
+                            onClick = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                viewModel.setMediaDetailsLayoutStyle(option)
+                            }
+                        )
+                    }
+                }
             }
 
-            val layoutAmoled = LocalAmoledMode.current
-            val layoutReduce = LocalReduceMotion.current
+            SettingsV3Divider()
 
-            LazyRow(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = Dimens.spacing12),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(horizontal = Dimens.spacing16, vertical = 14.dp)
             ) {
-                items(MediaDetailsLayoutStyle.entries, key = { it.id }) { option ->
-                    DetailsPresetWireframeCard(
-                        style = option,
-                        selected = option == mediaDetailsLayoutStyle,
-                        isAmoled = layoutAmoled,
-                        reduceMotion = layoutReduce,
-                        onClick = {
-                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                            viewModel.setMediaDetailsLayoutStyle(option)
-                        }
-                    )
-                }
-            }
-        }
-
-        // Episodes Layout: sleek 2-up schematic picker
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = stringResource(R.string.details_episodes_layout_title),
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
+                        color = SettingsV3Tokens.TextPrimary
                     )
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = episodeLayoutStyle.description,
+                    text = if (episodeLayoutStyle == EpisodeLayoutStyle.HORIZONTAL) {
+                        "Wide shelf with inline See all"
+                    } else {
+                        "Stacked rows with descriptions"
+                    },
                     style = TextStyle(
                         fontFamily = AppSmallFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        letterSpacing = 0.15.sp,
-                        color = SettingsTokens.TextWhite54
+                        fontSize = 11.5.sp,
+                        color = SettingsV3Tokens.TextMuted
                     )
                 )
-            }
-            val epAmoled = LocalAmoledMode.current
-            val epReduce = LocalReduceMotion.current
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Dimens.spacing12),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                EpisodeLayoutStyle.entries.forEach { option ->
-                    EpisodeLayoutWireframeCard(
-                        style = option,
-                        selected = option == episodeLayoutStyle,
-                        isAmoled = epAmoled,
-                        reduceMotion = epReduce,
-                        onClick = {
-                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                            viewModel.setEpisodeLayoutStyle(option)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
 
-        // App Icon Picker (Obsidian default + 2 Free + 4 Premium Vault cosmetics)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            val activeIcon = com.euthopiar.data.icons.AppIconManager.findById(activeAppIconId)
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "App icon",
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "${activeIcon?.label ?: "Obsidian"} · Launcher may take a moment to refresh",
-                    style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        letterSpacing = 0.15.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
-                )
-            }
+                Spacer(modifier = Modifier.height(12.dp))
 
-            val visibleIcons = remember(context) {
-                com.euthopiar.data.icons.AppIconManager.availableIcons(context)
-            }
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = Dimens.spacing12),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(visibleIcons, key = { it.id }) { icon ->
-                    val unlocked = com.euthopiar.data.icons.AppIconManager.isUnlocked(icon, entitlements)
-                    val selected = icon.id == activeAppIconId
-                    val shape = RoundedCornerShape(16.dp)
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(68.dp)
-                            .pressable(
-                                scaleDown = 0.94f,
-                                role = Role.RadioButton,
-                                onClickLabel = if (unlocked) icon.label else "${icon.label} (Supporter Vault)",
-                                onClick = {
-                                    if (unlocked) {
-                                        if (!selected) {
-                                            try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                                            val ok = viewModel.selectAppIcon(icon.id, entitlements)
-                                            if (ok) {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "Switched icon to ${icon.label}",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            }
-                                        }
-                                    } else {
-                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                                        onOpenGiftBox()
-                                    }
-                                }
-                            )
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(60.dp)
-                                .clip(shape)
-                                .background(Color(0xFF0E1015))
-                                .border(
-                                    width = if (selected) 1.6.dp else 0.75.dp,
-                                    color = when {
-                                        selected -> Color.White
-                                        !unlocked -> icon.accentColor.copy(alpha = 0.42f)
-                                        else -> SettingsTokens.HairlineBorder
-                                    },
-                                    shape = shape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            com.euthopiar.ui.icons.AppIconArtwork(
-                                icon = icon,
-                                contentDescription = icon.label,
-                                usePreviewTeaser = !unlocked,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = if (unlocked) 1f else 0.78f }
-                            )
-                            if (selected) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(4.dp)
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = "Selected",
-                                        tint = Color(0xFF0A0B0E),
-                                        modifier = Modifier.size(11.dp)
-                                    )
-                                }
-                            } else if (!unlocked) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(4.dp)
-                                        .size(18.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.72f))
-                                        .border(0.75.dp, icon.accentColor.copy(alpha = 0.65f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Lock,
-                                        contentDescription = "Locked",
-                                        tint = icon.accentColor,
-                                        modifier = Modifier.size(10.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = icon.label.substringBefore(" "),
-                            style = TextStyle(
-                                fontFamily = AppSmallFontFamily,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) SettingsTokens.TextWhite96 else SettingsTokens.TextWhite54
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    EpisodeLayoutStyle.entries.forEach { option ->
+                        EpisodeLayoutWireframeCard(
+                            style = option,
+                            selected = option == episodeLayoutStyle,
+                            isAmoled = isAmoled,
+                            reduceMotion = reduceMotion,
+                            onClick = {
+                                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                                viewModel.setEpisodeLayoutStyle(option)
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
-        }
 
-        // Section 2: Cards & Micro-Interactions
-        StreamBadgesSettingsSection()
+            SettingsV3Divider()
 
-        OpenSettingsSectionHeader(title = stringResource(R.string.settings_appearance_section_cards))
-
-        // Glass material selector: Classic Frosted vs Apple Liquid Glass
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_glass_material_title),
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = if (!uiBlurEnabled) {
-                        stringResource(R.string.settings_glass_blur_off_hint)
-                    } else {
-                        glassStyle.description
-                    },
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
-                )
-            }
-
-            MonochromeSegmentedPillRow(
-                options = GlassStyle.entries,
-                selected = glassStyle,
-                onSelected = { viewModel.setGlassStyle(it) },
-                hazeState = hazeState,
-                labelProvider = { it.label }
-            )
-        }
-
-        // Long-press preview style selector: Glass menu vs Trailer card (1-tap inline segmented pill)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-                .padding(vertical = 15.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = stringResource(R.string.settings_long_press_preview_title),
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        lineHeight = 19.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = longPressStyle.description,
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = SettingsTokens.TextWhite54
-                    )
-                )
-            }
-
-            MonochromeSegmentedPillRow(
+            V3SegmentedRow(
+                title = stringResource(R.string.settings_long_press_preview_title),
+                subtitle = if (longPressStyle == LongPressSheetStyle.GLASS_MENU) {
+                    "Poster fly-out with glass menu"
+                } else {
+                    "Inline 16:9 trailer preview sheet"
+                },
                 options = LongPressSheetStyle.entries,
                 selected = longPressStyle,
                 onSelected = { viewModel.setLongPressStyle(it) },
-                hazeState = hazeState,
                 labelProvider = { it.displayName }
             )
         }
 
-        OpenSettingsToggleRow(
-            title = stringResource(R.string.settings_reduce_motion_title),
-            subtitle = stringResource(R.string.settings_reduce_motion_appearance_subtitle),
-            checked = reduceMotion,
-            onCheckedChange = { viewModel.setReduceMotion(it) },
-            hazeState = hazeState
-        )
-
-        OpenSettingsToggleRow(
-            title = stringResource(R.string.settings_haptic_feedback_title),
-            subtitle = stringResource(R.string.settings_haptic_feedback_subtitle),
-            checked = hapticFeedbackEnabled,
-            onCheckedChange = { viewModel.setHapticFeedbackEnabled(it) },
-            hazeState = hazeState
-        )
-
-        OpenSettingsToggleRow(
-            title = stringResource(R.string.settings_glass_blur_title),
-            subtitle = stringResource(R.string.settings_glass_blur_subtitle),
-            checked = uiBlurEnabled,
-            onCheckedChange = { viewModel.setUiBlurEnabled(it) },
-            hazeState = hazeState
-        )
-
-        OpenSettingsToggleRow(
-            title = stringResource(R.string.settings_glass_perf_title),
-            subtitle = stringResource(R.string.settings_glass_perf_subtitle),
-            checked = glassPerformanceMode,
-            onCheckedChange = { viewModel.setGlassPerformanceMode(it) },
-            hazeState = hazeState
-        )
-
-        OpenSettingsToggleRow(
-            title = stringResource(R.string.settings_progressive_blur_title),
-            subtitle = stringResource(R.string.settings_progressive_blur_subtitle),
-            checked = progressiveTopBlur,
-            onCheckedChange = { viewModel.setProgressiveTopBlur(it) },
-            hazeState = hazeState
-        )
-
-        val hostActivity = remember(context) { context.findActivity() }
-        val config = androidx.compose.ui.platform.LocalConfiguration.current
-        val refreshRateOptions = remember(hostActivity, config.screenWidthDp, config.screenHeightDp) {
-            val supported = hostActivity?.let { com.euthopiar.ui.util.DisplayRefreshRates.supportedRefreshRates(it) }
-                .orEmpty()
-            if (supported.size > 1) listOf(0) + supported else emptyList()
-        }
-        if (refreshRateOptions.isNotEmpty()) {
-            val activeRate = if (preferredRefreshRateHz in refreshRateOptions) preferredRefreshRateHz else 0
-            val autoLabel = stringResource(R.string.settings_refresh_rate_auto)
-            val compactLabels = refreshRateOptions.size >= 4
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawBehind {
-                        drawLine(
-                            color = SettingsTokens.HairlineDivider,
-                            start = Offset(0f, size.height),
-                            end = Offset(size.width, size.height),
-                            strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                        )
-                    }
-                    .padding(vertical = 15.dp)
-            ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+        // ==================== SLAB 4: LANGUAGE & TYPOGRAPHY ====================
+        SettingsV3SectionLabel(title = "Language & typography")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3NavRow(
+                title = stringResource(R.string.settings_app_language_title),
+                value = languageSummary,
+                leadingIcon = Icons.Outlined.Language,
+                onClick = onOpenAppLanguage
+            )
+            SettingsV3Divider(startIndent = SettingsV3Tokens.DividerIndentWithIcon)
+            SettingsV3NavRow(
+                title = stringResource(R.string.settings_typography_title),
+                value = typoState.activeSummaryLabel(),
+                leadingGlyph = {
                     Text(
-                        text = stringResource(R.string.settings_refresh_rate_title),
+                        text = "Aa",
                         style = TextStyle(
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                            color = SettingsTokens.TextWhite96
+                            fontSize = 13.sp,
+                            color = SettingsV3Tokens.IconTint
                         )
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (activeRate == 0) {
-                            stringResource(R.string.settings_refresh_rate_auto_desc)
-                        } else {
-                            stringResource(R.string.settings_refresh_rate_fixed_desc, activeRate)
-                        },
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = SettingsTokens.TextWhite54
-                        )
-                    )
-                }
-                MonochromeSegmentedPillRow(
-                    options = refreshRateOptions,
-                    selected = activeRate,
-                    onSelected = { hz -> viewModel.setPreferredRefreshRateHz(hz) },
-                    hazeState = hazeState,
-                    equalWidth = refreshRateOptions.size <= 3,
-                    labelProvider = { hz ->
-                        when {
-                            hz == 0 -> autoLabel
-                            compactLabels -> "$hz"
-                            else -> "$hz Hz"
-                        }
-                    }
-                )
-            }
-        }
-
-        OpenSettingsToggleRow(
-            title = stringResource(R.string.settings_amoled_title),
-            subtitle = stringResource(R.string.settings_amoled_subtitle),
-            checked = amoledMode,
-            onCheckedChange = { viewModel.setAmoledMode(it) },
-            hazeState = hazeState
-        )
-
-        // Bottom "Reset interface defaults" pill
-        SettingsResetPill(
-            text = stringResource(R.string.settings_appearance_reset_pill),
-            onClick = { showResetDialog = true },
-            hazeState = hazeState
-        )
-
-        if (showLanguageDialog) {
-            AppLanguagePickerDialog(
-                selectedTag = appLanguageTag,
-                onSelect = { chosen ->
-                    viewModel.setAppLanguageTag(chosen.tag)
-                    showLanguageDialog = false
                 },
-                onDismiss = { showLanguageDialog = false },
-                hazeState = hazeState
+                onClick = onOpenTypography
             )
         }
 
-        // Shared Glass Confirmation Dialog
+        // ==================== SLAB 5: MOTION & DISPLAY ====================
+        SettingsV3SectionLabel(title = "Motion & display")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3ToggleRow(
+                title = stringResource(R.string.settings_reduce_motion_title),
+                subtitle = "Disables spring animations",
+                checked = reduceMotionPref,
+                onCheckedChange = { viewModel.setReduceMotion(it) }
+            )
+
+            SettingsV3Divider()
+
+            SettingsV3ToggleRow(
+                title = stringResource(R.string.settings_haptic_feedback_title),
+                subtitle = "Vibration on taps and toggles",
+                checked = hapticFeedbackEnabled,
+                onCheckedChange = { viewModel.setHapticFeedbackEnabled(it) }
+            )
+        }
+
+        // Quiet Reset Pill
+        SettingsV3ResetPill(
+            text = stringResource(R.string.settings_appearance_reset_pill),
+            isAmoled = isAmoled,
+            onClick = { showResetDialog = true }
+        )
+
         if (showResetDialog) {
             EuthopiarGlassDialog(
                 title = stringResource(R.string.settings_appearance_reset_title),
                 message = stringResource(R.string.settings_appearance_reset_message),
                 confirmText = stringResource(R.string.settings_appearance_reset_confirm),
                 dismissText = stringResource(R.string.action_cancel),
+                hazeState = hazeState,
                 onConfirm = {
                     try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
                     viewModel.resetDefaults()
@@ -958,31 +664,98 @@ fun AppearanceSettingsPage(
     }
 }
 
-/**
- * Architectural Glass Stage Card — "LIVE INTERFACE STAGE"
- */
 @Composable
-private fun LiveInterfaceStageCard(
+private fun <T> V3SegmentedRow(
+    title: String,
+    subtitle: String,
+    options: List<T>,
+    selected: T,
+    onSelected: (T) -> Unit,
+    labelProvider: (T) -> String,
+    trailingMeta: String? = null,
+    equalWidth: Boolean = true,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.spacing16, vertical = 14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = TextStyle(
+                    fontFamily = AppFontFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 15.sp,
+                    color = SettingsV3Tokens.TextPrimary
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (!trailingMeta.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = trailingMeta,
+                    style = TextStyle(
+                        fontFamily = AppSmallFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        fontFeatureSettings = "tnum",
+                        color = SettingsV3Tokens.TextSecondary
+                    )
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = subtitle,
+            style = TextStyle(
+                fontFamily = AppSmallFontFamily,
+                fontSize = 11.5.sp,
+                color = SettingsV3Tokens.TextMuted
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        EuthopiarSegmentedControl(
+            options = options.map { EuthopiarSegmentOption(value = it, label = labelProvider(it)) },
+            selectedValue = selected,
+            onSelect = onSelected,
+            shape = EuthopiarSegmentShape.ROUNDED,
+            size = EuthopiarSegmentSize.REGULAR,
+            equalWidth = equalWidth,
+            surface = EuthopiarControlSurface.AMOLED,
+            selectionRole = Role.RadioButton,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun LivePreviewStageCard(
     cardScale: CardScaleMode,
     top10Style: Top10Style,
     sectionLabelStyle: SectionLabelStyle,
-    hazeState: HazeState,
+    isAmoled: Boolean,
+    reduceMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val reduceMotion = LocalReduceMotion.current
-
-    // Animated poster dimensions based on scale mode
     val targetWidth = when (cardScale) {
-        CardScaleMode.FLAGSHIP -> 64.dp
-        CardScaleMode.BALANCED -> 56.dp
+        CardScaleMode.FLAGSHIP -> 60.dp
+        CardScaleMode.BALANCED -> 54.dp
         CardScaleMode.COMPACT -> 48.dp
     }
     val targetHeight = when (cardScale) {
-        CardScaleMode.FLAGSHIP -> 90.dp
-        CardScaleMode.BALANCED -> 78.dp
-        CardScaleMode.COMPACT -> 68.dp
+        CardScaleMode.FLAGSHIP -> 84.dp
+        CardScaleMode.BALANCED -> 74.dp
+        CardScaleMode.COMPACT -> 66.dp
     }
-
     val animatedWidth by animateDpAsState(
         targetValue = targetWidth,
         animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f),
@@ -993,20 +766,19 @@ private fun LiveInterfaceStageCard(
         animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 420f),
         label = "posterHeight"
     )
+    val scaleName = when (cardScale) {
+        CardScaleMode.FLAGSHIP -> "Large"
+        CardScaleMode.BALANCED -> "Balanced"
+        CardScaleMode.COMPACT -> "Compact"
+    }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(ShapeL)
-            .background(EuthopiarColors.SurfaceLow)
-            .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeL)
-            .padding(Dimens.spacing16)
-    ) {
+    SettingsV3Slab(isAmoled = isAmoled, modifier = modifier) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(Dimens.spacing12)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Dimens.spacing16),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header Row: Preview label + Active Scale Preset Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1014,25 +786,39 @@ private fun LiveInterfaceStageCard(
             ) {
                 Text(
                     text = stringResource(R.string.settings_live_preview),
-                    style = AppGlassTypography.sectionLabel.copy(color = EuthopiarColors.TextWhite45)
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = SettingsV3Tokens.TextSecondary
+                    )
                 )
-
-                SettingsMetadataChip(
-                    text = "${cardScale.name.lowercase().replaceFirstChar { it.uppercase() }} (${cardScale.verticalFactor}x)",
-                    hazeState = hazeState
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A1A20))
+                        .border(1.dp, SettingsV3Tokens.Hairline, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "$scaleName · ${cardScale.verticalFactor}x",
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            fontFeatureSettings = "tnum",
+                            color = SettingsV3Tokens.TextPrimary
+                        )
+                    )
+                }
             }
 
-            // Live Section Title Preview ("Trending movies")
             AnimatedContent(
                 targetState = sectionLabelStyle,
                 transitionSpec = {
-                    if (reduceMotion) {
-                        fadeIn(snap()) togetherWith fadeOut(snap())
-                    } else {
-                        fadeIn(tween(Motion.DurationPopoverEnter, easing = Motion.EaseOutQuint)) togetherWith
-                            fadeOut(tween(Motion.DurationPopoverExit))
-                    }
+                    if (reduceMotion) fadeIn(snap()) togetherWith fadeOut(snap())
+                    else fadeIn(tween(Motion.DurationPopoverEnter, easing = Motion.EaseOutQuint)) togetherWith
+                        fadeOut(tween(Motion.DurationPopoverExit))
                 },
                 label = "sectionLabelPreview"
             ) { style ->
@@ -1043,7 +829,6 @@ private fun LiveInterfaceStageCard(
                 ) {
                     when (style) {
                         SectionLabelStyle.AccentBar -> {
-                            // 2dp wide by 12dp tall pure white vertical pill bar (#FFFFFF, never yellow)
                             Box(
                                 modifier = Modifier
                                     .width(2.dp)
@@ -1057,25 +842,21 @@ private fun LiveInterfaceStageCard(
                                     fontFamily = AppFontFamily,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 13.sp,
-                                    lineHeight = 16.sp,
-                                    color = Color.White.copy(alpha = 0.95f)
+                                    color = SettingsV3Tokens.TextPrimary
                                 )
                             )
                         }
                         SectionLabelStyle.Eyebrow -> {
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.settings_preview_trending_movies_upper),
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = FontWeight.Medium,
-                                        fontSize = 10.sp,
-                                        lineHeight = 13.sp,
-                                        letterSpacing = (10 * 0.09).sp,
-                                        color = Color.White.copy(alpha = 0.60f)
-                                    )
+                            Text(
+                                text = stringResource(R.string.settings_preview_trending_movies_upper),
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.9.sp,
+                                    color = Color.White.copy(alpha = 0.62f)
                                 )
-                            }
+                            )
                         }
                         SectionLabelStyle.RuleLine -> {
                             Text(
@@ -1084,12 +865,11 @@ private fun LiveInterfaceStageCard(
                                     fontFamily = AppFontFamily,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 13.sp,
-                                    lineHeight = 16.sp,
-                                    color = Color.White.copy(alpha = 0.95f)
+                                    color = SettingsV3Tokens.TextPrimary
                                 )
                             )
                             HorizontalDivider(
-                                thickness = SettingsTokens.HairlineWidth,
+                                thickness = 0.75.dp,
                                 color = Color.White.copy(alpha = 0.16f),
                                 modifier = Modifier.weight(1f)
                             )
@@ -1098,53 +878,90 @@ private fun LiveInterfaceStageCard(
                 }
             }
 
-            // Live 3-Poster Miniature Row
-            LiveInterfaceMiniPosterRow(
-                animatedWidth = animatedWidth,
-                animatedHeight = animatedHeight,
-                top10Style = top10Style,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                LivePreviewMiniPosterRow(
+                    animatedWidth = animatedWidth,
+                    animatedHeight = animatedHeight,
+                    top10Style = top10Style
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "Surface",
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.sp,
+                            color = SettingsV3Tokens.TextMuted
+                        )
+                    )
+                    Text(
+                        text = if (isAmoled) "AMOLED black" else "Obsidian slate",
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = SettingsV3Tokens.TextPrimary
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Top 10",
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.sp,
+                            color = SettingsV3Tokens.TextMuted
+                        )
+                    )
+                    Text(
+                        text = top10Style.label,
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = SettingsV3Tokens.TextPrimary
+                        )
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LiveInterfaceMiniPosterRow(
-    animatedWidth: androidx.compose.ui.unit.Dp,
-    animatedHeight: androidx.compose.ui.unit.Dp,
+private fun LivePreviewMiniPosterRow(
+    animatedWidth: Dp,
+    animatedHeight: Dp,
     top10Style: Top10Style,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val rankAlphas = listOf(0.92f, 0.60f, 0.35f)
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val rankAlphas = listOf(0.92f, 0.62f, 0.38f)
         val rankLabels = listOf("01", "02", "03")
+        val density = LocalDensity.current
 
         for (i in 0 until 3) {
             Box(
                 modifier = Modifier
                     .width(animatedWidth)
                     .height(animatedHeight)
-                    .clip(ShapeM)
+                    .clip(SettingsV3Tokens.ControlShape)
                     .drawWithCache {
                         val posterGradient = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.11f),
+                            0.0f to Color.White.copy(alpha = 0.14f),
                             1.0f to Color.White.copy(alpha = 0.03f),
                             start = Offset.Zero,
                             end = Offset(size.width, size.height)
                         )
-                        onDrawBehind {
-                            drawRect(brush = posterGradient)
-                        }
+                        onDrawBehind { drawRect(brush = posterGradient) }
                     }
-                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeM),
+                    .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.ControlShape),
                 contentAlignment = Alignment.BottomStart
             ) {
                 if (top10Style == Top10Style.PosterTinted) {
-                    val density = LocalDensity.current
-                    val glowRadiusPx = with(density) { 36.dp.toPx() }
-                    val glowCenterX = with(density) { 16.dp.toPx() }
+                    val glowRadiusPx = with(density) { 34.dp.toPx() }
+                    val glowCenterX = with(density) { 15.dp.toPx() }
                     val glowCenterYOffset = with(density) { 14.dp.toPx() }
                     Box(
                         modifier = Modifier
@@ -1165,29 +982,28 @@ private fun LiveInterfaceMiniPosterRow(
                         style = TextStyle(
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Medium,
-                            fontSize = 18.sp,
-                            lineHeight = 20.sp,
+                            fontSize = 17.sp,
+                            lineHeight = 19.sp,
                             fontFeatureSettings = "tnum",
                             color = Color.White.copy(alpha = rankAlphas[i])
                         ),
-                        modifier = Modifier.padding(start = 5.dp, bottom = 3.dp)
+                        modifier = Modifier.padding(start = 6.dp, bottom = 4.dp)
                     )
                 } else {
-                    val density = LocalDensity.current
-                    val miniStrokePx = with(density) { 1.35.dp.toPx() }
+                    val miniStrokePx = with(density) { 1.3.dp.toPx() }
                     val outlineBrush = Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = 0.92f),
                         0.58f to Color(0xFFCBD5E1).copy(alpha = 0.54f),
                         1.0f to Color(0xFF8D99AE).copy(alpha = 0.28f)
                     )
-                    Box(modifier = Modifier.padding(start = 5.dp, bottom = 3.dp)) {
+                    Box(modifier = Modifier.padding(start = 6.dp, bottom = 4.dp)) {
                         Text(
                             text = rankLabels[i],
                             style = TextStyle(
                                 fontFamily = AppFontFamily,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 20.sp,
-                                lineHeight = 22.sp,
+                                fontSize = 19.sp,
+                                lineHeight = 21.sp,
                                 fontFeatureSettings = "tnum",
                                 drawStyle = Stroke(width = miniStrokePx * 2f, join = StrokeJoin.Round),
                                 brush = outlineBrush
@@ -1198,8 +1014,8 @@ private fun LiveInterfaceMiniPosterRow(
                             style = TextStyle(
                                 fontFamily = AppFontFamily,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 20.sp,
-                                lineHeight = 22.sp,
+                                fontSize = 19.sp,
+                                lineHeight = 21.sp,
                                 fontFeatureSettings = "tnum",
                                 color = Color(0xFF0A0C12)
                             )
@@ -1220,123 +1036,108 @@ private fun DetailsPresetWireframeCard(
     onClick: () -> Unit
 ) {
     val borderColor by animateColorAsState(
-        targetValue = if (selected) Color.White else SettingsTokens.HairlineBorder,
+        targetValue = if (selected) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.HairlineStrong,
         animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
         label = "presetBorder"
     )
     val cardAlpha by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.64f,
+        targetValue = if (selected) 1f else 0.72f,
         animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
         label = "presetAlpha"
     )
-    val frameBg = if (isAmoled) Color(0xFF0A0A0E) else Color(0xFF13151B)
-    val shape = RoundedCornerShape(14.dp)
+    val shape = SettingsV3Tokens.ControlShape
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(96.dp)
+            .width(64.dp)
             .graphicsLayer { alpha = cardAlpha }
             .pressable(scaleDown = 0.95f, role = Role.RadioButton, onClick = onClick)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(126.dp)
+                .height(86.dp)
                 .clip(shape)
-                .background(frameBg)
-                .border(if (selected) 1.2.dp else 0.5.dp, borderColor, shape)
-                .padding(7.dp)
+                .background(SettingsV3Tokens.well(isAmoled))
+                .border(if (selected) 1.4.dp else 1.dp, borderColor, shape)
+                .padding(5.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val heroH = if (style == MediaDetailsLayoutStyle.KEY_ART_STAGE) 60.dp else 40.dp
+                val heroH = if (style == MediaDetailsLayoutStyle.KEY_ART_STAGE) 40.dp else 26.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(heroH)
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(RoundedCornerShape(4.dp))
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))
+                                colors = listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.05f))
                             )
                         )
                 ) {
                     if (style == MediaDetailsLayoutStyle.KEY_ART_STAGE) {
-                        Column(
-                            modifier = Modifier
+                        Box(
+                            Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Box(Modifier.width(42.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.90f)))
-                            Box(Modifier.width(30.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.42f)))
-                        }
+                                .padding(bottom = 4.dp)
+                                .width(32.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.85f))
+                        )
                     }
                 }
 
                 when (style) {
                     MediaDetailsLayoutStyle.CLASSIC -> {
-                        Box(Modifier.width(48.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
+                        Box(Modifier.width(34.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.78f)))
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            repeat(3) { Box(Modifier.width(16.dp).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.18f))) }
+                            repeat(2) { Box(Modifier.width(14.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.20f))) }
                         }
-                        Box(Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.92f)))
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.82f)))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            repeat(5) { Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.26f))) }
+                            repeat(5) { Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.26f))) }
                         }
                     }
                     MediaDetailsLayoutStyle.MONOGRAPH -> {
-                        Box(Modifier.align(Alignment.CenterHorizontally).width(50.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.88f)))
-                        Box(Modifier.align(Alignment.CenterHorizontally).width(34.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.36f)))
-                        Box(Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.92f)))
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            repeat(5) { Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.34f))) }
+                        Box(Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.92f)))
+                        Box(Modifier.align(Alignment.CenterHorizontally).width(22.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.40f)))
+                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(3.dp)).background(SettingsV3Tokens.ActiveWhite))
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            repeat(5) { Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.36f))) }
                         }
                     }
                     MediaDetailsLayoutStyle.POSTER_LEDGER -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.width(20.dp).height(30.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.32f)))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(14.dp).height(21.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.32f)))
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Box(Modifier.width(42.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.85f)))
-                                Box(Modifier.width(30.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.36f)))
+                                Box(Modifier.width(28.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.78f)))
+                                Box(Modifier.width(18.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.32f)))
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.92f)))
-                            repeat(2) {
-                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.22f)))
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.80f)))
+                            Box(Modifier.size(width = 11.dp, height = 7.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.22f)))
                         }
-                        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.14f)))
                     }
                     MediaDetailsLayoutStyle.SCREENING_ROOM -> {
-                        Box(Modifier.width(50.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.86f)))
-                        Box(Modifier.fillMaxWidth(0.92f).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.30f)))
-                        Box(Modifier.fillMaxWidth(0.72f).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).height(11.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.92f)))
-                            Box(Modifier.size(11.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)))
-                        }
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            repeat(4) { Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.34f))) }
+                        Box(Modifier.width(34.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.78f)))
+                        Box(Modifier.fillMaxWidth(0.92f).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
+                        Box(Modifier.fillMaxWidth(0.68f).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.20f)))
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.80f)))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.24f)))
                         }
                     }
                     MediaDetailsLayoutStyle.KEY_ART_STAGE -> {
-                        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.92f)))
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                            repeat(5) { Box(Modifier.size(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.34f))) }
-                        }
-                        Box(Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(0.78f).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
+                        Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.82f)))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             repeat(3) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Box(Modifier.width(14.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.72f)))
-                                    Box(Modifier.width(10.dp).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
-                                }
+                                Box(Modifier.width(10.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.50f)))
                             }
                         }
                     }
@@ -1348,10 +1149,9 @@ private fun DetailsPresetWireframeCard(
             text = style.label,
             style = TextStyle(
                 fontFamily = AppSmallFontFamily,
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                letterSpacing = 0.25.sp,
-                color = if (selected) SettingsTokens.TextWhite96 else SettingsTokens.TextWhite54
+                fontSize = 10.5.sp,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) SettingsV3Tokens.TextPrimary else SettingsV3Tokens.IconTint
             ),
             maxLines = 1,
             softWrap = false,
@@ -1370,24 +1170,23 @@ private fun EpisodeLayoutWireframeCard(
     modifier: Modifier = Modifier
 ) {
     val borderColor by animateColorAsState(
-        targetValue = if (selected) Color.White else SettingsTokens.HairlineBorder,
+        targetValue = if (selected) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.HairlineStrong,
         animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
         label = "epCardBorder"
     )
     val cardAlpha by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.64f,
+        targetValue = if (selected) 1f else 0.72f,
         animationSpec = if (reduceMotion) snap() else tween(180, easing = Motion.EaseOutQuint),
         label = "epCardAlpha"
     )
-    val frameBg = if (isAmoled) Color(0xFF0A0A0E) else Color(0xFF13151B)
-    val shape = RoundedCornerShape(14.dp)
+    val shape = SettingsV3Tokens.SearchShape
 
     Column(
         modifier = modifier
             .graphicsLayer { alpha = cardAlpha }
             .clip(shape)
-            .background(frameBg)
-            .border(if (selected) 1.2.dp else 0.5.dp, borderColor, shape)
+            .background(SettingsV3Tokens.well(isAmoled))
+            .border(if (selected) 1.4.dp else 1.dp, borderColor, shape)
             .pressable(scaleDown = 0.96f, role = Role.RadioButton, onClick = onClick)
             .padding(11.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1397,56 +1196,40 @@ private fun EpisodeLayoutWireframeCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.width(34.dp).height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.72f)))
-            Box(Modifier.width(20.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
+            Box(Modifier.width(32.dp).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.72f)))
+            if (style == EpisodeLayoutStyle.HORIZONTAL) {
+                Box(Modifier.width(20.dp).height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
+            }
         }
 
         if (style == EpisodeLayoutStyle.HORIZONTAL) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(36.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 repeat(2) { idx ->
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.White.copy(alpha = if (idx == 0) 0.20f else 0.12f))
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color.White.copy(alpha = if (idx == 0) 0.22f else 0.14f))
-                        ) {
+                        if (idx == 0) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomStart)
-                                    .padding(start = 3.dp, bottom = 4.dp)
-                                    .size(width = 8.dp, height = 12.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(Color.White.copy(alpha = 0.52f))
+                                    .fillMaxWidth(0.58f)
+                                    .height(2.dp)
+                                    .background(SettingsV3Tokens.ActiveWhite)
                             )
-                            if (idx == 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .fillMaxWidth(0.55f)
-                                        .height(1.5.dp)
-                                        .background(Color.White)
-                                )
-                            }
                         }
-                        Box(Modifier.fillMaxWidth(0.75f).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.55f)))
                     }
                 }
             }
         } else {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(36.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 repeat(3) { idx ->
@@ -1457,14 +1240,17 @@ private fun EpisodeLayoutWireframeCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(width = 24.dp, height = 13.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color.White.copy(alpha = if (idx == 0) 0.26f else 0.15f))
+                                .size(width = 22.dp, height = 9.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color.White.copy(alpha = if (idx == 0) 0.20f else 0.12f))
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Box(Modifier.width(44.dp).height(3.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.65f)))
-                            Box(Modifier.width(28.dp).height(2.5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.28f)))
-                        }
+                        Box(
+                            modifier = Modifier
+                                .width(if (idx == 0) 44.dp else 36.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (idx == 0) 0.48f else 0.28f))
+                        )
                     }
                 }
             }
@@ -1481,9 +1267,8 @@ private fun EpisodeLayoutWireframeCard(
             style = TextStyle(
                 fontFamily = AppSmallFontFamily,
                 fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                letterSpacing = 0.2.sp,
-                color = if (selected) SettingsTokens.TextWhite96 else SettingsTokens.TextWhite54
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) SettingsV3Tokens.TextPrimary else SettingsV3Tokens.IconTint
             ),
             maxLines = 1,
             softWrap = false,

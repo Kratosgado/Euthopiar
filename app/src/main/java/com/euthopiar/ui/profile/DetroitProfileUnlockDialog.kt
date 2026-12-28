@@ -156,15 +156,16 @@ fun DetroitProfileUnlockDialog(
     val cardTranslationY = if (reduceMotion) 0f else (1f - animVal) * 24f
 
     val content: @Composable () -> Unit = {
+        Box(modifier = Modifier.fillMaxSize()) {
+        if (!inlineHost) {
+            com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+                alpha = if (reduceMotion) 1f else animVal.coerceIn(0f, 1f),
+                onClick = { animateDismiss(onDismissRequest) },
+            )
+        }
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(if (inlineHost) Color.Transparent else Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { if (!inlineHost) animateDismiss(onDismissRequest) }
-                ),
+                .fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             val windowDims = rememberWindowDimensions()
@@ -356,6 +357,7 @@ fun DetroitProfileUnlockDialog(
                 }
             }
         }
+        }
     }
 
     if (inlineHost) {
@@ -370,10 +372,16 @@ fun DetroitProfileUnlockDialog(
                 dismissOnBackPress = true,
                 dismissOnClickOutside = false,
                 usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
             ),
         ) {
-            ApplyWindowBlurEffect(dismissing = isClosing)
-            content()
+            com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+                ApplyWindowBlurEffect(
+                    blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+                    dismissing = isClosing,
+                )
+                content()
+            }
         }
     }
 }

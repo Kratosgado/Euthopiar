@@ -498,8 +498,28 @@ fun UpdateInfoDialog(
                             .padding(horizontal = Dimens.spacing20, vertical = Dimens.spacing16),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        if (isNewerUpdate && currentVersion.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(ShapeFull)
+                                    .background(Color(0xFF6EF2B7).copy(alpha = 0.12f))
+                                    .border(0.75.dp, Color(0xFF6EF2B7).copy(alpha = 0.28f), ShapeFull)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "${currentVersion.removePrefix("v")} → ${release.versionName.removePrefix("v")}",
+                                    style = AppTypography.labelSmall.tabularNumbers().copy(
+                                        color = Color(0xFF6EF2B7),
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
                         Text(
-                            text = "Software Update",
+                            text = if (isNewerUpdate) "Update available" else "Release notes",
                             style = AppGlassTypography.sheetTitle,
                             textAlign = TextAlign.Center,
                             maxLines = 2,

@@ -209,8 +209,51 @@ object PlayerMotionMath {
             AspectRatioMode.ZOOM -> {
                 if (lambda <= 0.65f || pinchRatio <= 0.88f) AspectRatioMode.FIT else AspectRatioMode.ZOOM
             }
-            else -> startMode
+            AspectRatioMode.FIXED_16_9,
+            AspectRatioMode.STRETCH -> {
+                when {
+                    lambda >= 0.35f || pinchRatio >= 1.12f -> AspectRatioMode.ZOOM
+                    pinchRatio <= 0.88f -> AspectRatioMode.FIT
+                    else -> startMode
+                }
+            }
         }
+    }
+
+    /**
+     * Computes a tasteful, non-destructive Fill zoom scale for both landscape and portrait viewports.
+     * In portrait, avoids zooming a 16:9 movie to ~3.9x across a tall 9:20 phone screen.
+     */
+    fun computeFillScale(
+        screenWidthPx: Float,
+        screenHeightPx: Float,
+        videoWidth: Int,
+        videoHeight: Int
+    ): Float {
+        if (screenWidthPx <= 0f || screenHeightPx <= 0f) return 1.28f
+        val isPortraitViewport = screenHeightPx > screenWidthPx
+        val videoAspect = if (videoWidth > 0 && videoHeight > 0) {
+            videoWidth.toFloat() / videoHeight.toFloat()
+        } else {
+            16f / 9f
+        }
+        return if (isPortraitViewport) {
+            // Moderate cinematic zoom in portrait so subjects stay framed cleanly.
+            1.35f
+        } else {
+            val screenAspect = screenWidthPx / screenHeightPx
+            maxOf(screenAspect / videoAspect, videoAspect / screenAspect).coerceIn(1.08f, 2.2f)
+        }
+    }
+
+    /**
+     * Normalizes vertical swipe drag distance across portrait and landscape so a full
+     * 0% -> 100% brightness/volume sweep feels physically consistent on tall phones.
+     */
+    fun computeVerticalDragDistancePx(screenHeightPx: Float, maxTravelPx: Float): Float {
+        val proportional = screenHeightPx * 0.72f
+        val capped = if (maxTravelPx > 0f) minOf(proportional, maxTravelPx) else proportional
+        return capped.coerceAtLeast(180f)
     }
 
     // =========================================================================
