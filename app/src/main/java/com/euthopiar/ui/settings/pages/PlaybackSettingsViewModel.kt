@@ -89,10 +89,8 @@ class PlaybackSettingsViewModel(application: Application) : AndroidViewModel(app
     val showOnlyPreferredSubtitles: StateFlow<Boolean> = prefs.showOnlyPreferredSubtitles.eager(false)
 
     val autoSyncOnStart: StateFlow<Boolean> = prefs.autoSyncOnStart.eager(false)
-    val autoSyncAggressive: StateFlow<Boolean> = prefs.autoSyncAggressive.eager(true)
     val autoSyncToleranceMs: StateFlow<Int> = prefs.autoSyncToleranceMs.eager(300)
     fun setAutoSyncOnStart(v: Boolean) { viewModelScope.launch { prefs.setAutoSyncOnStart(v) } }
-    fun setAutoSyncAggressive(v: Boolean) { viewModelScope.launch { prefs.setAutoSyncAggressive(v) } }
     fun setAutoSyncToleranceMs(v: Int) { viewModelScope.launch { prefs.setAutoSyncToleranceMs(v) } }
 
     val audioSyncFallback: StateFlow<Boolean> = prefs.audioSyncFallback.eager(false)

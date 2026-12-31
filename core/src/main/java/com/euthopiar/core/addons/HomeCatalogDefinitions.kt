@@ -11,7 +11,9 @@ data class HomeCatalogDefinition(
     val type: String,
     val catalogId: String,
     val supportsPagination: Boolean,
-    val descriptorSignature: String = ""
+    val descriptorSignature: String = "",
+    /** Sent when no genre is chosen: the manifest default of a required `genre` extra. */
+    val defaultGenre: String? = null
 ) {
     val cacheKey: String
         get() = "$key|$descriptorSignature"
@@ -23,7 +25,8 @@ data class HomeCatalogDefinition(
     ): String {
         val extraParts = buildList {
             if (!search.isNullOrBlank()) add("search=${search.encodeCatalogExtra()}")
-            if (!genre.isNullOrBlank()) add("genre=${genre.encodeCatalogExtra()}")
+            val effectiveGenre = genre?.takeIf { it.isNotBlank() } ?: defaultGenre
+            if (!effectiveGenre.isNullOrBlank()) add("genre=${effectiveGenre.encodeCatalogExtra()}")
             if (skip != null && skip > 0) add("skip=$skip")
         }
 
@@ -40,13 +43,27 @@ data class HomeCatalogDefinition(
 fun AddonCatalog.supportsPagination(): Boolean =
     extra.any { property -> property.name.equals("skip", ignoreCase = true) }
 
+private fun AddonCatalog.requiredGenreDefault(): String? =
+    extra.firstOrNull { it.isRequired && it.name.equals("genre", ignoreCase = true) }?.defaultValue
+
+/**
+ * Search-only catalogs never go on Home. An explicit `showInHome` is honored; otherwise a catalog is
+ * shown only when Home can request it without input.
+ */
+private fun AddonCatalog.shouldShowOnHome(): Boolean {
+    val required = extra.filter { it.isRequired }
+    if (required.any { it.name.equals("search", ignoreCase = true) }) return false
+    showInHome?.let { return it }
+    return required.all { it.name.equals("genre", ignoreCase = true) && it.defaultValue != null }
+}
+
 fun buildHomeCatalogDefinitions(addons: List<ManagedAddon>): List<HomeCatalogDefinition> =
     addons.enabledAddons().mapNotNull { addon ->
         val manifest = addon.manifest ?: return@mapNotNull null
         addon to manifest
     }.flatMap { (addon, manifest) ->
         manifest.catalogs
-            .filter { catalog -> catalog.extra.none { it.isRequired } }
+            .filter { catalog -> catalog.shouldShowOnHome() }
             .map { catalog ->
                 HomeCatalogDefinition(
                     key = "${manifest.id}:${catalog.type}:${catalog.id}",
@@ -57,7 +74,8 @@ fun buildHomeCatalogDefinitions(addons: List<ManagedAddon>): List<HomeCatalogDef
                     type = catalog.type,
                     catalogId = catalog.id,
                     supportsPagination = catalog.supportsPagination(),
-                    descriptorSignature = buildCatalogSignature(addon, manifest, catalog)
+                    descriptorSignature = buildCatalogSignature(addon, manifest, catalog),
+                    defaultGenre = catalog.requiredGenreDefault()
                 )
             }
     }.distinctBy { it.key }
@@ -119,6 +137,7 @@ private fun buildCatalogSignature(
     mix(catalog.type)
     mix(catalog.id)
     mix(catalog.name)
+    mix(catalog.requiredGenreDefault())
     return hash.toString(16)
 }
 

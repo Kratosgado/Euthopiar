@@ -63,6 +63,7 @@ import com.euthopiar.core.util.CharsetNormalizer
 import com.euthopiar.ui.util.UserError
 import com.euthopiar.ui.util.toUserError
 import com.euthopiar.data.local.PlaybackHistoryEntity
+import com.euthopiar.ui.player.audiosync.audioSyncPersistenceKey
 import com.euthopiar.ui.player.audiosync.AudioSamplingMode
 import com.euthopiar.ui.player.audiosync.AudioSubtitleSyncController
 import com.euthopiar.ui.player.audiosync.AudioSyncRuntime
@@ -74,8 +75,12 @@ import com.euthopiar.ui.player.autosync.AutoSyncState
 import com.euthopiar.ui.player.autosync.AutoSyncSubtitleTextRetimer
 import com.euthopiar.ui.player.autosync.AutoSyncSyncedSubtitle
 import com.euthopiar.ui.player.autosync.AutomaticSubtitleSync
-import com.euthopiar.ui.player.autosync.maxAlignmentShiftMs
-import com.euthopiar.ui.player.autosync.toFailureState
+import com.euthopiar.ui.player.autosync.AutoSyncProgressiveSession
+import com.euthopiar.ui.player.autosync.AutoSyncRetimedCue
+import com.euthopiar.ui.player.autosync.AutoSyncSubtitleKey
+import com.euthopiar.ui.player.autosync.autoSyncElapsedRealtimeMs
+import com.euthopiar.ui.player.autosync.toAutoSyncDetails
+import com.euthopiar.ui.player.autosync.toAutoSyncState
 import com.euthopiar.ui.player.subtitles.AssSubtitleParser
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.ui.player.subtitles.SubtitleCue
@@ -697,10 +702,9 @@ class PlayerViewModel(
         viewModelScope.launch {
             kotlinx.coroutines.flow.combine(
                 preferencesRepository.autoSyncOnStart,
-                preferencesRepository.autoSyncAggressive,
                 preferencesRepository.autoSyncToleranceMs,
-            ) { a, b, c -> Triple(a, b, c) }.collect { (a, b, c) ->
-                AutoSyncPreferencesRepository.applyPersisted(a, b, c)
+            ) { onStart, tolerance -> onStart to tolerance }.collect { (onStart, tolerance) ->
+                AutoSyncPreferencesRepository.applyPersisted(onStart, tolerance)
             }
         }
         viewModelScope.launch {
@@ -2247,6 +2251,9 @@ class PlayerViewModel(
         upNextJob = null
         hasPromptedSkipIntro = false
         currentAniSkipTimestamps = null
+        currentIntroDbSegments = null
+        introDbKey = null
+        promptedIntroEndSeconds = null
         currentImdbId = Regex("""tt\d+""").find("$mediaId $targetEpisodeData")?.value
 
         // Check in-memory TMDB enriched & catalog caches (0ms lookup, 0 network bytes)
@@ -3538,7 +3545,18 @@ class PlayerViewModel(
                 }
                 val tapKey = cleanStreamUrl
                 audioSyncController?.let { sync ->
-                    sync.onSourceChanged(tapKey)
+                    val server = _uiState.value.selectedServer
+                    sync.onSourceChanged(
+                        tapKey,
+                        audioSyncPersistenceKey(
+                            currentMediaId,
+                            _uiState.value.seasonNumber,
+                            _uiState.value.episodeNumber,
+                            cleanStreamUrl,
+                            server?.serverName,
+                            server?.streamSource?.size,
+                        ),
+                    )
                     if (!isLocalFile && !isLoopback) {
                         sync.setSpotSource(tapKey, cleanStreamUrl, dataSourceFactory, progressiveExtractorsFactory, localEngine = false)
                     }
@@ -6327,6 +6345,7 @@ class PlayerViewModel(
     private var audioSyncController: AudioSubtitleSyncController? = null
     private var audioSyncUrl: String? = null
     private var audioSyncFallbackOn = false
+    private var autoSyncRunId = 0L
     private var audioSyncSampling = AudioSamplingMode.LOW
 
     private fun ensureAudioSyncController(): AudioSubtitleSyncController {
@@ -6406,54 +6425,83 @@ class PlayerViewModel(
         if (!streamUrl.startsWith("http://", true) && !streamUrl.startsWith("https://", true)) return
         val streamHeaders = src.headers + inlineHeaders
         val lang = LanguagePreferences.normalize(langHint) ?: langHint
+        val runId = ++autoSyncRunId
         val run = AutoSyncSyncedSubtitle.start(url)
-        autoSyncJob = viewModelScope.launch(Dispatchers.Default) {
+        val originalKey = AutoSyncSubtitleKey.of(url, headers)
+        val originalCues = initialCues
+            .map { AutoSyncRetimedCue(it.startMs, it.endMs, it.startMs, it.endMs) }
+            .sortedBy { it.startTimeMs }
+        fun isOwnerValid() = runId == autoSyncRunId && _uiState.value.selectedSubtitle.url == url
+
+        autoSyncJob = viewModelScope.launch(Dispatchers.Main) {
+            // Applies each better alignment as the search finds it, switching in a gap between lines.
+            val session = AutoSyncProgressiveSession<List<SubtitleCue>>(
+                runId = runId,
+                originalKey = originalKey,
+                syncToleranceMs = AutoSyncPreferencesRepository.syncToleranceMs.value,
+                clockMs = { autoSyncElapsedRealtimeMs() },
+                delayFn = { delay(it) },
+                isOwnerValid = ::isOwnerValid,
+                currentPlaybackPositionMs = { exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L },
+                isPlaybackPaused = { exoPlayer?.isPlaying != true },
+                originalCuesProvider = { originalCues },
+                prepare = { proposal ->
+                    withContext(Dispatchers.Default) {
+                        AutoSyncSubtitleTextRetimer.retime(proposal.subtitleBody ?: content, proposal.timeline)?.let {
+                            if (AssSubtitleParser.isAss(it)) AssSubtitleParser.parse(it) else SubtitleParser.parse(it)
+                        }?.takeIf { it.isNotEmpty() }
+                    }
+                },
+                commit = { _, cues, _ ->
+                    if (!isOwnerValid()) {
+                        false
+                    } else {
+                        activeSubtitleCues = cues
+                        true
+                    }
+                },
+                onApplied = { proposal, keptOriginal ->
+                    AutomaticSubtitleSync.recordAppliedTimeline(streamUrl, proposal)
+                    if (!keptOriginal) {
+                        // Only the first result resets a manual offset; later upgrades keep the viewer's.
+                        val first = AutoSyncSyncedSubtitle.details.value?.url != url
+                        if (first) _uiState.update { it.copy(subtitleOffsetMs = 0L) }
+                        updateSubtitleForPosition(exoPlayer?.currentPosition ?: 0L)
+                        if (first) showToast("Subtitles auto-synced")
+                    }
+                    AutoSyncSyncedSubtitle.publish(proposal.timeline.toAutoSyncDetails(url, applied = !keptOriginal))
+                },
+            )
+            session.start(this)
             try {
                 var outcome: AutoSyncAnalysisOutcome? = null
-                val resolved = AutomaticSubtitleSync.findTimelineRetime(
-                    sourceKey = streamUrl,
-                    sourceHeaders = streamHeaders,
-                    selectedSubtitleUrl = url,
-                    selectedSubtitleHeaders = headers,
-                    selectedSubtitleBodyDeferred = kotlinx.coroutines.CompletableDeferred(content),
-                    preferredLanguage = lang,
-                    onAnalysisOutcome = { outcome = it },
-                )
-                if (resolved == null) {
-                    AutoSyncSyncedSubtitle.mark(url, outcome.toFailureState())
-                    if (outcome != AutoSyncAnalysisOutcome.SUBTITLE_UNAVAILABLE) {
-                        withContext(Dispatchers.Main) {
-                            if (_uiState.value.selectedSubtitle.url == url) startAudioSync(url, initialCues)
-                        }
-                    }
-                    return@launch
+                withContext(Dispatchers.Default) {
+                    AutomaticSubtitleSync.findTimelineRetime(
+                        sourceKey = streamUrl,
+                        sourceHeaders = streamHeaders,
+                        selectedSubtitleUrl = url,
+                        selectedSubtitleHeaders = headers,
+                        selectedSubtitleBodyDeferred = kotlinx.coroutines.CompletableDeferred(content),
+                        preferredLanguage = lang,
+                        onAnalysisOutcome = { outcome = it },
+                        runId = runId,
+                        onProposal = session::offer,
+                        cacheOnReturn = false,
+                    )
                 }
-                val tolerance = AutoSyncPreferencesRepository.syncToleranceMs.value
-                if (tolerance > 0 && resolved.timeline.maxAlignmentShiftMs() <= tolerance) {
-                    AutoSyncSyncedSubtitle.mark(url, AutoSyncState.NOT_NEEDED)
-                    return@launch
-                }
-                val retimed = AutoSyncSubtitleTextRetimer.retime(content, resolved.timeline)
-                if (retimed == null) {
-                    AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
-                    return@launch
-                }
-                val cues = if (AssSubtitleParser.isAss(retimed)) AssSubtitleParser.parse(retimed) else SubtitleParser.parse(retimed)
-                withContext(Dispatchers.Main) {
-                    if (_uiState.value.selectedSubtitle.url != url || cues.isEmpty()) {
-                        AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
-                        return@withContext
-                    }
-                    activeSubtitleCues = cues
-                    _uiState.update { it.copy(subtitleOffsetMs = 0L) }
-                    updateSubtitleForPosition(exoPlayer?.currentPosition ?: 0L)
-                    AutoSyncSyncedSubtitle.mark(url, AutoSyncState.SYNCED)
-                    showToast("Subtitles auto-synced")
-                }
+                val summary = session.finishAndDrain(finalProposal = null, terminalOutcome = outcome)
+                if (!summary.ownerStillValid) return@launch
+                val state = summary.finalStatus.toAutoSyncState()
+                val audioTakesOver = summary.applied == null &&
+                    outcome != AutoSyncAnalysisOutcome.SUBTITLE_UNAVAILABLE &&
+                    audioSyncFallbackOn && initialCues.isNotEmpty()
+                if (audioTakesOver) startAudioSync(url, initialCues) else AutoSyncSyncedSubtitle.mark(url, state)
             } catch (cancel: kotlinx.coroutines.CancellationException) {
+                session.cancel()
                 throw cancel
             } catch (_: Exception) {
-                AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
+                session.cancel()
+                if (session.currentApplied == null) AutoSyncSyncedSubtitle.mark(url, AutoSyncState.FAILED)
             } finally {
                 AutoSyncSyncedSubtitle.end(run)
             }
@@ -7737,14 +7785,49 @@ class PlayerViewModel(
     private var hasPromptedSkipIntro = false
     private var currentAniSkipTimestamps: com.euthopiar.core.aniskip.SkipTimestamps? = null
 
+    private var currentIntroDbSegments: com.euthopiar.core.introdb.IntroDbSegments? = null
+    private var introDbKey: String? = null
+
+    /** End of the recap or intro already offered, so the one after it is still offered. */
+    private var promptedIntroEndSeconds: Double? = null
+    private var activeIntroSegment: Pair<Double, Double>? = null
+
+    /** Asked from the position ticker because the IMDb id can arrive after playback starts. */
+    private fun loadIntroDbSegments() {
+        val imdbId = currentImdbId?.takeIf { it.startsWith("tt") } ?: return
+        val season = _uiState.value.seasonNumber ?: return
+        val episode = _uiState.value.episodeNumber ?: return
+        val key = "$imdbId:$season:$episode"
+        if (key == introDbKey) return
+        introDbKey = key
+        viewModelScope.launch {
+            val segments = com.euthopiar.core.introdb.IntroDbClient.getInstance()
+                .getSegments(imdbId, season, episode).getOrNull()
+            if (introDbKey == key) currentIntroDbSegments = segments
+        }
+    }
+
+    /** Recap and intro as (start, end) seconds. IntroDB wins; AniSkip fills in a missing intro. */
+    private fun introSegments(): List<Pair<Double, Double>> {
+        fun com.euthopiar.core.introdb.IntroDbSegment?.range() =
+            this?.let { (it.startSec ?: return@let null) to (it.endSec ?: return@let null) }
+        val ani = currentAniSkipTimestamps
+        val aniStart = ani?.introStartSeconds
+        val aniEnd = ani?.introEndSeconds
+        val intro = currentIntroDbSegments?.intro.range()
+            ?: if (aniStart != null && aniEnd != null) aniStart to aniEnd else null
+        return listOfNotNull(currentIntroDbSegments?.recap.range(), intro)
+    }
+
     fun skipIntro() {
         hasPromptedSkipIntro = true
+        val segment = activeIntroSegment
+        promptedIntroEndSeconds = segment?.second
         _uiState.update { it.copy(showSkipIntro = false) }
         viewModelScope.launch {
-            val aniEnd = currentAniSkipTimestamps?.introEndSeconds
-            if (aniEnd != null && aniEnd > 0) {
-                exoPlayer?.seekTo((aniEnd * 1000).toLong())
-                showToast("Skipped intro (AniSkip)")
+            if (segment != null) {
+                exoPlayer?.seekTo((segment.second * 1000).toLong())
+                showToast("Skipped")
             } else {
                 val introDur = _uiState.value.skipIntroSeconds
                 seekRelative(introDur * 1000L)
@@ -7755,6 +7838,7 @@ class PlayerViewModel(
 
     fun dismissSkipIntro() {
         hasPromptedSkipIntro = true
+        promptedIntroEndSeconds = activeIntroSegment?.second
         _uiState.update { it.copy(showSkipIntro = false) }
     }
 
@@ -7776,18 +7860,18 @@ class PlayerViewModel(
 
     private fun checkSkipIntroAndOutro(pos: Long, duration: Long) {
         if (duration <= 180_000L) return
-        val ani = currentAniSkipTimestamps
-        val introStart = ani?.introStartSeconds
-        val introEnd = ani?.introEndSeconds
-        val outroStart = ani?.outroStartSeconds
-
-        val isIntroRange = if (introStart != null && introEnd != null) {
-            val startMs = (introStart * 1000).toLong()
-            val endMs = (introEnd * 1000).toLong()
-            pos in (startMs - 1000L)..endMs
-        } else {
-            pos in 3_000L..120_000L
+        loadIntroDbSegments()
+        val segments = introSegments()
+        val segment = segments.firstOrNull { (start, end) ->
+            pos in ((start * 1000).toLong() - 1000L)..(end * 1000).toLong()
         }
+        activeIntroSegment = segment
+        val outroStart = currentIntroDbSegments?.outro?.startSec ?: currentAniSkipTimestamps?.outroStartSeconds
+
+        // With no times at all, offer a fixed window near the start.
+        val isIntroRange = if (segments.isEmpty()) pos in 3_000L..120_000L else segment != null
+        val alreadyPrompted = hasPromptedSkipIntro &&
+            (segment == null || segment.second == promptedIntroEndSeconds)
 
         val outroWindowMs = (_uiState.value.skipOutroSeconds.coerceIn(10, 180) * 1000L)
         val isOutroRange = if (outroStart != null) {
@@ -7797,16 +7881,13 @@ class PlayerViewModel(
             (duration - pos) in 5_000L..outroWindowMs
         }
 
-        val dynamicIntroLabel = if (introStart != null && introStart > 20.0 && pos < (introStart * 1000).toLong()) {
-            "Skip Recap"
-        } else {
-            "Skip Intro"
-        }
+        val isRecap = segment != null && currentIntroDbSegments?.recap?.endSec == segment.second
+        val dynamicIntroLabel = if (isRecap) "Skip Recap" else "Skip Intro"
 
-        if (isIntroRange && !hasPromptedSkipIntro) {
+        if (isIntroRange && !alreadyPrompted) {
             if (isAutoSkipIntroEnabled) {
                 skipIntro()
-            } else if (!_uiState.value.showSkipIntro) {
+            } else if (!_uiState.value.showSkipIntro || _uiState.value.skipIntroLabel != dynamicIntroLabel) {
                 _uiState.update { it.copy(showSkipIntro = true, skipIntroLabel = dynamicIntroLabel) }
             }
         } else if (!isIntroRange && _uiState.value.showSkipIntro) {

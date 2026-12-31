@@ -251,8 +251,13 @@ class MdbListClient(
                 })
             }
             put("progress", progress.coerceIn(0.0, 100.0))
+            put("app_name", "Euthopiar")
+            put("app_version", appVersion)
         }
-        return call(apiKey, "POST", "/scrobble/$safe", body) { true }
+        // On v2 a pause never records a watch, and a repeated stop answers 409: already recorded.
+        val result = call(apiKey, "POST", "/v2/scrobble/$safe", body) { true }
+        val alreadyRecorded = safe == "stop" && (result.exceptionOrNull() as? MdbListApiException)?.status == 409
+        return if (alreadyRecorded) Result.success(true) else result
     }
 
     // ----- internals -----
@@ -363,6 +368,10 @@ class MdbListClient(
         const val BASE_URL = "https://api.mdblist.com"
         private val shared by lazy { MdbListClient() }
         fun getInstance(): MdbListClient = shared
+
+        /** Sent with scrobbles; set once by the app. */
+        @Volatile
+        var appVersion: String = "dev"
     }
 }
 

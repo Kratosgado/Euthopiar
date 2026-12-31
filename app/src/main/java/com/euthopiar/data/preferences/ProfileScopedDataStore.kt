@@ -115,7 +115,6 @@ internal class ProfileScopedDataStore(private val delegate: DataStore<Preference
         "preferred_subtitle_language",
         "secondary_subtitle_language",
         "subtitle_autosync_on_start",
-        "subtitle_autosync_aggressive",
         "subtitle_autosync_tolerance_ms",
         "audio_sync_fallback_enabled",
         "audio_sync_sampling_mode",

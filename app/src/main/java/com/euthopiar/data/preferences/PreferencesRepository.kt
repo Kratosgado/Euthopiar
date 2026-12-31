@@ -193,7 +193,6 @@ class PreferencesRepository private constructor(private val context: Context) {
         val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
         val SECONDARY_SUBTITLE_LANGUAGE = stringPreferencesKey("secondary_subtitle_language")
         val AUTOSYNC_ON_START = booleanPreferencesKey("subtitle_autosync_on_start")
-        val AUTOSYNC_AGGRESSIVE = booleanPreferencesKey("subtitle_autosync_aggressive")
         val AUTOSYNC_TOLERANCE_MS = intPreferencesKey("subtitle_autosync_tolerance_ms")
         val AUDIO_SYNC_FALLBACK = booleanPreferencesKey("audio_sync_fallback_enabled")
         val AUDIO_SYNC_SAMPLING = stringPreferencesKey("audio_sync_sampling_mode")
@@ -1224,10 +1223,8 @@ class PreferencesRepository private constructor(private val context: Context) {
     val showOnlyPreferredSubtitles: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.SHOW_ONLY_PREFERRED_SUBTITLES] ?: false }.distinctUntilChanged()
 
     val autoSyncOnStart: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTOSYNC_ON_START] ?: false }.distinctUntilChanged()
-    val autoSyncAggressive: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTOSYNC_AGGRESSIVE] ?: true }.distinctUntilChanged()
     val autoSyncToleranceMs: Flow<Int> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUTOSYNC_TOLERANCE_MS] ?: 300 }.distinctUntilChanged()
     suspend fun setAutoSyncOnStart(v: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.AUTOSYNC_ON_START] = v } }
-    suspend fun setAutoSyncAggressive(v: Boolean) { context.preferencesDataStore.edit { it[PreferencesKeys.AUTOSYNC_AGGRESSIVE] = v } }
     suspend fun setAutoSyncToleranceMs(v: Int) { context.preferencesDataStore.edit { it[PreferencesKeys.AUTOSYNC_TOLERANCE_MS] = v } }
 
     val audioSyncFallback: Flow<Boolean> = context.preferencesDataStore.data.map { it[PreferencesKeys.AUDIO_SYNC_FALLBACK] ?: false }.distinctUntilChanged()

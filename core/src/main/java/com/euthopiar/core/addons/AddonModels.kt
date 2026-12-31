@@ -85,7 +85,9 @@ data class AddonCatalog(
     val type: String,
     val id: String,
     val name: String,
-    val extra: List<AddonExtraProperty> = emptyList()
+    val extra: List<AddonExtraProperty> = emptyList(),
+    /** The manifest's `showInHome` flag, or null when the catalog does not declare one. */
+    val showInHome: Boolean? = null
 )
 
 @Serializable
@@ -93,7 +95,9 @@ data class AddonExtraProperty(
     val name: String,
     val isRequired: Boolean = false,
     val options: List<String> = emptyList(),
-    val optionsLimit: Int? = null
+    val optionsLimit: Int? = null,
+    /** The manifest's `default` value for this extra. */
+    val defaultValue: String? = null
 )
 
 @Serializable

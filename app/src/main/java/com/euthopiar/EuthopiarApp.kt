@@ -30,6 +30,8 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
     @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     override fun onCreate() {
         super.onCreate()
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+            ?.let { com.euthopiar.core.sync.mdblist.MdbListClient.appVersion = it }
         // Publish the active profile first so per-profile settings, addons and plugins load for the right one.
         com.euthopiar.data.profile.ProfileManager.getInstance(this)
         // Disable Compose Foundation 1.10.0 experimental ToolbarRequester context-menu path

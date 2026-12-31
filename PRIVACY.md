@@ -26,6 +26,9 @@ Euthopiar allows users to optionally connect third-party tracking services to sy
 * **Authentication:** Sign in with the email and password of a Nuvio account on the server you choose (the official `api.nuvio.tv` or a self-hosted server). The session token is stored locally.
 * **Data Transmission:** Library, watch progress, watched items, addons and settings are exchanged directly between your device and the Nuvio server you selected.
 
+### C. Skip times
+* **Data Transmission:** While an episode plays, its IMDb id, season and episode number are sent to IntroDB (`https://api.introdb.app`) to look up recap, intro and credits times. Anime episodes are also looked up on AniSkip by title. No account or key is used.
+
 ---
 
 ## 3. Revoking Access

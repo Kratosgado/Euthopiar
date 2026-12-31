@@ -79,7 +79,6 @@ fun PlaybackSettingsPage(
     val prefSub2 by viewModel.secondarySubtitleLanguage.collectAsState()
     val showOnlyPreferred by viewModel.showOnlyPreferredSubtitles.collectAsState()
     val autoSyncOn by viewModel.autoSyncOnStart.collectAsState()
-    val autoSyncThorough by viewModel.autoSyncAggressive.collectAsState()
     val autoSyncTolerance by viewModel.autoSyncToleranceMs.collectAsState()
     val audioSyncOn by viewModel.audioSyncFallback.collectAsState()
     val audioSyncSampling by viewModel.audioSyncSampling.collectAsState()
@@ -393,13 +392,6 @@ fun PlaybackSettingsPage(
                     selected = autoSyncTolerance,
                     onSelect = { viewModel.setAutoSyncToleranceMs(it) },
                     hazeState = hazeState
-                )
-                SettingsV3Divider()
-                SettingsV3ToggleRow(
-                    title = "Thorough search",
-                    subtitle = "Slower, but fewer wrong syncs",
-                    checked = autoSyncThorough,
-                    onCheckedChange = { viewModel.setAutoSyncAggressive(it) }
                 )
             }
 

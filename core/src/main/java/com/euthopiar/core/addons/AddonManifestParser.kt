@@ -79,7 +79,9 @@ object AddonManifestParser {
                         name = name,
                         isRequired = extraObj.boolean("isRequired"),
                         options = extraObj.stringList("options"),
-                        optionsLimit = extraObj.int("optionsLimit")
+                        optionsLimit = extraObj.int("optionsLimit"),
+                        defaultValue = (extraObj["default"] as? JsonPrimitive)
+                            ?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
                     )
                 }
             }
@@ -97,7 +99,8 @@ object AddonManifestParser {
                 type = catalogType,
                 id = catalogId,
                 name = catalog.optionalString("name")?.ifBlank { catalogId } ?: catalogId,
-                extra = extrasSupported
+                extra = extrasSupported,
+                showInHome = (catalog["showInHome"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
             )
         }
 
