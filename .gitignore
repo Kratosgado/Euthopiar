@@ -53,7 +53,7 @@ test_eups_repo/
 *.zip
 *.log
 scrapers_dump.json
-androidx/
+/androidx/
 euthopiar_icons/
 custom_icons/
 svg icons user inspection/
