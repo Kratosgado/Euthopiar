@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -34,33 +33,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.euthopiar.core.model.PluginManifest
-import com.euthopiar.data.preferences.GlassStyle
-import com.euthopiar.ui.components.LocalActiveHazeState
+import com.euthopiar.ui.components.AppBottomSheet
 import com.euthopiar.ui.settings.PluginManagerViewModel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.AppTypography
-import com.euthopiar.ui.theme.ApplyWindowBlurEffect
 import com.euthopiar.ui.theme.Dimens
-import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarSlideUpTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
-import com.euthopiar.ui.theme.LocalGlassStyle
 import com.euthopiar.ui.theme.LocalReduceMotion
-import com.euthopiar.ui.theme.LocalUiBlurEnabled
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeCard
-import com.euthopiar.ui.theme.ShapeS
-import com.euthopiar.ui.theme.ShapeSheet
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
-import com.euthopiar.ui.theme.isLowEndHardware
 import com.euthopiar.ui.theme.tabularNumbers
 
 /**
  * Screen 3: Provider Detail Bottom Sheet.
- * High-performance frosted glass sheet with spring physics, full description with expander,
- * supported types chips, provider health latency probe, and pinned monochrome action button.
+ * Uses shared [AppBottomSheet] and calm monochrome Settings V3 tokens (#1C1C1E slabs, #121214 wells, 12dp radius).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,71 +63,33 @@ fun ProviderDetailSheet(
     onTest: () -> Unit,
     onInstall: () -> Unit,
     onUninstall: () -> Unit,
-    onDismiss: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") hazeState: dev.chrisbanes.haze.HazeState? = null
+    onDismiss: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val isAmoled = LocalAmoledMode.current
-    val uiBlurEnabled = LocalUiBlurEnabled.current
-    val glassStyle = LocalGlassStyle.current
-    val isLiquidGlass = glassStyle == GlassStyle.LIQUID
     val reduceMotion = LocalReduceMotion.current
-    val isLowEnd = LocalContext.current.isLowEndHardware()
-    val effectiveBlur = uiBlurEnabled && !isLowEnd
-
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var isDescriptionExpanded by remember { mutableStateOf(false) }
     var showUninstallConfirm by remember { mutableStateOf(false) }
 
-    val containerBg = EuthopiarGlassTokens.resolveSheetContainerColor(
-        isLiquidGlass = isLiquidGlass,
-        isAmoled = isAmoled,
-        blurEnabled = effectiveBlur
-    )
-    val scrimColor = EuthopiarSlideUpTokens.scrimTint(glassStyle)
-        .copy(alpha = EuthopiarSlideUpTokens.scrimAlpha(glassStyle, blurEnabled = effectiveBlur))
-
-    ModalBottomSheet(
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        sheetMaxWidth = Dimens.maxSheetWidth,
-        shape = EuthopiarSlideUpTokens.SheetShape,
-        containerColor = containerBg,
-        tonalElevation = 0.dp,
-        scrimColor = scrimColor,
-        dragHandle = {
-            com.euthopiar.ui.components.EuthopiarSheetDragHandle(
-                isLiquidGlass = isLiquidGlass,
-                isAmoled = isAmoled,
-                drawTopRim = true
-            )
-        }
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
-        val isDismissingSheet = com.euthopiar.ui.theme.rememberIsSheetDismissing(sheetState)
-        ApplyWindowBlurEffect(
-            enabled = effectiveBlur,
-            dismissing = isDismissingSheet,
-            adjustResizeOnLegacy = true
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .adaptiveHorizontalSafePadding(
-                    baseStart = EuthopiarSlideUpTokens.HorizontalPadding,
-                    baseEnd = EuthopiarSlideUpTokens.HorizontalPadding,
-                    includeRailClearance = false
-                )
-                .padding(top = Dimens.spacing8, bottom = EuthopiarSlideUpTokens.BottomContentPadding)
-        ) {
-            // Scrollable Content
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Dimens.spacing16)
-            ) {
-                // Header: 52dp glass tile with 24dp outline icon, Name 26sp medium, Meta line
+            com.euthopiar.ui.settings.components.SettingsScaffold(
+                title = plugin.name,
+                onBack = onDismiss
+            ) { _ ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = Dimens.spacing4, bottom = Dimens.spacing24),
+                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing16)
+                ) {
+                    // Header: 52dp V3 tile (#1C1C1E, 12dp), Name 24sp medium, Meta line
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacing16),
@@ -146,13 +98,15 @@ fun ProviderDetailSheet(
                     Box(
                         modifier = Modifier
                             .size(52.dp)
-                            .pluginsRowGlass(shape = ShapeCard),
+                            .clip(SettingsV3Tokens.SlabShape)
+                            .background(SettingsV3Tokens.slab(isAmoled))
+                            .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SlabShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Extension,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.90f),
+                            tint = SettingsV3Tokens.IconTint,
                             modifier = Modifier.size(Dimens.iconL)
                         )
                     }
@@ -165,7 +119,7 @@ fun ProviderDetailSheet(
                             text = plugin.name,
                             style = TextStyle(
                                 fontFamily = AppFontFamily,
-                                color = Color.White,
+                                color = SettingsV3Tokens.TextPrimary,
                                 fontSize = 24.sp,
                                 lineHeight = 28.sp,
                                 fontWeight = FontWeight.Medium
@@ -174,12 +128,12 @@ fun ProviderDetailSheet(
                             overflow = TextOverflow.Ellipsis
                         )
 
-                        val authorStr = if (plugin.author.isNotBlank()) " by ${plugin.author}" else ""
-                        val versionStr = "v${plugin.versionName.ifBlank { plugin.version.toString() }}$authorStr"
+                        val versionLabel = "v${plugin.versionName.ifBlank { plugin.version.toString() }}"
+                        val authorStr = if (plugin.author.isNotBlank()) " · ${plugin.author}" else ""
                         Text(
-                            text = versionStr,
+                            text = "$versionLabel$authorStr",
                             style = AppGlassTypography.caption.tabularNumbers().copy(
-                                color = PluginsGlassTokens.TextSecondary
+                                color = SettingsV3Tokens.TextSecondary
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -197,7 +151,7 @@ fun ProviderDetailSheet(
                     ) {
                         Text(
                             text = plugin.description,
-                            style = AppGlassTypography.body.copy(color = PluginsGlassTokens.TextSheetBody),
+                            style = AppGlassTypography.body.copy(color = SettingsV3Tokens.TextSecondary),
                             maxLines = if (isDescriptionExpanded) Int.MAX_VALUE else 6,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -215,7 +169,7 @@ fun ProviderDetailSheet(
                                     style = AppTypography.labelLarge.copy(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = Color.White
+                                        color = SettingsV3Tokens.TextPrimary
                                     )
                                 )
                             }
@@ -228,7 +182,7 @@ fun ProviderDetailSheet(
                     Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
                         Text(
                             text = "Supports",
-                            style = AppGlassTypography.sectionLabel
+                            style = AppGlassTypography.sectionLabel.copy(color = SettingsV3Tokens.TextSecondary)
                         )
 
                         FlowRow(
@@ -240,19 +194,19 @@ fun ProviderDetailSheet(
                                 Box(
                                     modifier = Modifier
                                         .height(28.dp)
-                                        .clip(ShapeS)
-                                        .background(PluginsGlassTokens.GlassFill)
+                                        .clip(SettingsV3Tokens.ControlShape)
+                                        .background(SettingsV3Tokens.well(isAmoled))
                                         .border(
-                                            PluginsGlassTokens.HairlineWidth,
-                                            PluginsGlassTokens.HairlineBorder,
-                                            ShapeS
+                                            1.dp,
+                                            SettingsV3Tokens.Hairline,
+                                            SettingsV3Tokens.ControlShape
                                         )
                                         .padding(horizontal = Dimens.spacing12),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = type,
-                                        style = AppTypography.labelMedium.copy(color = Color.White),
+                                        style = AppTypography.labelMedium.copy(color = SettingsV3Tokens.TextPrimary),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -262,14 +216,13 @@ fun ProviderDetailSheet(
                     }
                 }
 
-                // Provider Health Latency Probe Row
-                Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)) {
-                    PluginsHairlineDivider()
-
+                // Provider Health Latency Probe Slab (#1C1C1E, 12dp)
+                SettingsV3Slab(isAmoled = isAmoled) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .defaultMinSize(minHeight = Dimens.minTouchTarget),
+                            .defaultMinSize(minHeight = 56.dp)
+                            .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing8),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -278,12 +231,12 @@ fun ProviderDetailSheet(
                                 .weight(1f)
                                 .padding(end = Dimens.spacing12),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Speed,
                                 contentDescription = null,
-                                tint = EuthopiarColors.TextWhite72,
+                                tint = SettingsV3Tokens.IconTint,
                                 modifier = Modifier.size(Dimens.iconM)
                             )
 
@@ -296,14 +249,14 @@ fun ProviderDetailSheet(
                                         Icon(
                                             imageVector = Icons.Outlined.CheckCircle,
                                             contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.85f),
+                                            tint = SettingsV3Tokens.IconTint,
                                             modifier = Modifier.size(Dimens.iconS)
                                         )
                                         Text(
                                             text = health.message,
                                             style = AppTypography.bodySmall.tabularNumbers().copy(
                                                 fontWeight = FontWeight.Normal,
-                                                color = Color.White.copy(alpha = 0.85f)
+                                                color = SettingsV3Tokens.TextPrimary
                                             ),
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
@@ -312,14 +265,14 @@ fun ProviderDetailSheet(
                                         Icon(
                                             imageVector = Icons.Outlined.ErrorOutline,
                                             contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.60f),
+                                            tint = SettingsV3Tokens.TextSecondary,
                                             modifier = Modifier.size(Dimens.iconS)
                                         )
                                         Text(
                                             text = "Not responding",
                                             style = AppTypography.bodySmall.copy(
                                                 fontWeight = FontWeight.Normal,
-                                                color = Color.White.copy(alpha = 0.60f)
+                                                color = SettingsV3Tokens.TextSecondary
                                             ),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -331,7 +284,7 @@ fun ProviderDetailSheet(
                                     text = "Diagnostic probe",
                                     style = AppTypography.bodySmall.copy(
                                         fontWeight = FontWeight.Normal,
-                                        color = EuthopiarColors.TextWhite72
+                                        color = SettingsV3Tokens.TextSecondary
                                     ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -353,10 +306,10 @@ fun ProviderDetailSheet(
                                 modifier = Modifier
                                     .height(32.dp)
                                     .clip(CircleShape)
-                                    .background(PluginsGlassTokens.GlassFill)
+                                    .background(SettingsV3Tokens.well(isAmoled))
                                     .border(
-                                        PluginsGlassTokens.HairlineWidth,
-                                        PluginsGlassTokens.HairlineBorder,
+                                        1.dp,
+                                        SettingsV3Tokens.HairlineStrong,
                                         CircleShape
                                     )
                                     .padding(horizontal = Dimens.spacing12),
@@ -366,20 +319,18 @@ fun ProviderDetailSheet(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(Dimens.iconXS),
                                         strokeWidth = 2.dp,
-                                        color = Color.White
+                                        color = SettingsV3Tokens.IconTint
                                     )
                                 } else {
                                     Text(
                                         text = if (health != null) "Retest" else "Test",
-                                        style = AppTypography.labelMedium.copy(color = Color.White),
+                                        style = AppTypography.labelMedium.copy(color = SettingsV3Tokens.TextPrimary),
                                         maxLines = 1
                                     )
                                 }
                             }
                         }
                     }
-
-                    PluginsHairlineDivider()
                 }
 
                 Spacer(modifier = Modifier.height(Dimens.spacing4))
@@ -400,10 +351,10 @@ fun ProviderDetailSheet(
                             .fillMaxWidth()
                             .height(Dimens.buttonHeight)
                             .clip(CircleShape)
-                            .background(PluginsGlassTokens.GlassFill)
+                            .background(SettingsV3Tokens.slab(isAmoled))
                             .border(
-                                PluginsGlassTokens.HairlineWidth,
-                                PluginsGlassTokens.HairlineBorder,
+                                1.dp,
+                                SettingsV3Tokens.HairlineStrong,
                                 CircleShape
                             )
                             .pluginsPressable(scaleDown = 0.98f, onClick = { showUninstallConfirm = true }),
@@ -416,12 +367,12 @@ fun ProviderDetailSheet(
                             Icon(
                                 imageVector = Icons.Outlined.DeleteOutline,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = SettingsV3Tokens.IconTint,
                                 modifier = Modifier.size(Dimens.iconM)
                             )
                             Text(
                                 text = "Uninstall provider",
-                                style = AppGlassTypography.secondaryButton.copy(color = Color.White),
+                                style = AppGlassTypography.secondaryButton.copy(color = SettingsV3Tokens.TextPrimary),
                                 maxLines = 1
                             )
                         }
@@ -432,7 +383,7 @@ fun ProviderDetailSheet(
                             .fillMaxWidth()
                             .height(Dimens.buttonHeight)
                             .clip(CircleShape)
-                            .background(Color.White)
+                            .background(SettingsV3Tokens.ActiveWhite)
                             .pluginsPressable(enabled = !isInstalling, scaleDown = 0.98f, onClick = onInstall),
                         contentAlignment = Alignment.Center
                     ) {
@@ -444,11 +395,11 @@ fun ProviderDetailSheet(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(Dimens.iconS),
                                     strokeWidth = 2.dp,
-                                    color = PluginsGlassTokens.TextDark
+                                    color = SettingsV3Tokens.DarkInk
                                 )
                                 Text(
                                     text = "Installing...",
-                                    style = AppGlassTypography.primaryButton,
+                                    style = AppGlassTypography.primaryButton.copy(color = SettingsV3Tokens.DarkInk),
                                     maxLines = 1
                                 )
                             }
@@ -460,12 +411,12 @@ fun ProviderDetailSheet(
                                 Icon(
                                     imageVector = Icons.Outlined.Download,
                                     contentDescription = null,
-                                    tint = PluginsGlassTokens.TextDark,
+                                    tint = SettingsV3Tokens.DarkInk,
                                     modifier = Modifier.size(Dimens.iconM)
                                 )
                                 Text(
                                     text = "Install provider",
-                                    style = AppGlassTypography.primaryButton,
+                                    style = AppGlassTypography.primaryButton.copy(color = SettingsV3Tokens.DarkInk),
                                     maxLines = 1
                                 )
                             }
@@ -473,7 +424,7 @@ fun ProviderDetailSheet(
                     }
                 }
             }
-        }
+            }
         }
     }
 
@@ -483,45 +434,18 @@ fun ProviderDetailSheet(
             message = "This provider will be removed from your stream aggregator and will no longer query for links.",
             confirmText = "Uninstall",
             dismissText = "Cancel",
+            isDestructive = true,
             onConfirm = {
                 showUninstallConfirm = false
                 onUninstall()
             },
             onDismiss = { showUninstallConfirm = false },
             itemPreview = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pluginsRowGlass(shape = RoundedCornerShape(PluginsGlassTokens.RadiusIcon))
-                        .padding(Dimens.spacing12),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Extension,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(Dimens.iconM)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = plugin.name,
-                            style = AppTypography.bodyMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "v${plugin.versionName.ifBlank { plugin.version.toString() }}",
-                            style = AppGlassTypography.caption.tabularNumbers().copy(
-                                color = PluginsGlassTokens.TextSecondary
-                            ),
-                            maxLines = 1
-                        )
-                    }
-                }
+                PluginsConfirmItemPreview(
+                    icon = Icons.Outlined.Extension,
+                    title = plugin.name,
+                    subtitle = "v${plugin.versionName.ifBlank { plugin.version.toString() }}"
+                )
             }
         )
     }

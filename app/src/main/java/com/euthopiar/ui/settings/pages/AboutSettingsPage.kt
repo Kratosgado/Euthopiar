@@ -9,17 +9,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Security
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,75 +36,78 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.euthopiar.data.update.AppUpdateConfig
-import com.euthopiar.ui.settings.components.*
-import com.euthopiar.ui.theme.AppGlassTypography
-import com.euthopiar.ui.theme.AppTypography
+import com.euthopiar.ui.components.EuthopiarGlassDialog
+import com.euthopiar.ui.settings.components.SettingsScaffold
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3NavRow
+import com.euthopiar.ui.settings.components.SettingsV3SectionLabel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
+import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.ApplyWindowBlurEffect
 import com.euthopiar.ui.theme.Dimens
-import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
 import com.euthopiar.ui.theme.EuthopiarMotionTokens
 import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
-import com.euthopiar.ui.theme.ShapeM
-import com.euthopiar.ui.theme.ShapeDialog
-import com.euthopiar.ui.theme.euthopiarGlassCard
+import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.rememberWindowDimensions
 import com.euthopiar.ui.theme.tabularNumbers
 
 /**
- * Redesigned "About Euthopiar" Settings Screen.
+ * System Category V3 — About.
  *
- * Strict High-Fidelity Design Specifications:
- * - Editorial Top Bar with 40x40dp glass back button & crossfading collapsed title.
- * - Bold 32sp Medium headline ("About Euthopiar").
- * - Hero Brand Block: 52x52dp glass emblem with 24dp pure white outline heart,
- *   EUTHOPIAR brand typography, and dynamic version glass chip.
- * - Open hairline-divided sections (COMMUNITY & SOURCE, ENGINE & BUILD STACK) with zero boxed cards.
- * - Non-colliding right-side glass chips ("Media3", "Compose", "Multi-device") with min 16dp spacing.
- * - Pure monochrome aesthetics, 98% (0.98x) tactile press scale, and accessibility font scaling.
+ * - Hero brand slab with E monogram tile, tagline, and "v<version> · Build 2026.12".
+ * - Project & support slab with Support Euthopiar, GitHub repository
+ *   (no duplicate App updates row that already sit beside About).
+ * - Legal & privacy slab with honest opt-out crash log disclosure.
+ * - Quiet Build stack key-value rows (zero chevrons, zero pills).
  */
 @Composable
 fun AboutSettingsPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onNavigateToUpdates: (() -> Unit)? = null
+    @Suppress("UNUSED_PARAMETER") onNavigateToUpdates: (() -> Unit)? = null,
+    onOpenLicenses: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val isAmoled = LocalAmoledMode.current
     val reduceMotion = LocalReduceMotion.current
     var showLicensesDialog by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showSupportSheet by remember { mutableStateOf(false) }
 
-    val versionName = remember(context) {
+    val versionTag = remember(context) {
         try {
             val name = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.0"
-            "v$name (Production)"
+            "v$name"
         } catch (_: Exception) {
-            "v1.0.0 (Production)"
+            "v1.0.0"
         }
     }
 
     fun openUrl(url: String) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        context.startActivity(intent)
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {}
     }
 
     SettingsScaffold(
-        title = "About Euthopiar",
+        title = "About",
         onBack = onBack,
         modifier = modifier,
         overlay = { hazeState ->
@@ -109,420 +118,247 @@ fun AboutSettingsPage(
                 )
             }
         }
-    ) { hazeState ->
+    ) { _ ->
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // Hero Brand Block
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 22.dp)
-                .drawBehind {
-                    // 0.5dp white 14% hairline divider along the bottom edge
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-        ) {
-            // Emblem Tile + Brand Title Row
+        // Hero Brand Slab (3 clean lines)
+        SettingsV3Slab(isAmoled = isAmoled) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(Dimens.spacing16),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // 52x52dp Glass Emblem Tile
                 Box(
                     modifier = Modifier
                         .size(52.dp)
-                        .settingsGlass(
-                            shape = RoundedCornerShape(SettingsTokens.RadiusTileEmblem),
-                            hazeState = hazeState,
-                            blurRadius = 18.dp
-                        ),
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SettingsV3Tokens.well(isAmoled))
+                        .border(0.75.dp, SettingsV3Tokens.HairlineStrong, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FavoriteBorder,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                    Text(
+                        text = "E",
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 22.sp,
+                            color = SettingsV3Tokens.TextPrimary
+                        )
                     )
                 }
 
-                // Brand Title Column
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing4),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = "Euthopiar",
-                        style = AppTypography.titleLarge.copy(
+                        style = TextStyle(
+                            fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Medium,
-                            color = EuthopiarColors.TextWhite96
+                            fontSize = 16.sp,
+                            lineHeight = 20.sp,
+                            color = SettingsV3Tokens.TextPrimary
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-
                     Text(
                         text = "Streaming, streamlined",
-                        style = AppTypography.bodySmall.copy(
-                            color = EuthopiarColors.TextWhite54
-                        )
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
+                            color = SettingsV3Tokens.TextSecondary
+                        ),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "$versionTag · Build 2026.12",
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = SettingsV3Tokens.TextMuted
+                        ).tabularNumbers(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(Dimens.spacing12))
-
-            // Metadata Chips Row
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SettingsMetadataChip(
-                    text = versionName,
-                    hazeState = hazeState
-                )
-                SettingsMetadataChip(
-                    text = "Build 2026.10",
-                    hazeState = hazeState
-                )
-            }
         }
 
-        // Section 1: Community & Source
-        OpenSettingsSectionHeader(title = "Community & Source")
-
-        OpenSettingsRow(
-            title = "Support Euthopiar",
-            subtitle = "Support via Ko-fi, Patreon, or GitHub Sponsors to keep Euthopiar free",
-            onClick = { showSupportSheet = true },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsTokens.TextWhite42,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-
-
-        OpenSettingsRow(
-            title = "Application Updates",
-            subtitle = "Check for newer releases and view changelog",
-            onClick = { onNavigateToUpdates?.invoke() },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsTokens.TextWhite42,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-
-        OpenSettingsRow(
-            title = "GitHub Repository",
-            subtitle = "Source code, issue tracking & release notes",
-            onClick = { openUrl(AppUpdateConfig.GITHUB_REPO_URL) },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsTokens.TextWhite42,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-
-        OpenSettingsRow(
-            title = "Open-Source Licenses",
-            subtitle = "ExoPlayer, Jetpack Compose, Coil, Haze, Material3",
-            onClick = { showLicensesDialog = true },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsTokens.TextWhite42,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-
-        OpenSettingsRow(
-            title = "Privacy Architecture",
-            subtitle = "Zero-telemetry, on-device encrypted keys, no central logs",
-            onClick = { showPrivacyDialog = true },
-            trailingContent = {
-                Icon(
-                    imageVector = Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsTokens.TextWhite42,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        )
-
-        // Section 2: Engine & Build Stack
-        OpenSettingsSectionHeader(title = "Engine & Build Stack")
-
-        OpenSettingsRow(
-            title = "Media Engine",
-            subtitle = "Media3 ExoPlayer v1.5 with hardware GPU surface tunneling",
-            trailingContent = {
-                SettingsMetadataChip(
-                    text = "Media3",
-                    hazeState = hazeState
-                )
-            }
-        )
-
-        OpenSettingsRow(
-            title = "UI Toolkit",
-            subtitle = "100% Kotlin Jetpack Compose Material3 with fluid springs",
-            trailingContent = {
-                SettingsMetadataChip(
-                    text = "Compose",
-                    hazeState = hazeState
-                )
-            }
-        )
-
-        OpenSettingsRow(
-            title = "Target Platform",
-            subtitle = "Universal responsive support for Phone, Tablet, Foldable & Android TV",
-            trailingContent = {
-                SettingsMetadataChip(
-                    text = "Multi-device",
-                    hazeState = hazeState
-                )
-            }
-        )
-
-        // In-App Open-Source Licenses Glass Dialog
-        if (showLicensesDialog) {
-            AboutGlassInfoDialog(
-                icon = Icons.Outlined.Description,
-                title = "Open-Source Licenses",
-                subtitle = "Third-Party Libraries & Notices",
-                intro = "Built with open-source software under Apache 2.0 and MIT licenses:",
-                items = listOf(
-                    "Jetpack Compose & Material 3" to "Google LLC — Apache License 2.0",
-                    "Media3 ExoPlayer v1.5" to "Google LLC — Apache License 2.0",
-                    "Haze Glass Blur Library" to "Chris Banes — Apache License 2.0",
-                    "Coil 3 Async Image Loader" to "Coil Contributors — Apache License 2.0",
-                    "KotlinX Coroutines & Serialization" to "JetBrains s.r.o. — Apache License 2.0",
-                    "OkHttp HTTP/3 Client" to "Square, Inc. — Apache License 2.0"
-                ),
-                secondaryActionText = "View on GitHub",
-                onSecondaryAction = {
-                    try {
-                        openUrl("${AppUpdateConfig.GITHUB_REPO_URL}/blob/main/LICENSE")
-                    } catch (_: Exception) {}
-                },
-                primaryActionText = "Close",
-                onDismiss = { showLicensesDialog = false },
-                reduceMotion = reduceMotion
+        // 1 · Project & support
+        SettingsV3SectionLabel(title = "Project & support")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3NavRow(
+                title = "Support Euthopiar",
+                onClick = { showSupportSheet = true }
+            )
+            SettingsV3Divider()
+            SettingsV3NavRow(
+                title = "GitHub repository",
+                onClick = { openUrl(AppUpdateConfig.GITHUB_REPO_URL) }
             )
         }
 
-        // In-App Privacy Architecture Glass Dialog
-        if (showPrivacyDialog) {
-            AboutGlassInfoDialog(
-                icon = Icons.Outlined.Security,
-                title = "Privacy Architecture",
-                subtitle = "Zero telemetry & local storage",
-                intro = "Built around local-first data isolation:",
-                items = listOf(
-                    "Zero Telemetry" to "No tracking SDKs, analytics events, or remote crash loggers.",
-                    "Local-Only Database" to "Watch history, bookmarks, and playlists stay on your device.",
-                    "Direct Cloud Auth" to "Credentials connect point-to-point to MDBList, Nuvio, and Debrid over HTTPS.",
-                    "On-Device Isolated Storage" to "API keys and preferences stay in sandboxed DataStore storage."
-                ),
-                secondaryActionText = "Read PRIVACY.md",
-                onSecondaryAction = {
-                    try {
-                        openUrl("${AppUpdateConfig.GITHUB_REPO_URL}/blob/main/PRIVACY.md")
-                    } catch (_: Exception) {}
+        // 2 · Legal & privacy
+        SettingsV3SectionLabel(title = "Legal & privacy")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3NavRow(
+                title = "Privacy architecture",
+                onClick = { showPrivacyDialog = true }
+            )
+            SettingsV3Divider()
+            SettingsV3NavRow(
+                title = "Open-source licenses",
+                onClick = {
+                    if (onOpenLicenses != null) onOpenLicenses()
+                    else showLicensesDialog = true
+                }
+            )
+        }
+
+        // 3 · Build stack
+        SettingsV3SectionLabel(title = "Build stack")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            AboutKeyValueRow(label = "Media engine", value = "Media3 ExoPlayer 1.5")
+            SettingsV3Divider()
+            AboutKeyValueRow(label = "UI toolkit", value = "Jetpack Compose")
+            SettingsV3Divider()
+            AboutKeyValueRow(label = "Platforms", value = "Phone · Tablet · TV")
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.spacing20))
+
+        // Open-source licenses dialog (unified EuthopiarGlassDialog)
+        if (showLicensesDialog) {
+            EuthopiarGlassDialog(
+                title = "Open-source licenses",
+                message = "Third-party libraries and notices",
+                confirmText = "Close",
+                dismissText = "GitHub",
+                itemPreview = {
+                    AboutInfoListPreview(
+                        items = listOf(
+                            "Jetpack Compose & Material 3" to "Google LLC · Apache License 2.0",
+                            "Media3 ExoPlayer 1.5" to "Google LLC · Apache License 2.0",
+                            "Haze Glass Blur" to "Chris Banes · Apache License 2.0",
+                            "Coil 3 Image Loader" to "Coil Contributors · Apache License 2.0",
+                            "KotlinX Coroutines & Serialization" to "JetBrains s.r.o. · Apache License 2.0",
+                            "OkHttp HTTP/3 Client" to "Square, Inc. · Apache License 2.0"
+                        )
+                    )
                 },
-                primaryActionText = "Got it",
-                onDismiss = { showPrivacyDialog = false },
-                reduceMotion = reduceMotion
+                onConfirm = { showLicensesDialog = false },
+                onDismiss = {
+                    showLicensesDialog = false
+                    openUrl("${AppUpdateConfig.GITHUB_REPO_URL}/blob/main/LICENSE")
+                },
+                onDismissRequest = { showLicensesDialog = false }
+            )
+        }
+
+        // Honest Privacy architecture dialog (unified EuthopiarGlassDialog)
+        if (showPrivacyDialog) {
+            EuthopiarGlassDialog(
+                title = "Privacy architecture",
+                message = "Zero ads or analytics · local-first data",
+                confirmText = "Got it",
+                dismissText = "PRIVACY.md",
+                itemPreview = {
+                    AboutInfoListPreview(
+                        items = listOf(
+                            "Zero ads or analytics" to "No tracking SDKs, telemetry, or remote crash logs.",
+                            "Local-first database" to "History, bookmarks, playlists & preferences stay on device.",
+                            "Direct encrypted auth" to "MDBList, Nuvio & Debrid connect directly over HTTPS."
+                        )
+                    )
+                },
+                onConfirm = { showPrivacyDialog = false },
+                onDismiss = {
+                    showPrivacyDialog = false
+                    openUrl("${AppUpdateConfig.GITHUB_REPO_URL}/blob/main/PRIVACY.md")
+                },
+                onDismissRequest = { showPrivacyDialog = false }
             )
         }
     }
 }
 
 @Composable
-private fun AboutGlassInfoDialog(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    intro: String,
-    items: List<Pair<String, String>>,
-    secondaryActionText: String,
-    onSecondaryAction: () -> Unit,
-    primaryActionText: String,
-    onDismiss: () -> Unit,
-    reduceMotion: Boolean
+private fun AboutKeyValueRow(
+    label: String,
+    value: String
 ) {
-    val isAmoled = LocalAmoledMode.current
-    val windowDims = rememberWindowDimensions()
-    var dialogVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { dialogVisible = true }
-
-    val scrimAlpha by animateFloatAsState(
-        targetValue = if (dialogVisible) EuthopiarGlassTokens.ScrimAlpha else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationPopoverEnter),
-        label = "aboutDialogScrim"
-    )
-    val cardScale by animateFloatAsState(
-        targetValue = if (dialogVisible) 1f else EuthopiarMotionTokens.DialogInitialScale,
-        animationSpec = if (reduceMotion) snap() else EuthopiarMotionTokens.SpringDialogScale,
-        label = "aboutDialogScale"
-    )
-    val cardAlpha by animateFloatAsState(
-        targetValue = if (dialogVisible) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(Motion.DurationPopoverEnter),
-        label = "aboutDialogAlpha"
-    )
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = SettingsV3Tokens.RowMinHeight)
+            .padding(horizontal = Dimens.spacing16, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        ApplyWindowBlurEffect()
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .padding(horizontal = Dimens.spacing24),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = Dimens.maxDialogWidth)
-                    .fillMaxWidth()
-                    .heightIn(max = windowDims.dialogMaxHeight())
-                    .graphicsLayer {
-                        scaleX = cardScale
-                        scaleY = cardScale
-                        alpha = cardAlpha
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .euthopiarGlassCard(shape = ShapeDialog, isAmoled = isAmoled)
-                    .padding(Dimens.spacing24)
+        Text(
+            text = label,
+            style = TextStyle(
+                fontFamily = AppFontFamily,
+                fontSize = 14.5.sp,
+                color = SettingsV3Tokens.TextPrimary
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = TextStyle(
+                fontFamily = AppSmallFontFamily,
+                fontSize = 12.5.sp,
+                color = SettingsV3Tokens.TextMuted
+            ).tabularNumbers(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AboutInfoListPreview(
+    items: List<Pair<String, String>>
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items.forEachIndexed { index, (heading, desc) ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(Dimens.spacing16)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(Dimens.spacing40)
-                                .clip(ShapeM)
-                                .background(EuthopiarColors.SurfaceLow)
-                                .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeM),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = EuthopiarColors.TextWhite96,
-                                modifier = Modifier.size(Dimens.iconM)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = title,
-                                style = AppGlassTypography.sectionTitle,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacing2))
-                            Text(
-                                text = subtitle,
-                                style = AppGlassTypography.caption,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = intro,
-                        style = AppTypography.bodySmall.copy(color = EuthopiarColors.TextWhite72)
+                Text(
+                    text = heading,
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = SettingsV3Tokens.TextPrimary
+                    ).tabularNumbers()
+                )
+                Text(
+                    text = desc,
+                    style = TextStyle(
+                        fontFamily = AppSmallFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = SettingsV3Tokens.TextMuted
                     )
-
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        items.forEachIndexed { index, (heading, desc) ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = Dimens.spacing8),
-                                verticalArrangement = Arrangement.spacedBy(Dimens.spacing2)
-                            ) {
-                                Text(
-                                    text = heading,
-                                    style = AppTypography.bodySmall.copy(
-                                        fontWeight = FontWeight.Medium,
-                                        color = EuthopiarColors.TextWhite96
-                                    ).tabularNumbers()
-                                )
-                                Text(
-                                    text = desc,
-                                    style = AppTypography.labelSmall.copy(
-                                        color = EuthopiarColors.TextWhite54
-                                    )
-                                )
-                            }
-                            if (index < items.lastIndex) {
-                                HorizontalDivider(
-                                    thickness = Dimens.HairlineWidth,
-                                    color = EuthopiarColors.HairlineDividerSubtle
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        SettingsPillButton(
-                            text = secondaryActionText,
-                            isSolidWhite = false,
-                            onClick = onSecondaryAction
-                        )
-
-                        SettingsPillButton(
-                            text = primaryActionText,
-                            isSolidWhite = true,
-                            onClick = onDismiss
-                        )
-                    }
-                }
+                )
+            }
+            if (index < items.lastIndex) {
+                SettingsV3Divider(startIndent = 0.dp, endIndent = 0.dp)
             }
         }
     }

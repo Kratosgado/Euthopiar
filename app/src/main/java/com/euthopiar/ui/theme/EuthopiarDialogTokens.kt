@@ -73,13 +73,15 @@ object EuthopiarDialogTokens {
     // OS Window Blur
     const val DefaultWindowBlurPx: Int = 76
 
-    // Optical Radial Spotlight Scrim (scrim-first balanced so glass never turns muddy or illegible)
-    const val LiquidScrimEdgeAlpha: Float = 0.24f
-    const val LiquidScrimCenterAlpha: Float = 0.44f
-    const val FrostedScrimEdgeAlpha: Float = 0.40f
-    const val FrostedScrimCenterAlpha: Float = 0.56f
-    const val NestedLiquidScrimAlpha: Float = 0.18f
-    const val NestedFrostedScrimAlpha: Float = 0.22f
+    // Optical Radial Spotlight Scrim (strictly neutral AMOLED/Obsidian theme; balanced for blur ON vs OFF)
+    const val LiquidScrimEdgeAlpha: Float = 0.28f
+    const val LiquidScrimCenterAlpha: Float = 0.48f
+    const val FrostedScrimEdgeAlpha: Float = 0.38f
+    const val FrostedScrimCenterAlpha: Float = 0.54f
+    const val FallbackScrimEdgeAlpha: Float = 0.54f
+    const val FallbackScrimCenterAlpha: Float = 0.72f
+    const val NestedLiquidScrimAlpha: Float = 0.20f
+    const val NestedFrostedScrimAlpha: Float = 0.24f
     const val NestedScrimMultiplier: Float = 0.45f
     val NestedOverlayMaxBlurRadius: Dp = 12.dp
     const val BackgroundRecedeScale: Float = 0.968f
@@ -132,19 +134,28 @@ object EuthopiarDialogTokens {
     fun motionFor(glassStyle: GlassStyle): DialogMotionSpec =
         if (glassStyle == GlassStyle.LIQUID) LiquidMotion else FrostedMotion
 
-    fun scrimTint(glassStyle: GlassStyle): Color =
-        if (glassStyle == GlassStyle.LIQUID) EuthopiarLiquidGlassTokens.DialogScrimTint else Color.Black
+    fun scrimTint(@Suppress("UNUSED_PARAMETER") glassStyle: GlassStyle): Color = Color.Black
 
-    fun scrimCenterAlpha(glassStyle: GlassStyle, overlayDepth: Int = 0): Float = when {
+    fun scrimCenterAlpha(
+        glassStyle: GlassStyle,
+        overlayDepth: Int = 0,
+        blurActive: Boolean = true
+    ): Float = when {
         overlayDepth > 0 && glassStyle == GlassStyle.LIQUID -> NestedLiquidScrimAlpha
         overlayDepth > 0 -> NestedFrostedScrimAlpha
+        !blurActive -> FallbackScrimCenterAlpha
         glassStyle == GlassStyle.LIQUID -> LiquidScrimCenterAlpha
         else -> FrostedScrimCenterAlpha
     }
 
-    fun scrimEdgeAlpha(glassStyle: GlassStyle, overlayDepth: Int = 0): Float = when {
+    fun scrimEdgeAlpha(
+        glassStyle: GlassStyle,
+        overlayDepth: Int = 0,
+        blurActive: Boolean = true
+    ): Float = when {
         overlayDepth > 0 && glassStyle == GlassStyle.LIQUID -> NestedLiquidScrimAlpha
         overlayDepth > 0 -> NestedFrostedScrimAlpha
+        !blurActive -> FallbackScrimEdgeAlpha
         glassStyle == GlassStyle.LIQUID -> LiquidScrimEdgeAlpha
         else -> FrostedScrimEdgeAlpha
     }
@@ -176,7 +187,8 @@ object EuthopiarDialogTokens {
     fun spotlightScrimBrush(
         glassStyle: GlassStyle,
         radiusPx: Float,
-        overlayDepth: Int = 0
+        overlayDepth: Int = 0,
+        blurActive: Boolean = true
     ): Brush {
         val tint = scrimTint(glassStyle)
         if (overlayDepth > 0) {
@@ -186,13 +198,17 @@ object EuthopiarDialogTokens {
                 radius = radiusPx.coerceAtLeast(1f)
             )
         }
-        val center = scrimCenterAlpha(glassStyle, overlayDepth = 0)
-        val edge = scrimEdgeAlpha(glassStyle, overlayDepth = 0)
+        val center = scrimCenterAlpha(glassStyle, overlayDepth = 0, blurActive = blurActive)
+        val edge = scrimEdgeAlpha(glassStyle, overlayDepth = 0, blurActive = blurActive)
         return Brush.radialGradient(
             colors = listOf(tint.copy(alpha = center), tint.copy(alpha = edge)),
             radius = radiusPx.coerceAtLeast(1f)
         )
     }
+
+    /** True when OS-level Android 12+ dialog window blur can actually render on this device. */
+    fun isWindowBlurActive(uiBlurEnabled: Boolean, isLowEnd: Boolean): Boolean =
+        uiBlurEnabled && !isLowEnd && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
 
     /** Exact pinned dock tint matching Liquid vs Frosted acrylic (replaces alpha cleanly). */
     fun footerDockTint(glassStyle: GlassStyle, isAmoled: Boolean): Color =

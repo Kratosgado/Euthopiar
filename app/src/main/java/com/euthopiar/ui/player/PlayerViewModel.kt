@@ -509,6 +509,8 @@ class PlayerViewModel(
     private var currentOriginalLanguage: String? = null
     @Volatile
     private var isUserDebridActiveCached: Boolean = false
+    @Volatile
+    private var debridStreamsFirstCached: Boolean = true
 
     private fun isUserDebridActive(): Boolean {
         if (isUserDebridActiveCached) return true
@@ -725,6 +727,26 @@ class PlayerViewModel(
         viewModelScope.launch {
             preferencesRepository.smartFailoverEnabled.collect { enabled ->
                 _uiState.update { it.copy(smartFailoverEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            preferencesRepository.debridStreamsFirst.collect { enabled ->
+                val changed = debridStreamsFirstCached != enabled
+                debridStreamsFirstCached = enabled
+                if (changed) {
+                    val hasDebrid = isUserDebridActive()
+                    _uiState.update { state ->
+                        if (state.availableServers.size > 1) {
+                            state.copy(
+                                availableServers = deduplicateAndSortServers(
+                                    options = state.availableServers,
+                                    hasDebrid = hasDebrid,
+                                    debridStreamsFirst = enabled
+                                )
+                            )
+                        } else state
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -5099,7 +5121,24 @@ class PlayerViewModel(
         if (eligible.isEmpty()) return null
         val healthy = eligible.filter { it.healthCategory != ServerHealthCategory.UNWATCHABLE }
         val pool = healthy.ifEmpty { eligible }
-        return pool.maxByOrNull { scoreServerForInitialAutoPlay(it, hasDebrid, prefHeight) }
+        val orderedAddons = com.euthopiar.core.addons.AddonRepository.getInstanceOrNull()?.uiState?.value?.addons.orEmpty()
+        val addonOrderIndex = com.euthopiar.core.streams.StreamPriorityPolicy.buildAddonOrderIndex(orderedAddons)
+        val debridFirst = debridStreamsFirstCached
+        return pool.maxByOrNull { option ->
+            val optAddonIdx = com.euthopiar.core.streams.StreamPriorityPolicy.resolveAddonPriorityIndex(
+                addonId = option.streamSource.addonId,
+                addonName = option.streamSource.addonName,
+                addonNames = option.addonNames,
+                orderIndex = addonOrderIndex
+            )
+            scoreServerForInitialAutoPlay(option, hasDebrid, prefHeight) +
+                com.euthopiar.core.streams.StreamPriorityPolicy.autoPlayPriorityBonus(
+                    isCached = option.isCached || option.streamSource.isCached,
+                    hasDebrid = hasDebrid,
+                    debridStreamsFirst = debridFirst,
+                    addonPriorityIndex = optAddonIdx
+                )
+        }
     }
 
     fun scoreServerForInitialAutoPlay(
@@ -6928,7 +6967,23 @@ class PlayerViewModel(
         _uiState.update { it.copy(pinchAspectToast = cleanLabel) }
     }
 
+    fun showOrientationIndicator(isPortrait: Boolean) {
+        val label = if (isPortrait) "Portrait" else "Landscape"
+        _uiState.update { it.copy(pinchAspectToast = label) }
+        aspectToastDismissJob?.cancel()
+        aspectToastDismissJob = viewModelScope.launch {
+            delay(1400L)
+            _uiState.update {
+                if (it.pinchAspectToast == label) it.copy(pinchAspectToast = null) else it
+            }
+        }
+    }
+
     fun triggerPinchAspect(mode: AspectRatioMode, label: String) {
+        _uiState.update { it.copy(aspectRatioMode = mode) }
+        viewModelScope.launch {
+            preferencesRepository.setPlayerAspectRatio(mode.name)
+        }
         showAspectIndicator(mode)
     }
 
@@ -8211,7 +8266,11 @@ class PlayerViewModel(
 
     internal fun deduplicateAndSortServers(
         options: List<ServerSourceOption>,
-        hasDebrid: Boolean = isUserDebridActive()
+        hasDebrid: Boolean = isUserDebridActive(),
+        debridStreamsFirst: Boolean = debridStreamsFirstCached,
+        addonOrderIndex: Map<String, Int> = com.euthopiar.core.streams.StreamPriorityPolicy.buildAddonOrderIndex(
+            com.euthopiar.core.addons.AddonRepository.getInstanceOrNull()?.uiState?.value?.addons.orEmpty()
+        )
     ): List<ServerSourceOption> {
         if (options.isEmpty()) return emptyList()
 
@@ -8336,8 +8395,19 @@ class PlayerViewModel(
         // Tier 2: Preserve Distinct Release Variants
         // Keep cloud download streams strictly at the bottom so non-cloud seekable streams always rank first.
         val userScores: Map<String, Double> = tier1Deduped.associate { opt ->
-            val cachedBonus = if (hasDebrid && (opt.isCached || opt.streamSource.isCached)) 150.0 else 0.0
-            opt.id to (scoreServerForInitialAutoPlay(opt, hasDebrid, sortPrefHeight) + cachedBonus)
+            val optAddonIdx = com.euthopiar.core.streams.StreamPriorityPolicy.resolveAddonPriorityIndex(
+                addonId = opt.streamSource.addonId,
+                addonName = opt.streamSource.addonName,
+                addonNames = opt.addonNames,
+                orderIndex = addonOrderIndex
+            )
+            val priorityBonus = com.euthopiar.core.streams.StreamPriorityPolicy.autoPlayPriorityBonus(
+                isCached = opt.isCached || opt.streamSource.isCached,
+                hasDebrid = hasDebrid,
+                debridStreamsFirst = debridStreamsFirst,
+                addonPriorityIndex = optAddonIdx
+            )
+            opt.id to (scoreServerForInitialAutoPlay(opt, hasDebrid, sortPrefHeight) + priorityBonus)
         }
         val originName = currentProvider?.trim()?.takeIf { it.isNotEmpty() }
         return tier1Deduped.sortedWith(
@@ -8354,6 +8424,12 @@ class PlayerViewModel(
                     m >= 0.65 -> 1
                     else -> 2
                 }
+            }.thenBy { opt ->
+                com.euthopiar.core.streams.StreamPriorityPolicy.debridPriorityBucket(
+                    isCached = opt.isCached || opt.streamSource.isCached,
+                    hasDebrid = hasDebrid,
+                    debridStreamsFirst = debridStreamsFirst
+                )
             }.thenByDescending { opt ->
                 val prefAudio = userPreferredAudioLanguage
                 if (!prefAudio.isNullOrBlank() && prefAudio != "auto") {
@@ -8389,6 +8465,13 @@ class PlayerViewModel(
                     combined.contains("bluray") || combined.contains("bdrip") -> 4
                     else -> 5
                 }
+            }.thenBy { opt ->
+                com.euthopiar.core.streams.StreamPriorityPolicy.resolveAddonPriorityIndex(
+                    addonId = opt.streamSource.addonId,
+                    addonName = opt.streamSource.addonName,
+                    addonNames = opt.addonNames,
+                    orderIndex = addonOrderIndex
+                )
             }.thenByDescending { opt ->
                 userScores[opt.id] ?: 0.0
             }.thenByDescending { opt ->

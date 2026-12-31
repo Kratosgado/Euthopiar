@@ -133,42 +133,32 @@ fun DetroitCircleCropDialog(
 
     Dialog(
         onDismissRequest = { animateDismiss() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        ApplyWindowBlurEffect(dismissing = isClosing)
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { animateDismiss() }
-                ),
+                .background(if (com.euthopiar.ui.theme.LocalAmoledMode.current) Color.Black else Color(0xFF0A0A0D))
+                .graphicsLayer { alpha = animVal.coerceIn(0f, 1f) }
+        ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 40.dp, bottom = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             val windowDims = rememberWindowDimensions()
             Box(
                 modifier = Modifier
                     .adaptiveHorizontalSafePadding(baseStart = Dimens.spacing16, baseEnd = Dimens.spacing16, includeRailClearance = false)
-                    .widthIn(max = if (windowDims.isCompactHeight) 560.dp else Dimens.maxDialogWidth)
-                    .fillMaxWidth()
-                    .heightIn(max = windowDims.dialogMaxHeight())
+                    .widthIn(max = if (windowDims.isCompactHeight) 620.dp else 520.dp)
+                    .fillMaxSize()
                     .graphicsLayer {
-                        alpha = animVal.coerceIn(0f, 1f)
                         scaleX = cardScale
                         scaleY = cardScale
                         translationY = cardTranslationY
                     }
-                    .euthopiarGlassCard(
-                        shape = ShapeDialog,
-                        hazeState = hazeState
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
             ) {
                 Column(
                     modifier = Modifier
@@ -309,6 +299,8 @@ fun DetroitCircleCropDialog(
                     }
                 }
             }
+        }
+        }
         }
     }
 }

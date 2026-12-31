@@ -768,6 +768,275 @@ data class PopoverOption<T>(
 )
 
 /**
+ * Custom Frosted Glass Stepper (`− 10s +` and `− 18sp +`) with 48dp touch targets and tabular numerals.
+ */
+@Composable
+fun CustomGlassStepper(
+    value: Int,
+    unit: String,
+    onValueChange: (Int) -> Unit,
+    min: Int,
+    max: Int,
+    step: Int = 1,
+    modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
+    enabled: Boolean = true
+) {
+    val isAmoled = LocalAmoledMode.current
+    val canDecrease = enabled && value > min
+    val canIncrease = enabled && value < max
+
+    Box(
+        modifier = modifier.defaultMinSize(minHeight = Dimens.minTouchTarget),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .height(Dimens.chipHeight)
+                .clip(ShapeM)
+                .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, ShapeM)
+                .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, ShapeM)
+                .padding(horizontal = Dimens.spacing4),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = Dimens.spacing40, height = Dimens.minTouchTarget)
+                        .clip(RoundedCornerShape(EuthopiarRadii.s))
+                        .settingsPressable(
+                            enabled = canDecrease,
+                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            onClickLabel = "Decrease",
+                            onClick = {
+                                if (canDecrease) {
+                                    onValueChange(maxOf(min, value - step))
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Remove,
+                        contentDescription = "Decrease",
+                        tint = if (canDecrease) Color.White.copy(alpha = 0.85f) else SettingsTokens.TextWhite30,
+                        modifier = Modifier.size(Dimens.iconS)
+                    )
+                }
+
+                Box(
+                    modifier = Modifier.widthIn(min = Dimens.spacing48),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$value$unit",
+                        style = AppTypography.timeLabel.copy(
+                            color = if (enabled) Color.White else SettingsTokens.TextWhite40
+                        ),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(width = Dimens.spacing40, height = Dimens.minTouchTarget)
+                        .clip(RoundedCornerShape(EuthopiarRadii.s))
+                        .settingsPressable(
+                            enabled = canIncrease,
+                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
+                            onClickLabel = "Increase",
+                            onClick = {
+                                if (canIncrease) {
+                                    onValueChange(minOf(max, value + step))
+                                }
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Increase",
+                        tint = if (canIncrease) Color.White.copy(alpha = 0.85f) else SettingsTokens.TextWhite30,
+                        modifier = Modifier.size(Dimens.iconS)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Standard Settings Pill Button (36dp visual pill inside 48dp minimum touch target).
+ */
+@Composable
+fun SettingsPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isSolidWhite: Boolean = false,
+    isLoading: Boolean = false,
+    enabled: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
+    fillMaxWidth: Boolean = false
+) {
+    val haptic = LocalHapticFeedback.current
+    val isAmoled = LocalAmoledMode.current
+
+    Box(
+        modifier = modifier
+            .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
+            .defaultMinSize(minHeight = Dimens.minTouchTarget)
+            .settingsPressable(
+                enabled = enabled && !isLoading,
+                onClick = {
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                    onClick()
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
+                .height(Dimens.chipHeight)
+                .clip(CircleShape)
+                .then(
+                    if (isSolidWhite) {
+                        Modifier.background(if (enabled) Color.White else Color.White.copy(alpha = 0.5f), CircleShape)
+                    } else {
+                        Modifier
+                            .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, CircleShape)
+                            .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, CircleShape)
+                    }
+                )
+                .padding(horizontal = Dimens.spacing16),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(Dimens.iconS),
+                    color = if (isSolidWhite) SettingsTokens.TextDark else Color.White,
+                    strokeWidth = 1.7.dp
+                )
+            } else {
+                Text(
+                    text = text,
+                    style = AppTypography.labelLarge.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = when {
+                            !enabled -> SettingsTokens.TextWhite40
+                            isSolidWhite -> SettingsTokens.TextDark
+                            else -> SettingsTokens.TextWhite96
+                        }
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Bottom "Reset Defaults" Glass Pill (40dp visual pill inside 48dp touch target).
+ */
+@Composable
+fun SettingsResetPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null
+) {
+    val haptic = LocalHapticFeedback.current
+    val isAmoled = LocalAmoledMode.current
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = Dimens.spacing24, bottom = Dimens.spacing24),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                .settingsPressable(
+                    onClick = {
+                        try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                        onClick()
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(Dimens.spacing40)
+                    .clip(CircleShape)
+                    .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, CircleShape)
+                    .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, CircleShape)
+                    .padding(horizontal = Dimens.spacing20),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(Dimens.iconS)
+                    )
+
+                    Text(
+                        text = text,
+                        style = AppTypography.labelLarge.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = SettingsTokens.TextWhite88
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Compact Glass Metadata Chip (e.g., "Media3", "Compose", "Multi-device", "2.0x").
+ */
+@Composable
+fun SettingsMetadataChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null
+) {
+    val isAmoled = LocalAmoledMode.current
+    val chipShape = RoundedCornerShape(SettingsTokens.RadiusChip)
+    Box(
+        modifier = modifier
+            .clip(chipShape)
+            .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, chipShape)
+            .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, chipShape)
+            .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = AppTypography.labelSmall.tabularNumbers().copy(color = SettingsTokens.TextWhite82),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
  * Frosted Glass Dropdown Trigger Pill with origin-aware Floating Popover Menu (`TransformOrigin(1f, 0f)`).
  */
 @Composable
@@ -1090,273 +1359,3 @@ private fun <T> FrostedGlassDropdownOptionRow(
         }
     }
 }
-
-/**
- * Custom Frosted Glass Stepper (`− 10s +` and `− 18sp +`) with 48dp touch targets and tabular numerals.
- */
-@Composable
-fun CustomGlassStepper(
-    value: Int,
-    unit: String,
-    onValueChange: (Int) -> Unit,
-    min: Int,
-    max: Int,
-    step: Int = 1,
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
-    enabled: Boolean = true
-) {
-    val isAmoled = LocalAmoledMode.current
-    val canDecrease = enabled && value > min
-    val canIncrease = enabled && value < max
-
-    Box(
-        modifier = modifier.defaultMinSize(minHeight = Dimens.minTouchTarget),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .height(Dimens.chipHeight)
-                .clip(ShapeM)
-                .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, ShapeM)
-                .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, ShapeM)
-                .padding(horizontal = Dimens.spacing4),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacing4)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = Dimens.spacing40, height = Dimens.minTouchTarget)
-                        .clip(RoundedCornerShape(EuthopiarRadii.s))
-                        .settingsPressable(
-                            enabled = canDecrease,
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                            onClickLabel = "Decrease",
-                            onClick = {
-                                if (canDecrease) {
-                                    onValueChange(maxOf(min, value - step))
-                                }
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Remove,
-                        contentDescription = "Decrease",
-                        tint = if (canDecrease) Color.White.copy(alpha = 0.85f) else SettingsTokens.TextWhite30,
-                        modifier = Modifier.size(Dimens.iconS)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier.widthIn(min = Dimens.spacing48),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "$value$unit",
-                        style = AppTypography.timeLabel.copy(
-                            color = if (enabled) Color.White else SettingsTokens.TextWhite40
-                        ),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(width = Dimens.spacing40, height = Dimens.minTouchTarget)
-                        .clip(RoundedCornerShape(EuthopiarRadii.s))
-                        .settingsPressable(
-                            enabled = canIncrease,
-                            scaleDown = EuthopiarMotionTokens.PressScaleCompact,
-                            onClickLabel = "Increase",
-                            onClick = {
-                                if (canIncrease) {
-                                    onValueChange(minOf(max, value + step))
-                                }
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Add,
-                        contentDescription = "Increase",
-                        tint = if (canIncrease) Color.White.copy(alpha = 0.85f) else SettingsTokens.TextWhite30,
-                        modifier = Modifier.size(Dimens.iconS)
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Standard Settings Pill Button (36dp visual pill inside 48dp minimum touch target).
- */
-@Composable
-fun SettingsPillButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    isSolidWhite: Boolean = false,
-    isLoading: Boolean = false,
-    enabled: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null,
-    fillMaxWidth: Boolean = false
-) {
-    val haptic = LocalHapticFeedback.current
-    val isAmoled = LocalAmoledMode.current
-
-    Box(
-        modifier = modifier
-            .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
-            .defaultMinSize(minHeight = Dimens.minTouchTarget)
-            .settingsPressable(
-                enabled = enabled && !isLoading,
-                onClick = {
-                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                    onClick()
-                }
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
-                .height(Dimens.chipHeight)
-                .clip(CircleShape)
-                .then(
-                    if (isSolidWhite) {
-                        Modifier.background(if (enabled) Color.White else Color.White.copy(alpha = 0.5f), CircleShape)
-                    } else {
-                        Modifier
-                            .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, CircleShape)
-                            .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, CircleShape)
-                    }
-                )
-                .padding(horizontal = Dimens.spacing16),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(Dimens.iconS),
-                    color = if (isSolidWhite) SettingsTokens.TextDark else Color.White,
-                    strokeWidth = 1.7.dp
-                )
-            } else {
-                Text(
-                    text = text,
-                    style = AppTypography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = when {
-                            !enabled -> SettingsTokens.TextWhite40
-                            isSolidWhite -> SettingsTokens.TextDark
-                            else -> SettingsTokens.TextWhite96
-                        }
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-/**
- * Bottom "Reset Defaults" Glass Pill (40dp visual pill inside 48dp touch target).
- */
-@Composable
-fun SettingsResetPill(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null
-) {
-    val haptic = LocalHapticFeedback.current
-    val isAmoled = LocalAmoledMode.current
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = Dimens.spacing24, bottom = Dimens.spacing24),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                .settingsPressable(
-                    onClick = {
-                        try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                        onClick()
-                    }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .height(Dimens.spacing40)
-                    .clip(CircleShape)
-                    .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, CircleShape)
-                    .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, CircleShape)
-                    .padding(horizontal = Dimens.spacing20),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(Dimens.iconS)
-                    )
-
-                    Text(
-                        text = text,
-                        style = AppTypography.labelLarge.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = SettingsTokens.TextWhite88
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * Compact Glass Metadata Chip (e.g., "Media3", "Compose", "Multi-device", "2.0x").
- */
-@Composable
-fun SettingsMetadataChip(
-    text: String,
-    modifier: Modifier = Modifier,
-    @Suppress("UNUSED_PARAMETER") hazeState: HazeState? = null
-) {
-    val isAmoled = LocalAmoledMode.current
-    val chipShape = RoundedCornerShape(SettingsTokens.RadiusChip)
-    Box(
-        modifier = modifier
-            .clip(chipShape)
-            .background(if (isAmoled) SettingsTokens.GlassFillAmoled else SettingsTokens.GlassFillLcd, chipShape)
-            .border(SettingsTokens.HairlineWidth, SettingsTokens.HairlineBorder, chipShape)
-            .padding(horizontal = Dimens.spacing12, vertical = Dimens.spacing4),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = AppTypography.labelSmall.tabularNumbers().copy(color = SettingsTokens.TextWhite82),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-

@@ -36,6 +36,7 @@ data class EntitlementSnapshot(
         if (key.isNullOrBlank()) null else unlockedCosmetics(slot).firstOrNull { it.key == key }
 
     companion object {
+        const val FREE_STARTER_BANNER_KEY = "scene.summer_meadow"
         val EMPTY = EntitlementSnapshot()
     }
 }

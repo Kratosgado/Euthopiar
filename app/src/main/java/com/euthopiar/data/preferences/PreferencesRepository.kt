@@ -122,6 +122,20 @@ enum class GlassStyle(
     }
 }
 
+enum class SettingsAmbienceSource(
+    val id: String,
+    val label: String,
+    val description: String
+) {
+    BANNER("banner", "Banner", "Ambient glow follows your active pixel banner"),
+    PROFILE("profile", "Profile", "Ambient glow follows your active profile avatar");
+
+    companion object {
+        fun fromId(id: String?): SettingsAmbienceSource =
+            entries.firstOrNull { it.id == id } ?: BANNER
+    }
+}
+
 enum class MediaDetailsLayoutStyle(
     val id: String,
     val label: String,
@@ -245,6 +259,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val TORBOX_API_KEY = stringPreferencesKey("torbox_api_key")
         val ACTIVE_DEBRID_PROVIDER = stringPreferencesKey("active_debrid_provider")
         val DEBRID_ENABLED = booleanPreferencesKey("debrid_enabled")
+        val DEBRID_STREAMS_FIRST = booleanPreferencesKey("debrid_streams_first")
 
         // 1.3 Player Automations & External Subtitles
         val AUTO_SKIP_INTRO = booleanPreferencesKey("auto_skip_intro")
@@ -255,6 +270,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val TOP_10_STYLE = stringPreferencesKey("top_10_style")
         val SECTION_LABEL_STYLE = stringPreferencesKey("section_label_style")
         val LONG_PRESS_STYLE = stringPreferencesKey("long_press_style")
+        val SELECTED_STREAMING_PROVIDER = stringPreferencesKey("selected_streaming_provider_id")
         val MEDIA_REACTIONS = stringPreferencesKey("media_reactions")
         val PLAYBACK_BUFFER_SIZE_MB = intPreferencesKey("playback_buffer_size_mb")
         val HARDWARE_ACCELERATION_ENABLED = booleanPreferencesKey("hardware_acceleration_enabled")
@@ -269,6 +285,7 @@ class PreferencesRepository private constructor(private val context: Context) {
         val DISPLAY_NORMALIZE_ENABLED = booleanPreferencesKey("display_normalize_enabled")
         val UI_BLUR_ENABLED = booleanPreferencesKey("ui_blur_enabled")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
+        val SETTINGS_AMBIENCE_SOURCE = stringPreferencesKey("settings_ambience_source")
         val GLASS_PERFORMANCE_MODE = booleanPreferencesKey("glass_performance_mode")
         val PROGRESSIVE_TOP_BLUR = booleanPreferencesKey("progressive_top_blur")
         val PREFERRED_REFRESH_RATE_HZ = intPreferencesKey("preferred_refresh_rate_hz")
@@ -1149,6 +1166,7 @@ class PreferencesRepository private constructor(private val context: Context) {
     val torBoxApiKey: Flow<String> = safeData.map { it[PreferencesKeys.TORBOX_API_KEY] ?: "" }.distinctUntilChanged()
     val activeDebridProvider: Flow<String> = safeData.map { it[PreferencesKeys.ACTIVE_DEBRID_PROVIDER] ?: "NONE" }.distinctUntilChanged()
     val debridEnabled: Flow<Boolean> = safeData.map { it[PreferencesKeys.DEBRID_ENABLED] ?: false }.distinctUntilChanged()
+    val debridStreamsFirst: Flow<Boolean> = safeData.map { it[PreferencesKeys.DEBRID_STREAMS_FIRST] ?: true }.distinctUntilChanged()
 
     suspend fun setRealDebridApiKey(key: String) {
         context.preferencesDataStore.edit { it[PreferencesKeys.REAL_DEBRID_API_KEY] = key }
@@ -1170,6 +1188,10 @@ class PreferencesRepository private constructor(private val context: Context) {
         context.preferencesDataStore.edit { it[PreferencesKeys.DEBRID_ENABLED] = enabled }
     }
 
+
+    suspend fun setDebridStreamsFirst(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[PreferencesKeys.DEBRID_STREAMS_FIRST] = enabled }
+    }
 
     // Player Automations Preferences
     val autoSkipIntro: Flow<Boolean> = safeData.map { it[PreferencesKeys.AUTO_SKIP_INTRO] ?: false }.distinctUntilChanged()
@@ -1265,6 +1287,36 @@ class PreferencesRepository private constructor(private val context: Context) {
     suspend fun setSectionLabelStyle(style: SectionLabelStyle) {
         context.preferencesDataStore.edit { preferences ->
             preferences[PreferencesKeys.SECTION_LABEL_STYLE] = style.id
+        }
+    }
+
+    val selectedStreamingProviderId: Flow<String> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            preferences[PreferencesKeys.SELECTED_STREAMING_PROVIDER] ?: "all"
+        }
+        .distinctUntilChanged()
+
+    suspend fun setSelectedStreamingProviderId(providerId: String) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SELECTED_STREAMING_PROVIDER] = providerId.trim().lowercase().ifEmpty { "all" }
+        }
+    }
+
+    val settingsAmbienceSource: Flow<SettingsAmbienceSource> = context.preferencesDataStore.data
+        .catch { exception ->
+            if (exception is IOException) emit(emptyPreferences()) else throw exception
+        }
+        .map { preferences ->
+            SettingsAmbienceSource.fromId(preferences[PreferencesKeys.SETTINGS_AMBIENCE_SOURCE])
+        }
+        .distinctUntilChanged()
+
+    suspend fun setSettingsAmbienceSource(source: SettingsAmbienceSource) {
+        context.preferencesDataStore.edit { preferences ->
+            preferences[PreferencesKeys.SETTINGS_AMBIENCE_SOURCE] = source.id
         }
     }
 

@@ -1555,6 +1555,19 @@ fun AppNavHost(
                 popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
             ) {
                 com.euthopiar.ui.settings.pages.PlaybackSettingsPage(
+                    onBack = { navController.popBackStack() },
+                    onOpenSubtitleStudio = { navController.navigateSafely("settings/playback/subtitles") }
+                )
+            }
+
+            composable(
+                route = "settings/playback/subtitles",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.SubtitleStudioPage(
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -1569,8 +1582,7 @@ fun AppNavHost(
                 com.euthopiar.ui.settings.pages.AppearanceSettingsPage(
                     onBack = { navController.popBackStack() },
                     onOpenCatalogRegions = { navController.navigateSafely("settings/appearance/catalog_regions") },
-                    onOpenTypography = { navController.navigateSafely("settings/appearance/typography") },
-                    onOpenGiftBox = { navController.navigateSafely("settings/gifts") }
+                    onOpenTypography = { navController.navigateSafely("settings/appearance/typography") }
                 )
             }
 
@@ -1700,7 +1712,20 @@ fun AppNavHost(
             ) {
                 com.euthopiar.ui.settings.pages.AboutSettingsPage(
                     onBack = { navController.popBackStack() },
-                    onNavigateToUpdates = { navController.navigateSafely("settings/updates") }
+                    onNavigateToUpdates = { navController.navigateSafely("settings/updates") },
+                    onOpenLicenses = { navController.navigateSafely("settings/about/licenses") }
+                )
+            }
+
+            composable(
+                route = "settings/about/licenses",
+                enterTransition = { EuthopiarNavTransitions.lateralPushEnter(reduceMotion) },
+                exitTransition = { EuthopiarNavTransitions.lateralPushExit(reduceMotion) },
+                popEnterTransition = { EuthopiarNavTransitions.lateralPopEnter(reduceMotion) },
+                popExitTransition = { EuthopiarNavTransitions.lateralPopExit(reduceMotion) }
+            ) {
+                com.euthopiar.ui.settings.pages.OpenSourceLicensesPage(
+                    onBack = { navController.popBackStack() }
                 )
             }
 

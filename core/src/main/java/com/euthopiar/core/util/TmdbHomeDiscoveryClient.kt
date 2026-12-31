@@ -194,7 +194,7 @@ object TmdbHomeDiscoveryClient {
                 title = "Popular Series on $name",
                 eyebrow = name.uppercase(Locale.US),
                 subtitle = "Top shows to binge right now",
-                url = "$base/discover/tv?$common&without_genres=10766,10767,10763&sort_by=popularity.desc",
+                url = "$base/discover/tv?$common&without_genres=10766,10767,10763,10764&sort_by=popularity.desc",
                 forcedType = MediaType.TV_SERIES
             ),
             ProviderRowSpec(
@@ -222,7 +222,7 @@ object TmdbHomeDiscoveryClient {
                 title = "Crime & Mystery TV on $name",
                 eyebrow = "SERIES",
                 subtitle = "Detective & suspense series",
-                url = "$base/discover/tv?$common&with_genres=80%7C9648&without_genres=10766&sort_by=popularity.desc",
+                url = "$base/discover/tv?$common&with_genres=80%7C9648&without_genres=10766,10767,10763,10764&sort_by=popularity.desc",
                 forcedType = MediaType.TV_SERIES
             )
         )
@@ -249,6 +249,14 @@ object TmdbHomeDiscoveryClient {
             providerRowsCache[cacheKey] = now to disk
             return@withContext disk
         }
+
+        // Phase B: try zero-Worker Catalogs v2 static provider shard (includes pre-baked Hero ClearLogos).
+        CatalogV2Client.fetchProviderHomeRows(provider, region, client, now)?.let { staticRows ->
+            providerRowsCache[cacheKey] = now to staticRows
+            trimMemoryOldest(providerRowsCache)
+            return@withContext staticRows
+        }
+
         if (TmdbBridge.isQuotaLimited()) return@withContext emptyList()
 
         coalesce("prov:$cacheKey") {
@@ -328,8 +336,16 @@ object TmdbHomeDiscoveryClient {
             .distinct()
             .joinToString("|")
         val langQuery = if (langs.isNotEmpty()) "&with_original_language=${langs.replace("|", "%7C")}" else ""
-        val isTvTitle = lower.contains("series") || lower.contains("show") || lower.contains(" tv") ||
-            lower.endsWith("tv") || lower.contains("serial") || lower.contains("drama")
+        val isTvTitle = !lower.contains("family drama") && (
+            lower.contains("series") ||
+            lower.contains("show") ||
+            lower.contains(" tv") ||
+            lower.endsWith("tv") ||
+            lower.contains("serial") ||
+            lower.contains("drama")
+        )
+        val isMovieCrimeMystery = lower.contains("indian thrillers & mysteries")
+        val isKnownTvCrimeMystery = (lower.contains("crime & mystery") && !isMovieCrimeMystery)
 
         return when {
             lower == "trending today" -> "$base/trending/all/day" to null
@@ -339,9 +355,19 @@ object TmdbHomeDiscoveryClient {
             lower == "top rated movies" -> "$base/movie/top_rated" to MediaType.MOVIE
             lower == "binge-worthy tv series" -> "$base/trending/tv/week" to MediaType.TV_SERIES
             lower == "trending anime series" || lower == "top rated anime series" || lower == "popular anime series" ->
-                "$base/discover/tv?with_genres=16&with_original_language=ja&sort_by=${if (lower.contains("top rated")) "vote_average.desc&vote_count.gte=150" else "popularity.desc"}" to MediaType.ANIME
+                "$base/discover/tv?with_genres=16&with_original_language=ja&without_genres=10762,10766,10767,10763,10764&sort_by=${if (lower.contains("top rated")) "vote_average.desc&vote_count.gte=150" else "popularity.desc"}" to MediaType.ANIME
+            lower == "action & shonen anime" ->
+                "$base/discover/tv?with_genres=16,10759&with_original_language=ja&without_genres=10762,10766,10767,10763,10764&sort_by=popularity.desc&vote_count.gte=120&vote_average.gte=7.0" to MediaType.ANIME
+            lower == "fantasy & sci-fi anime" ->
+                "$base/discover/tv?with_genres=16,10765&with_original_language=ja&without_genres=10762,10766,10767,10763,10764&sort_by=popularity.desc&vote_count.gte=100&vote_average.gte=7.0" to MediaType.ANIME
+            lower == "comedy & slice of life anime" ->
+                "$base/discover/tv?with_genres=16,35&with_original_language=ja&without_genres=10762,10766,10767,10763,10764&sort_by=popularity.desc&vote_count.gte=80&vote_average.gte=7.0" to MediaType.ANIME
             lower == "popular anime movies" || lower == "top rated anime movies" || lower == "anime movies" ->
-                "$base/discover/movie?with_genres=16&with_original_language=ja&sort_by=${if (lower.contains("top rated")) "vote_average.desc&vote_count.gte=150" else "popularity.desc"}" to MediaType.ANIME
+                "$base/discover/movie?with_genres=16&with_original_language=ja&without_genres=10762&sort_by=${if (lower.contains("top rated")) "vote_average.desc&vote_count.gte=150" else "popularity.desc&vote_count.gte=200&vote_average.gte=7.0"}" to MediaType.MOVIE
+            lower == "critically acclaimed anime films" ->
+                "$base/discover/movie?with_genres=16&with_original_language=ja&sort_by=vote_average.desc&vote_count.gte=500" to MediaType.MOVIE
+            lower == "indian family drama" ->
+                "$base/discover/movie?with_genres=10751,18&with_original_language=hi%7Cte%7Cta%7Cml%7Ckn%7Cbn%7Cmr%7Cpa&sort_by=popularity.desc&vote_count.gte=15" to MediaType.MOVIE
             lower == "bollywood hits" || lower == "hindi hits" ->
                 "$base/discover/movie?with_original_language=hi&sort_by=popularity.desc" to MediaType.MOVIE
             lower == "telugu blockbusters" || lower == "telugu cinema" ->
@@ -352,17 +378,19 @@ object TmdbHomeDiscoveryClient {
                 "$base/discover/movie?with_original_language=ml&sort_by=popularity.desc" to MediaType.MOVIE
             lower == "kannada cinema" ->
                 "$base/discover/movie?with_original_language=kn&sort_by=popularity.desc" to MediaType.MOVIE
-            lower.contains("web series") || (isTvTitle && lower.contains("popular")) ->
-                "$base/discover/tv?without_genres=10766$langQuery&sort_by=popularity.desc" to MediaType.TV_SERIES
+            lower.contains("web series") || (isTvTitle && (lower.contains("popular") || lower.contains("trending"))) ->
+                "$base/discover/tv?without_genres=10766,10767,10763,10764$langQuery&sort_by=popularity.desc" to MediaType.TV_SERIES
+            isKnownTvCrimeMystery ->
+                "$base/discover/tv?with_genres=80%7C9648$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
             lower.contains("crime") || lower.contains("mystery") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=80%7C9648$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=80%7C9648$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=80%7C9648$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
             lower.contains("thriller") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=9648,80$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=9648,80$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=53$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
@@ -370,37 +398,45 @@ object TmdbHomeDiscoveryClient {
                 "$base/discover/movie?with_genres=27$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
             lower.contains("comedy") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=35$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=35$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=35$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
             lower.contains("action") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=10759$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=10759$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=28%7C12$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
+            lower.contains("adventure") || lower.contains("epic stories") ->
+                "$base/discover/movie?with_genres=12$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
             lower.contains("romanc") || lower.contains("romantic") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=18$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=18$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=10749$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
             lower.contains("sci-fi") || lower.contains("fantasy") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=10765$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=10765$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=878%7C14$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
             lower.contains("family") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?with_genres=10751$langQuery&without_genres=10766&sort_by=popularity.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?with_genres=10751$langQuery&without_genres=10766,10767,10763,10764&sort_by=popularity.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?with_genres=10751$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
                 }
+            lower.endsWith(" drama") ->
+                "$base/discover/movie?with_genres=18$langQuery&sort_by=popularity.desc" to MediaType.MOVIE
+            lower.startsWith("all-time ") && lower.endsWith(" classics") ->
+                "$base/discover/movie?without_genres=99$langQuery&sort_by=vote_count.desc&primary_release_date.lte=2021-01-01" to MediaType.MOVIE
+            lower.startsWith("popular ") && lower.endsWith(" movies") ->
+                "$base/discover/movie?sort_by=popularity.desc$langQuery" to MediaType.MOVIE
             lower.contains("top rated") ->
                 if (isTvTitle) {
-                    "$base/discover/tv?vote_count.gte=40&without_genres=10766$langQuery&sort_by=vote_average.desc" to MediaType.TV_SERIES
+                    "$base/discover/tv?vote_count.gte=40&without_genres=10766,10767,10763,10764$langQuery&sort_by=vote_average.desc" to MediaType.TV_SERIES
                 } else {
                     "$base/discover/movie?vote_count.gte=40$langQuery&sort_by=vote_average.desc" to MediaType.MOVIE
                 }
@@ -435,6 +471,16 @@ object TmdbHomeDiscoveryClient {
             pageItemsCache[cacheKey] = now to disk
             return@withContext disk
         }
+
+        // Phase B: serve pages 1..5 from Catalogs v2 lazy shards with 0 Cloudflare Worker calls.
+        if (page in 1..5) {
+            CatalogV2Client.fetchPagedItems(rowTitle, provider, region, page, client, now)?.let { staticItems ->
+                pageItemsCache[cacheKey] = now to staticItems
+                trimMemoryOldest(pageItemsCache)
+                return@withContext staticItems
+            }
+        }
+
         if (TmdbBridge.isQuotaLimited()) return@withContext emptyList()
 
         val sep = if (baseUrl.contains('?')) "&" else "?"

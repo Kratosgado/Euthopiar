@@ -636,19 +636,40 @@ class TvCompanionManager private constructor(private val context: Context) {
     }
 
     private fun upsertDiscoveredTv(device: TvDevice) {
+        val prevSaved = _savedTv.value
         val reconciled = TvCompanionStateHelper.reconcileDiscoveredDeviceWithSaved(
             discovered = device,
-            saved = _savedTv.value
+            saved = prevSaved
         )
         val updatedSaved = reconciled.updatedSavedTv
         if (updatedSaved != null && !manualDisconnect.get()) {
             activeToken?.let { token ->
-                val hostChanged = updatedSaved.host != _savedTv.value?.host || updatedSaved.port != _savedTv.value?.port
-                savePairedTv(updatedSaved, token, markConnected = true)
+                val hostChanged = updatedSaved.host != prevSaved?.host || updatedSaved.port != prevSaved?.port
+                val metadataChanged = prevSaved == null ||
+                    hostChanged ||
+                    updatedSaved.id != prevSaved.id ||
+                    updatedSaved.name != prevSaved.name ||
+                    updatedSaved.appVersion != prevSaved.appVersion
+                if (metadataChanged) {
+                    savePairedTv(updatedSaved, token, markConnected = true)
+                }
                 if (hostChanged && _connectionState.value != TvConnectionState.CONNECTED) {
                     openWebSocket(updatedSaved, token, attempt = 0)
                 }
             }
+        }
+
+        // Deduplicate: never show the already-saved/paired TV in the Nearby discovery list
+        val activeSaved = _savedTv.value
+        val isSavedMatch = updatedSaved != null ||
+            (activeSaved != null && TvCompanionStateHelper.matchesSavedTv(reconciled.device, activeSaved))
+        if (isSavedMatch) {
+            _discoveredTvs.value = _discoveredTvs.value.filterNot { existing ->
+                existing.id == reconciled.device.id ||
+                    (existing.host == reconciled.device.host && existing.port == reconciled.device.port) ||
+                    (activeSaved != null && TvCompanionStateHelper.matchesSavedTv(existing, activeSaved))
+            }
+            return
         }
 
         val current = _discoveredTvs.value.toMutableList()
@@ -742,10 +763,8 @@ class TvCompanionManager private constructor(private val context: Context) {
                 )
                 manualDisconnect.set(false)
                 savePairedTv(tvDevice, pairResp.token, markConnected = true)
-                _discoveredTvs.value = _discoveredTvs.value.map {
-                    if (it.id == tvDevice.id || (it.host == host && it.port == port)) {
-                        it.copy(isPaired = true, name = tvDevice.name)
-                    } else it
+                _discoveredTvs.value = _discoveredTvs.value.filterNot {
+                    it.id == tvDevice.id || (it.host == host && it.port == port)
                 }
                 openWebSocket(tvDevice, pairResp.token, attempt = 0)
                 Result.success(tvDevice)
@@ -979,9 +998,23 @@ class TvCompanionManager private constructor(private val context: Context) {
         Result.failure(IOException("Could not reach ${targetTv.name}: ${attemptErr?.message ?: "network error"}", attemptErr))
     }
 
+    fun clearLastError() {
+        _lastError.value = null
+    }
+
     fun sendCommandAsync(command: TvRemoteCommand) {
         scope.launch {
-            sendCommand(command)
+            sendCommand(command).fold(
+                onSuccess = {
+                    if (_lastError.value != null) {
+                        _lastError.value = null
+                    }
+                },
+                onFailure = { err ->
+                    _lastError.value = err.message?.takeIf { it.isNotBlank() }
+                        ?: "Command failed — check TV connection"
+                }
+            )
         }
     }
 
@@ -1003,6 +1036,15 @@ class TvCompanionManager private constructor(private val context: Context) {
                 .post(json.encodeToString(command).toRequestBody(jsonMediaType))
                 .build()
             httpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    clearSavedTv()
+                    _connectedTv.value = null
+                    _nowPlaying.value = null
+                    _connectionState.value = TvConnectionState.ERROR
+                    val msg = "TV pairing expired — please re-pair with PIN"
+                    _lastError.value = msg
+                    return@withContext Result.failure(IOException(msg))
+                }
                 if (resp.isSuccessful) {
                     if (_connectionState.value != TvConnectionState.CONNECTED && !manualDisconnect.get()) {
                         openWebSocket(tv, token, attempt = 0)
@@ -1123,6 +1165,11 @@ internal object TvCompanionStateHelper {
         manualDisconnected: Boolean,
         isAppInForeground: Boolean
     ): Boolean = hasSavedTv && !manualDisconnected && isAppInForeground
+
+    fun matchesSavedTv(candidate: TvDevice, saved: TvDevice): Boolean =
+        (candidate.id.isNotBlank() && candidate.id == saved.id) ||
+            (candidate.host == saved.host && candidate.port == saved.port) ||
+            (saved.id.contains(':') && candidate.name.equals(saved.name, ignoreCase = true))
 
     /**
      * Matches discovered LAN TV against the currently saved paired TV so DHCP IP shifts update

@@ -371,18 +371,21 @@ fun PinChallengeDialog(
 
     Dialog(
         onDismissRequest = { animateDismiss(onDismissRequest) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        ApplyWindowBlurEffect(dismissing = isClosing)
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+        ApplyWindowBlurEffect(
+            blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+            dismissing = isClosing,
+        )
+        Box(modifier = Modifier.fillMaxSize()) {
+        com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+            alpha = if (reduceMotion) 1f else animVal.coerceIn(0f, 1f),
+            onClick = { animateDismiss(onDismissRequest) },
+        )
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { animateDismiss(onDismissRequest) }
-                ),
+                .fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             val windowDims = rememberWindowDimensions()
@@ -548,6 +551,8 @@ fun PinChallengeDialog(
                 }
             }
         }
+        }
+        }
     }
 }
 
@@ -664,18 +669,21 @@ fun PinCreatorDialog(
 
     Dialog(
         onDismissRequest = { animateDismiss(onDismissRequest) },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        ApplyWindowBlurEffect(dismissing = isClosing)
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+        ApplyWindowBlurEffect(
+            blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+            dismissing = isClosing,
+        )
+        Box(modifier = Modifier.fillMaxSize()) {
+        com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+            alpha = if (reduceMotion) 1f else animVal.coerceIn(0f, 1f),
+            onClick = { animateDismiss(onDismissRequest) },
+        )
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = scrimAlpha))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = { animateDismiss(onDismissRequest) }
-                ),
+                .fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
             val windowDims = rememberWindowDimensions()
@@ -842,6 +850,8 @@ fun PinCreatorDialog(
                     }
                 }
             }
+        }
+        }
         }
     }
 }

@@ -44,8 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -72,17 +70,25 @@ import com.euthopiar.data.preferences.CustomFontScope
 import com.euthopiar.data.preferences.FontImportResult
 import com.euthopiar.data.preferences.PreferencesRepository
 import com.euthopiar.data.preferences.TypographyPreferencesState
+import com.euthopiar.ui.components.EuthopiarControlSurface
 import com.euthopiar.ui.components.EuthopiarGlassDialog
-import com.euthopiar.ui.settings.components.CustomGlassToggle
-import com.euthopiar.ui.settings.components.OpenSettingsSectionHeader
+import com.euthopiar.ui.components.EuthopiarSegmentOption
+import com.euthopiar.ui.components.EuthopiarSegmentShape
+import com.euthopiar.ui.components.EuthopiarSegmentSize
+import com.euthopiar.ui.components.EuthopiarSegmentedControl
 import com.euthopiar.ui.settings.components.SettingsScaffold
-import com.euthopiar.ui.settings.components.SettingsTokens
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3ResetPill
+import com.euthopiar.ui.settings.components.SettingsV3SectionLabel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3ToggleRow
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppHeadingFontFamily
 import com.euthopiar.ui.theme.AppSmallFontFamily
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
-import com.euthopiar.ui.theme.EuthopiarMotionTokens
+import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.pressable
@@ -90,6 +96,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Option A V3.1 Typography Settings — quiet Live preview (sentence case),
+ * 5 built-in fonts without uppercase pills, white-active segmented controls,
+ * and calm monochrome .ttf/.otf import slab.
+ */
 @Composable
 fun TypographySettingsPage(
     onBack: () -> Unit,
@@ -97,6 +108,7 @@ fun TypographySettingsPage(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isAmoled = LocalAmoledMode.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { PreferencesRepository.getInstance(context) }
 
@@ -109,9 +121,7 @@ fun TypographySettingsPage(
     var fallbackAlertShown by remember { mutableStateOf(false) }
 
     fun updateState(next: TypographyPreferencesState) {
-        scope.launch {
-            prefs.setTypographyState(next)
-        }
+        scope.launch { prefs.setTypographyState(next) }
     }
 
     LaunchedEffect(state.selectedFontId, state.customFonts.size) {
@@ -162,54 +172,18 @@ fun TypographySettingsPage(
         modifier = modifier
     ) { hazeState ->
 
-        Text(
-            text = stringResource(R.string.settings_typography_subtitle),
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = SettingsTokens.TextWhite54
-            ),
-            modifier = Modifier.padding(bottom = 14.dp)
-        )
+        TypographyLiveStageCard(state = state, isAmoled = isAmoled)
 
-        TypographyLiveStageCard(state = state)
-
-        OpenSettingsSectionHeader(title = "Built-in library")
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, 0f),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                    drawLine(
-                        color = SettingsTokens.HairlineDivider,
-                        start = Offset(0f, size.height),
-                        end = Offset(size.width, size.height),
-                        strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                    )
-                }
-        ) {
+        // ==================== SLAB 1: BUILT-IN LIBRARY ====================
+        SettingsV3SectionLabel(title = "Built-in library")
+        SettingsV3Slab(isAmoled = isAmoled) {
             AppFontPreset.entries.forEachIndexed { index, preset ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        thickness = SettingsTokens.HairlineWidth,
-                        color = Color.White.copy(alpha = 0.08f)
-                    )
-                }
-                val selected = state.selectedFontId == preset.id
+                if (index > 0) SettingsV3Divider()
                 FontLibraryRow(
                     title = preset.label,
-                    tag = preset.tag,
-                    description = preset.description,
+                    description = "${preset.description} · ${preset.tag}",
                     previewFamily = preset.toFontFamily(),
-                    selected = selected,
+                    selected = state.selectedFontId == preset.id,
                     onClick = {
                         try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
                         importError = null
@@ -224,246 +198,164 @@ fun TypographySettingsPage(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-        OpenSettingsSectionHeader(title = "Pairing & scale")
+        // ==================== SLAB 2: PAIRING & SCALE ====================
+        SettingsV3SectionLabel(title = "Pairing & scale")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            SettingsV3ToggleRow(
+                title = "Condensed metadata font",
+                subtitle = "Oswald for ratings, badges & times",
+                checked = state.useCondensedMetadata,
+                onCheckedChange = { enabled ->
+                    updateState(state.copy(useCondensedMetadata = enabled))
+                }
+            )
 
-        // Condensed metadata font toggle (Oswald)
-        TypographySwitchRow(
-            title = "Condensed metadata font",
-            subtitle = "Use Oswald for ratings, badges, and timestamps",
-            checked = state.useCondensedMetadata,
-            onCheckedChange = { enabled ->
-                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                updateState(state.copy(useCondensedMetadata = enabled))
-            },
-            hazeState = hazeState
-        )
+            SettingsV3Divider()
 
-        // Normalize cross-device sizing toggle
-        TypographySwitchRow(
-            title = "Normalize phone scaling",
-            subtitle = "Keeps cards and pills consistent across different Android display sizes",
-            checked = state.displayNormalizeEnabled,
-            onCheckedChange = { enabled ->
-                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                updateState(state.copy(displayNormalizeEnabled = enabled))
-            },
-            hazeState = hazeState
-        )
+            SettingsV3ToggleRow(
+                title = "Normalize phone scaling",
+                subtitle = "Consistent sizing across devices",
+                checked = state.displayNormalizeEnabled,
+                onCheckedChange = { enabled ->
+                    updateState(state.copy(displayNormalizeEnabled = enabled))
+                }
+            )
 
-        // App text size segmented control
-        TypographySegmentedRow(
-            title = "App text size",
-            subtitle = "Scales titles, metadata, and body copy independently of Android defaults",
-            options = AppTextScale.entries,
-            selected = state.textScale,
-            labelOf = { it.label },
-            onSelect = { scale ->
-                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                updateState(state.copy(textScale = scale))
-            }
-        )
+            SettingsV3Divider()
 
-        // Custom font scope segmented control
-        TypographySegmentedRow(
-            title = "Apply custom font to",
-            subtitle = "Choose whether imported files replace headings, body copy, or the whole app",
-            options = CustomFontScope.entries,
-            selected = state.customFontScope,
-            labelOf = { it.label },
-            onSelect = { scopeOpt ->
-                try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
-                updateState(state.copy(customFontScope = scopeOpt))
-            }
-        )
+            TypographySegmentedRow(
+                title = "App text size",
+                subtitle = "Independent of Android defaults",
+                options = AppTextScale.entries,
+                selected = state.textScale,
+                labelOf = { it.label },
+                onSelect = { scale ->
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                    updateState(state.copy(textScale = scale))
+                }
+            )
 
-        Spacer(modifier = Modifier.height(6.dp))
-        OpenSettingsSectionHeader(title = "Custom font file")
+            SettingsV3Divider()
 
-        // Upload dropzone button
-        val zoneShape = RoundedCornerShape(16.dp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(zoneShape)
-                .background(Color.White.copy(alpha = 0.035f))
-                .border(0.75.dp, Color.White.copy(alpha = 0.22f), zoneShape)
-                .pressable(
-                    scaleDown = EuthopiarMotionTokens.PressScaleCard,
-                    onClick = {
-                        if (!isImporting) {
-                            fontPicker.launch(
-                                arrayOf(
-                                    "font/ttf",
-                                    "font/otf",
-                                    "application/x-font-ttf",
-                                    "application/x-font-opentype",
-                                    "application/octet-stream",
-                                    "*/*"
+            TypographySegmentedRow(
+                title = "Apply custom font to",
+                subtitle = null,
+                options = CustomFontScope.entries,
+                selected = state.customFontScope,
+                labelOf = { it.label },
+                onSelect = { scopeOpt ->
+                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Throwable) {}
+                    updateState(state.copy(customFontScope = scopeOpt))
+                }
+            )
+        }
+
+        // ==================== SLAB 3: CUSTOM FONT FILE ====================
+        SettingsV3SectionLabel(title = "Custom font file")
+        SettingsV3Slab(isAmoled = isAmoled) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressable(
+                        scaleDown = 0.99f,
+                        role = Role.Button,
+                        onClick = {
+                            if (!isImporting) {
+                                fontPicker.launch(
+                                    arrayOf(
+                                        "font/ttf",
+                                        "font/otf",
+                                        "application/x-font-ttf",
+                                        "application/x-font-opentype",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
                                 )
+                            }
+                        }
+                    )
+                    .padding(horizontal = Dimens.spacing16, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(SettingsV3Tokens.ControlShape)
+                            .background(Color(0xFF1A1A20))
+                            .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isImporting) {
+                            CircularProgressIndicator(
+                                color = SettingsV3Tokens.ActiveWhite,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.UploadFile,
+                                contentDescription = null,
+                                tint = SettingsV3Tokens.TextPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                )
-                .padding(horizontal = 14.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
-                modifier = Modifier.weight(1f)
-            ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isImporting) "Validating font file…" else "Import .ttf or .otf",
+                            style = TextStyle(
+                                fontFamily = AppFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = SettingsV3Tokens.TextPrimary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Stored locally · 8 MB max",
+                            style = TextStyle(
+                                fontFamily = AppSmallFontFamily,
+                                fontSize = 11.sp,
+                                color = SettingsV3Tokens.TextMuted
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                        .height(30.dp)
+                        .clip(CircleShape)
+                        .background(SettingsV3Tokens.ActiveWhite)
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (isImporting) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            strokeWidth = 1.8.dp,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.UploadFile,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isImporting) "Validating font file…" else "Import .ttf or .otf",
+                        text = "Choose",
                         style = TextStyle(
                             fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.5.sp,
-                            color = SettingsTokens.TextWhite96
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Stored privately in app storage · 8 MB max",
-                        style = TextStyle(
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 11.sp,
-                            color = SettingsTokens.TextWhite54
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = SettingsV3Tokens.DarkInk
+                        )
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(Color.White)
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Choose",
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
-                        color = Color(0xFF08080B)
-                    )
-                )
-            }
-        }
-
-        // Validation Error Alert
-        if (!importError.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(EuthopiarColors.Error.copy(alpha = 0.12f))
-                    .border(0.5.dp, EuthopiarColors.Error.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = Color(0xFFFF8F88),
-                    modifier = Modifier.size(16.dp).padding(top = 1.dp)
-                )
-                Text(
-                    text = importError.orEmpty(),
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = Color(0xFFFFB0AA)
-                    )
-                )
-            }
-        }
-
-        // Single-weight advisory for active custom font
-        val activeCustom = state.activeCustomFont
-        if (activeCustom != null && activeCustom.isSingleWeight) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(EuthopiarColors.Warning.copy(alpha = 0.11f))
-                    .border(0.5.dp, EuthopiarColors.Warning.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = Color(0xFFFFC96B),
-                    modifier = Modifier.size(16.dp).padding(top = 1.dp)
-                )
-                Text(
-                    text = "Single static weight detected. Bold headings use synthesized weight; variable TTF/OTF files look sharpest.",
-                    style = TextStyle(
-                        fontFamily = AppFontFamily,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = Color(0xFFFFDA95)
-                    )
-                )
-            }
-        }
-
-        // Saved custom font list
-        if (state.customFonts.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White.copy(alpha = 0.04f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
-            ) {
-                state.customFonts.forEachIndexed { index, record ->
-                    if (index > 0) {
-                        HorizontalDivider(
-                            thickness = SettingsTokens.HairlineWidth,
-                            color = Color.White.copy(alpha = 0.08f)
-                        )
-                    }
+            if (state.customFonts.isNotEmpty()) {
+                state.customFonts.forEach { record ->
+                    SettingsV3Divider()
                     SavedCustomFontRow(
                         record = record,
                         isActive = state.selectedFontId == record.id,
@@ -496,49 +388,82 @@ fun TypographySettingsPage(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        if (!importError.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(SettingsV3Tokens.SearchShape)
+                    .background(EuthopiarColors.Error.copy(alpha = 0.12f))
+                    .border(0.75.dp, EuthopiarColors.Error.copy(alpha = 0.28f), SettingsV3Tokens.SearchShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = Color(0xFFFF8F88),
+                    modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                )
+                Text(
+                    text = importError.orEmpty(),
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = Color(0xFFFFB0AA)
+                    )
+                )
+            }
+        }
+
+        val activeCustom = state.activeCustomFont
+        if (activeCustom != null && activeCustom.isSingleWeight) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(SettingsV3Tokens.SearchShape)
+                    .background(EuthopiarColors.Warning.copy(alpha = 0.11f))
+                    .border(0.75.dp, EuthopiarColors.Warning.copy(alpha = 0.26f), SettingsV3Tokens.SearchShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = Color(0xFFFFC96B),
+                    modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                )
+                Text(
+                    text = "Single static weight detected. Variable TTF/OTF files render bold weights most cleanly.",
+                    style = TextStyle(
+                        fontFamily = AppFontFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = Color(0xFFFFDA95)
+                    )
+                )
+            }
+        }
+
         Text(
-            text = "If an imported file is missing or unreadable at launch, Euthopiar safely falls back to Device System without crashing.",
+            text = "Missing files safely fall back to Device System.",
             style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                color = SettingsTokens.TextWhite54
+                fontFamily = AppSmallFontFamily,
+                fontSize = 11.5.sp,
+                color = SettingsV3Tokens.TextMuted
             ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color.White.copy(alpha = 0.03f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+            modifier = Modifier.padding(start = Dimens.spacing16, top = 10.dp, end = Dimens.spacing16)
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.055f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                .pressable(
-                    scaleDown = EuthopiarMotionTokens.PressScaleCard,
-                    role = Role.Button,
-                    onClick = { showResetDialog = true }
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Reset typography defaults",
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    color = SettingsTokens.TextWhite88
-                )
-            )
-        }
+        SettingsV3ResetPill(
+            text = "Reset typography defaults",
+            isAmoled = isAmoled,
+            onClick = { showResetDialog = true }
+        )
 
         if (showResetDialog) {
             EuthopiarGlassDialog(
@@ -568,8 +493,10 @@ fun TypographySettingsPage(
 }
 
 @Composable
-private fun TypographyLiveStageCard(state: TypographyPreferencesState) {
-    val stageShape = RoundedCornerShape(20.dp)
+private fun TypographyLiveStageCard(
+    state: TypographyPreferencesState,
+    isAmoled: Boolean,
+) {
     val specimens = remember {
         listOf(
             Triple("The Last Meridian", "8.7", listOf(Color(0xFF473322), Color(0xFF15100C))),
@@ -578,195 +505,188 @@ private fun TypographyLiveStageCard(state: TypographyPreferencesState) {
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(stageShape)
-            .background(Color.White.copy(alpha = 0.045f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.13f), stageShape)
-            .padding(13.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    SettingsV3Slab(isAmoled = isAmoled) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(Dimens.spacing16)
         ) {
-            Text(
-                text = "LIVE INTERFACE STAGE",
-                style = TextStyle(
-                    fontFamily = AppSmallFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.08.em,
-                    color = Color.White.copy(alpha = 0.48f)
-                )
-            )
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.5.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = state.activeSummaryLabel(),
+                    text = "Live preview",
                     style = TextStyle(
-                        fontFamily = AppSmallFontFamily,
+                        fontFamily = AppFontFamily,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.02.em,
-                        color = Color.White.copy(alpha = 0.85f)
-                    ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(11.dp))
-
-        // 3-card 2:3 mini rail mirroring Split Ledger cards
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            specimens.forEach { (title, score, tones) ->
-                Column(modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(Dimens.posterAspectRatio)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Brush.verticalGradient(tones))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                        fontSize = 12.sp,
+                        color = SettingsV3Tokens.TextSecondary
                     )
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Text(
-                            text = title,
-                            style = TextStyle(
-                                fontFamily = AppHeadingFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                letterSpacing = (-0.01).em,
-                                color = Color.White.copy(alpha = 0.94f),
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            ),
-                            minLines = 2,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A1A20))
+                        .border(1.dp, SettingsV3Tokens.Hairline, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = state.activeSummaryLabel(),
+                        style = TextStyle(
+                            fontFamily = AppSmallFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            color = SettingsV3Tokens.TextPrimary
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                specimens.forEach { (title, score, tones) ->
+                    Column(modifier = Modifier.weight(1f)) {
                         Box(
                             modifier = Modifier
-                                .width(0.5.dp)
-                                .fillMaxHeight()
-                                .background(EuthopiarColors.HairlineDivider)
+                                .fillMaxWidth()
+                                .aspectRatio(Dimens.posterAspectRatio)
+                                .clip(SettingsV3Tokens.ControlShape)
+                                .background(Brush.verticalGradient(tones))
+                                .border(1.dp, SettingsV3Tokens.HairlineStrong, SettingsV3Tokens.ControlShape)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.fillMaxHeight()
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
+                            verticalAlignment = Alignment.Top
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_imdb_logo_badge),
-                                contentDescription = "IMDb",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .height(7.5.dp)
-                                    .aspectRatio(256f / 129f)
-                                    .clip(RoundedCornerShape(1.5.dp))
-                            )
-                            Spacer(modifier = Modifier.height(1.5.dp))
                             Text(
-                                text = score,
+                                text = title,
+                                style = TextStyle(
+                                    fontFamily = AppHeadingFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.5.sp,
+                                    color = SettingsV3Tokens.TextPrimary,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                minLines = 2,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(0.5.dp)
+                                    .fillMaxHeight()
+                                    .background(SettingsV3Tokens.Divider)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_imdb_logo_badge),
+                                    contentDescription = "IMDb",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .height(7.5.dp)
+                                        .aspectRatio(256f / 129f)
+                                        .clip(RoundedCornerShape(1.5.dp))
+                                )
+                                Spacer(modifier = Modifier.height(1.5.dp))
+                                Text(
+                                    text = score,
+                                    style = TextStyle(
+                                        fontFamily = AppSmallFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 9.5.sp,
+                                        lineHeight = 10.sp,
+                                        color = SettingsV3Tokens.TextSecondary,
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HorizontalDivider(thickness = 0.75.dp, color = SettingsV3Tokens.Divider)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "The Architecture of Silence",
+                    style = TextStyle(
+                        fontFamily = AppHeadingFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.5.sp,
+                        letterSpacing = (-0.015).em,
+                        color = SettingsV3Tokens.TextPrimary
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("4K", "HDR").forEach { tag ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF1A1A20))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = tag,
                                 style = TextStyle(
                                     fontFamily = AppSmallFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                     fontSize = 9.5.sp,
-                                    lineHeight = 9.5.sp,
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    fontFeatureSettings = "tnum",
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    color = SettingsV3Tokens.TextSecondary,
+                                    fontFeatureSettings = "tnum"
                                 )
                             )
                         }
                     }
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(11.dp))
-        HorizontalDivider(thickness = SettingsTokens.HairlineWidth, color = Color.White.copy(alpha = 0.10f))
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "The Architecture of Silence",
+                text = "An archivist reconstructs a lost wing from cassette logs, uncovering who erased the final floor.",
                 style = TextStyle(
-                    fontFamily = AppHeadingFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.5.sp,
-                    letterSpacing = (-0.015).em,
-                    color = Color.White
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                    fontFamily = AppFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = SettingsV3Tokens.IconTint
+                )
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("4K", "HDR").forEach { tag ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.White.copy(alpha = 0.09f))
-                            .padding(horizontal = 5.5.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = tag,
-                            style = TextStyle(
-                                fontFamily = AppSmallFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.04.em,
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontFeatureSettings = "tnum"
-                            )
-                        )
-                    }
-                }
-            }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "An archivist reconstructs a demolished wing from cassette logs, uncovering who erased the final floor.",
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                color = Color.White.copy(alpha = 0.64f)
-            )
-        )
     }
 }
 
 @Composable
 private fun FontLibraryRow(
     title: String,
-    tag: String,
     description: String,
     previewFamily: FontFamily,
     selected: Boolean,
@@ -774,12 +694,12 @@ private fun FontLibraryRow(
 ) {
     val reduceMotion = LocalReduceMotion.current
     val dotColor by animateColorAsState(
-        targetValue = if (selected) Color.White else Color.Transparent,
+        targetValue = if (selected) SettingsV3Tokens.ActiveWhite else Color.Transparent,
         animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
         label = "fontRadioFill"
     )
     val ringColor by animateColorAsState(
-        targetValue = if (selected) Color.White else Color.White.copy(alpha = 0.28f),
+        targetValue = if (selected) SettingsV3Tokens.ActiveWhite else Color.White.copy(alpha = 0.28f),
         animationSpec = if (reduceMotion) snap() else tween(160, easing = Motion.EaseOutQuint),
         label = "fontRadioRing"
     )
@@ -788,49 +708,29 @@ private fun FontLibraryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 11.dp, horizontal = 2.dp),
+            .padding(horizontal = Dimens.spacing16, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Text(
-                    text = title,
-                    style = TextStyle(
-                        fontFamily = previewFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = SettingsTokens.TextWhite96
-                    )
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                ) {
-                    Text(
-                        text = tag.uppercase(),
-                        style = TextStyle(
-                            fontFamily = AppSmallFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 9.sp,
-                            letterSpacing = 0.05.em,
-                            color = Color.White.copy(alpha = 0.60f)
-                        )
-                    )
-                }
-            }
+            Text(
+                text = title,
+                style = TextStyle(
+                    fontFamily = previewFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    color = SettingsV3Tokens.TextPrimary
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = description,
                 style = TextStyle(
-                    fontFamily = AppFontFamily,
+                    fontFamily = AppSmallFontFamily,
                     fontSize = 11.5.sp,
-                    color = SettingsTokens.TextWhite54
+                    color = if (selected) SettingsV3Tokens.TextSecondary else SettingsV3Tokens.TextMuted
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -839,80 +739,28 @@ private fun FontLibraryRow(
 
         Box(
             modifier = Modifier
-                .size(18.dp)
+                .size(19.dp)
                 .clip(CircleShape)
                 .background(dotColor)
-                .border(1.5.dp, ringColor, CircleShape),
+                .border(1.4.dp, ringColor, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             if (selected) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(7.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF08080B))
+                        .background(SettingsV3Tokens.DarkInk)
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun TypographySwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    hazeState: dev.chrisbanes.haze.HazeState?
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                drawLine(
-                    color = SettingsTokens.HairlineDivider,
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                )
-            }
-            .padding(vertical = 13.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
-            Text(
-                text = title,
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.5.sp,
-                    color = SettingsTokens.TextWhite96
-                )
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                style = TextStyle(
-                    fontFamily = AppFontFamily,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = SettingsTokens.TextWhite54
-                )
-            )
-        }
-        CustomGlassToggle(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            hazeState = hazeState
-        )
     }
 }
 
 @Composable
 private fun <T> TypographySegmentedRow(
     title: String,
-    subtitle: String,
+    subtitle: String?,
     options: List<T>,
     selected: T,
     labelOf: (T) -> String,
@@ -921,49 +769,37 @@ private fun <T> TypographySegmentedRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .drawBehind {
-                drawLine(
-                    color = SettingsTokens.HairlineDivider,
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = SettingsTokens.HairlineWidth.toPx()
-                )
-            }
-            .padding(vertical = 13.dp)
+            .padding(horizontal = Dimens.spacing16, vertical = 14.dp)
     ) {
         Text(
             text = title,
             style = TextStyle(
                 fontFamily = AppFontFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.5.sp,
-                color = SettingsTokens.TextWhite96
+                fontWeight = FontWeight.Normal,
+                fontSize = 15.sp,
+                color = SettingsV3Tokens.TextPrimary
             )
         )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = subtitle,
-            style = TextStyle(
-                fontFamily = AppFontFamily,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                color = SettingsTokens.TextWhite54
-            )
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        val segmentOptions = options.map { option ->
-            com.euthopiar.ui.components.EuthopiarSegmentOption(
-                value = option,
-                label = labelOf(option)
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                style = TextStyle(
+                    fontFamily = AppSmallFontFamily,
+                    fontSize = 11.5.sp,
+                    color = SettingsV3Tokens.TextMuted
+                )
             )
         }
-        com.euthopiar.ui.components.EuthopiarSegmentedControl(
-            options = segmentOptions,
+        Spacer(modifier = Modifier.height(10.dp))
+        EuthopiarSegmentedControl(
+            options = options.map { EuthopiarSegmentOption(value = it, label = labelOf(it)) },
             selectedValue = selected,
             onSelect = onSelect,
-            shape = com.euthopiar.ui.components.EuthopiarSegmentShape.ROUNDED,
-            size = com.euthopiar.ui.components.EuthopiarSegmentSize.REGULAR,
+            shape = EuthopiarSegmentShape.ROUNDED,
+            size = EuthopiarSegmentSize.REGULAR,
             equalWidth = true,
+            surface = EuthopiarControlSurface.AMOLED,
             selectionRole = Role.RadioButton,
             modifier = Modifier.fillMaxWidth()
         )
@@ -980,7 +816,7 @@ private fun SavedCustomFontRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = Dimens.spacing16, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -989,9 +825,9 @@ private fun SavedCustomFontRow(
                 text = record.displayName,
                 style = TextStyle(
                     fontFamily = AppFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    color = SettingsTokens.TextWhite96
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    color = SettingsV3Tokens.TextPrimary
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1000,8 +836,8 @@ private fun SavedCustomFontRow(
                 text = record.summaryLine,
                 style = TextStyle(
                     fontFamily = AppSmallFontFamily,
-                    fontSize = 10.5.sp,
-                    color = SettingsTokens.TextWhite54,
+                    fontSize = 11.sp,
+                    color = SettingsV3Tokens.TextMuted,
                     fontFeatureSettings = "tnum"
                 ),
                 maxLines = 1,
@@ -1009,49 +845,42 @@ private fun SavedCustomFontRow(
             )
         }
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(if (isActive) Color.White else Color.White.copy(alpha = 0.06f))
+                    .height(26.dp)
+                    .clip(CircleShape)
+                    .background(if (isActive) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.ElevatedThumb)
                     .border(
-                        0.5.dp,
-                        if (isActive) Color.White else Color.White.copy(alpha = 0.16f),
-                        RoundedCornerShape(7.dp)
+                        1.dp,
+                        if (isActive) SettingsV3Tokens.ActiveWhite else SettingsV3Tokens.HairlineStrong,
+                        CircleShape
                     )
-                    .clickable(onClick = onActivate)
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                    .pressable(scaleDown = 0.96f, role = Role.Button, onClick = onActivate)
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = if (isActive) "Active" else "Use",
                     style = TextStyle(
                         fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        color = if (isActive) Color(0xFF08080B) else Color.White.copy(alpha = 0.88f)
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        color = if (isActive) SettingsV3Tokens.DarkInk else SettingsV3Tokens.TextPrimary
                     )
                 )
             }
 
-            Box(
+            Icon(
+                imageVector = Icons.Outlined.Close,
+                contentDescription = "Delete font",
+                tint = SettingsV3Tokens.IconTint,
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(EuthopiarColors.Error.copy(alpha = 0.10f))
-                    .border(0.5.dp, EuthopiarColors.Error.copy(alpha = 0.24f), RoundedCornerShape(7.dp))
-                    .clickable(onClick = onDelete),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Delete font",
-                    tint = Color(0xFFFF8B84),
-                    modifier = Modifier.size(13.dp)
-                )
-            }
+                    .size(18.dp)
+                    .pressable(scaleDown = 0.92f, role = Role.Button, onClick = onDelete)
+            )
         }
     }
 }

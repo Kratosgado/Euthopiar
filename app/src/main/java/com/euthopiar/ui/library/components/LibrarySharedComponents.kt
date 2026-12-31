@@ -70,9 +70,15 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.euthopiar.ui.components.AnchoredInWindowGlassPopup
 import com.euthopiar.ui.components.HeaderGlassActionButton
+import androidx.compose.ui.res.stringResource
+import com.euthopiar.R
+import com.euthopiar.data.repository.Playlist
 import com.euthopiar.ui.library.LibraryColors
 import com.euthopiar.ui.library.LibraryDimens
+import com.euthopiar.ui.library.LibraryTypography
+import com.euthopiar.ui.library.sanitizeTitle
 import com.euthopiar.ui.theme.AppFontFamily
+import com.euthopiar.ui.theme.AppGlassTypography
 import com.euthopiar.ui.theme.Dimens
 import com.euthopiar.ui.theme.EuthopiarColors
 import com.euthopiar.ui.theme.EuthopiarGlassTokens
@@ -83,11 +89,14 @@ import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.Motion
 import com.euthopiar.ui.theme.ShapeM
+import com.euthopiar.ui.theme.ShapeS
 import com.euthopiar.ui.theme.euthopiarGlassCard
 import com.euthopiar.ui.theme.liquidBackdropSource
 import com.euthopiar.ui.theme.liquidButtonIconMotion
 import com.euthopiar.ui.theme.pressable
 import com.euthopiar.ui.theme.rememberGpuToggleProgress
+import com.euthopiar.ui.theme.tabularNumbers
+import java.util.Locale
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 
@@ -330,121 +339,165 @@ fun LibraryGlassDropdown(
             }
         }
 
-        var isPopupRendered by remember { mutableStateOf(false) }
-        val popupAnim = remember { Animatable(0f) }
+        val density = LocalDensity.current
+        AnchoredInWindowGlassPopup(
+            overlayKey = "library_sort_dropdown",
+            visible = isExpanded,
+            triggerBoundsInRoot = triggerBounds,
+            alignment = Alignment.TopStart,
+            gapPx = with(density) { 6.dp.roundToPx() },
+            onDismissRequest = onDismiss
+        ) { inWindowHaze ->
+            val isAmoled = LocalAmoledMode.current
+            val popoverShape = ShapeM
 
-        LaunchedEffect(isExpanded, reduceMotion) {
-            if (isExpanded) {
-                isPopupRendered = true
-                if (reduceMotion) {
-                    popupAnim.snapTo(1f)
-                } else {
-                    popupAnim.animateTo(1f, EuthopiarMotionTokens.SpringDialogScale)
-                }
-            } else if (isPopupRendered) {
-                if (reduceMotion) {
-                    popupAnim.snapTo(0f)
-                    isPopupRendered = false
-                } else {
-                    popupAnim.animateTo(0f, tween(Motion.DurationPopoverExit, easing = Motion.EaseOutQuint))
-                    isPopupRendered = false
-                }
-            }
-        }
-
-        if (isPopupRendered) {
-            val density = LocalDensity.current
-            val t = popupAnim.value.coerceIn(0f, 1.15f)
-            val popoverScale = if (reduceMotion) 1f else EuthopiarMotionTokens.PopoverInitialScale + (1f - EuthopiarMotionTokens.PopoverInitialScale) * t
-            val popoverAlpha = popupAnim.value.coerceIn(0f, 1f)
-            val popoverOffsetY = if (reduceMotion) 0f else (1f - popupAnim.value) * with(density) { (-6).dp.toPx() }
-
-            AnchoredInWindowGlassPopup(
-                overlayKey = "library_sort_dropdown",
-                visible = true,
-                triggerBoundsInRoot = triggerBounds,
-                alignment = Alignment.TopStart,
-                verticalOffsetPx = with(density) { Dimens.spacing48.roundToPx() },
-                onDismissRequest = onDismiss
-            ) { inWindowHaze ->
-                val isAmoled = LocalAmoledMode.current
-                val popoverShape = ShapeM
-
-                Box(
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 168.dp, max = 240.dp)
+                    .euthopiarGlassCard(
+                        shape = popoverShape,
+                        hazeState = inWindowHaze ?: hazeState,
+                        isAmoled = isAmoled,
+                        useSpecularBrush = true
+                    )
+                    .padding(vertical = Dimens.spacing4)
+            ) {
+                Column(
                     modifier = Modifier
-                        .widthIn(min = 168.dp, max = 240.dp)
-                        .graphicsLayer {
-                            scaleX = popoverScale
-                            scaleY = popoverScale
-                            alpha = popoverAlpha
-                            translationY = popoverOffsetY
-                            transformOrigin = TransformOrigin(0f, 0f)
-                        }
-                        .euthopiarGlassCard(
-                            shape = popoverShape,
-                            hazeState = inWindowHaze ?: hazeState,
-                            isAmoled = isAmoled,
-                            useSpecularBrush = true
-                        )
-                        .padding(vertical = Dimens.spacing4)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        options.forEachIndexed { index, option ->
-                            val isChosen = option.equals(selectedLabel, ignoreCase = true)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = Dimens.minTouchTarget)
-                                    .pressable(
-                                        scaleDown = 0.98f,
-                                        role = Role.Button,
-                                        onClick = {
-                                            onSelect(option)
-                                            onDismiss()
-                                        }
-                                    )
-                                    .padding(horizontal = Dimens.spacing16),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = option,
-                                    style = TextStyle(
-                                        fontFamily = AppFontFamily,
-                                        fontWeight = if (isChosen) FontWeight.Medium else FontWeight.Normal,
-                                        fontSize = 13.sp,
-                                        color = if (isChosen) Color.White else EuthopiarColors.TextWhite54
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                    options.forEachIndexed { index, option ->
+                        val isChosen = option.equals(selectedLabel, ignoreCase = true)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = Dimens.minTouchTarget)
+                                .pressable(
+                                    scaleDown = 0.98f,
+                                    role = Role.Button,
+                                    onClick = {
+                                        onSelect(option)
+                                        onDismiss()
+                                    }
                                 )
+                                .padding(horizontal = Dimens.spacing16),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = option,
+                                style = TextStyle(
+                                    fontFamily = AppFontFamily,
+                                    fontWeight = if (isChosen) FontWeight.Medium else FontWeight.Normal,
+                                    fontSize = 13.sp,
+                                    color = if (isChosen) Color.White else EuthopiarColors.TextWhite54
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
 
-                                if (isChosen) {
-                                    Spacer(modifier = Modifier.width(Dimens.spacing8))
-                                    Icon(
-                                        imageVector = Icons.Outlined.Check,
-                                        contentDescription = "Selected",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(Dimens.iconS)
-                                    )
-                                }
-                            }
-
-                            if (index < options.lastIndex) {
-                                LibraryHairlineDivider(
-                                    modifier = Modifier.padding(horizontal = Dimens.spacing12)
+                            if (isChosen) {
+                                Spacer(modifier = Modifier.width(Dimens.spacing8))
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "Selected",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(Dimens.iconS)
                                 )
                             }
+                        }
+
+                        if (index < options.lastIndex) {
+                            LibraryHairlineDivider(
+                                modifier = Modifier.padding(horizontal = Dimens.spacing12)
+                            )
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Hairline-bounded playlist preview row matching EuthopiarDialogSingleItemRow geometry.
+ * Displays the playlist's real mosaic artwork, sanitized title, and tabular item count.
+ */
+@Composable
+fun LibraryDialogPlaylistPreviewRow(
+    playlist: Playlist,
+    modifier: Modifier = Modifier
+) {
+    val posters = remember(playlist.items) {
+        playlist.items.mapNotNull { it.posterUrl ?: it.backdropUrl }.take(4)
+    }
+    val itemCount = playlist.items.size
+    val countLabel = if (itemCount == 1) {
+        stringResource(R.string.library_titles_one)
+    } else {
+        stringResource(R.string.library_titles_many, itemCount)
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        LibraryHairlineDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = Dimens.spacing12),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(ShapeS)
+                    .border(Dimens.HairlineWidth, EuthopiarColors.HairlineBorder, ShapeS)
+                    .background(LibraryColors.Surface)
+            ) {
+                PlaylistMosaic(
+                    posters = posters,
+                    cornerRadius = 0.dp,
+                    overlayAlpha = 0.22f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Spacer(modifier = Modifier.width(Dimens.spacing12))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = sanitizeTitle(playlist.title),
+                    style = LibraryTypography.title14,
+                    color = EuthopiarColors.TextWhite96,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = countLabel,
+                    style = AppGlassTypography.caption.tabularNumbers(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        LibraryHairlineDivider()
+    }
+}
+
+/**
+ * Formats byte counts cleanly with tabular-ready US decimals (e.g. "1.2 GB", "420 MB").
+ */
+fun formatLibraryBytes(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    val gb = mb * 1024.0
+    return when {
+        bytes >= gb -> String.format(Locale.US, "%.1f GB", bytes / gb)
+        bytes >= mb -> String.format(Locale.US, "%.0f MB", bytes / mb)
+        else -> String.format(Locale.US, "%.0f KB", (bytes / kb).coerceAtLeast(1.0))
     }
 }
 

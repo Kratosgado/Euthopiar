@@ -179,6 +179,14 @@ fun HomeScreen(
         }
     }
 
+    // Re-trigger catalog fetch when the user taps Retry on the Ignition recovery overlay
+    val ignitionRetryCount by com.euthopiar.ui.splash.AppLaunchCoordinator.retryRequestCount.collectAsState()
+    LaunchedEffect(ignitionRetryCount) {
+        if (ignitionRetryCount > 0) {
+            viewModel.retryFromIgnition()
+        }
+    }
+
     // Automatic update check on app launch (deferred until ignition curtain clears)
     LaunchedEffect(autoCheckUpdates) {
         if (autoCheckUpdates && updateState is UpdateCheckState.Idle) {
@@ -861,6 +869,7 @@ fun HomeScreen(
                 scrollFraction = { headerScrollFraction },
                 hazeState = if (isPreviewActive) null else homeHazeState,
                 hasUpdateAvailable = updateState is UpdateCheckState.UpdateAvailable,
+                updateVersionLabel = (updateState as? UpdateCheckState.UpdateAvailable)?.release?.versionName,
                 onUpdateBadgeClick = { showUpdateDialog = true },
                 liquidBackdropController = if (isPreviewActive) null else liquidBackdropController
             )
@@ -910,7 +919,7 @@ fun HomeScreen(
                     selectedProvider = selectedStreamingProvider,
                     isLoading = isProviderLoading,
                     scrollFraction = { headerScrollFraction },
-                    dockedEndShift = if (hasUpdateBadge) 56.dp else 0.dp,
+                    dockedEndShift = if (hasUpdateBadge) 84.dp else 0.dp,
                     onSelectProvider = { provider ->
                         viewModel.selectStreamingProvider(provider) { err ->
                             snackbarController.show(err)

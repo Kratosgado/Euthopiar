@@ -51,6 +51,9 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
     private val _glassStyle = kotlinx.coroutines.flow.MutableStateFlow(GlassStyle.LIQUID)
     val glassStyle: StateFlow<GlassStyle> = _glassStyle
 
+    private val _settingsAmbienceSource = kotlinx.coroutines.flow.MutableStateFlow(SettingsAmbienceSource.BANNER)
+    val settingsAmbienceSource: StateFlow<SettingsAmbienceSource> = _settingsAmbienceSource
+
     private val _glassPerformanceMode = kotlinx.coroutines.flow.MutableStateFlow(false)
     val glassPerformanceMode: StateFlow<Boolean> = _glassPerformanceMode
 
@@ -114,6 +117,9 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         }
         viewModelScope.launch {
             prefs.glassStyle.collect { _glassStyle.value = it }
+        }
+        viewModelScope.launch {
+            prefs.settingsAmbienceSource.collect { _settingsAmbienceSource.value = it }
         }
         viewModelScope.launch {
             prefs.glassPerformanceMode.collect { _glassPerformanceMode.value = it }
@@ -209,6 +215,11 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         }
     }
 
+    fun setSettingsAmbienceSource(source: SettingsAmbienceSource) {
+        _settingsAmbienceSource.value = source
+        viewModelScope.launch { prefs.setSettingsAmbienceSource(source) }
+    }
+
     fun setGlassPerformanceMode(enabled: Boolean) {
         _glassPerformanceMode.value = enabled
         viewModelScope.launch { prefs.setGlassPerformanceMode(enabled) }
@@ -254,6 +265,7 @@ class AppearanceSettingsViewModel(application: Application) : AndroidViewModel(a
         setLongPressStyle(LongPressSheetStyle.GLASS_MENU)
         setUiBlurEnabled(true)
         setGlassStyle(GlassStyle.LIQUID)
+        setSettingsAmbienceSource(SettingsAmbienceSource.BANNER)
         setGlassPerformanceMode(false)
         setProgressiveTopBlur(false)
         setPreferredRefreshRateHz(0)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,8 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.VideoLibrary
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,7 +55,11 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import com.euthopiar.R
+import com.euthopiar.ui.components.EuthopiarDialogSingleItemRow
+import com.euthopiar.ui.library.components.LibraryDialogPlaylistPreviewRow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -132,13 +135,16 @@ fun PlaylistDetailView(
     if (showDeleteConfirm) {
         EuthopiarGlassDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = "Delete Playlist?",
-            message = "Are you sure you want to delete \"${sanitizeTitle(playlist.title)}\"? This action cannot be undone.",
-            confirmText = "Delete",
-            dismissText = "Cancel",
+            title = stringResource(R.string.library_delete_playlist_title),
+            message = stringResource(R.string.library_delete_playlist_message, sanitizeTitle(playlist.title)),
+            confirmText = stringResource(R.string.library_action_delete),
+            dismissText = stringResource(R.string.action_cancel),
             icon = Icons.Outlined.DeleteOutline,
             isDestructive = true,
             hazeState = hazeState,
+            itemPreview = {
+                LibraryDialogPlaylistPreviewRow(playlist = playlist)
+            },
             onConfirm = {
                 showDeleteConfirm = false
                 onDeletePlaylist?.invoke(playlist.id)
@@ -150,15 +156,33 @@ fun PlaylistDetailView(
 
     if (itemToRemove != null) {
         val targetItem = itemToRemove!!
+        val itemMeta = buildString {
+            when {
+                targetItem.seasonNumber != null && targetItem.episodeNumber != null ->
+                    append("Season ${targetItem.seasonNumber}, Episode ${targetItem.episodeNumber}")
+                targetItem.isTvSeries -> append(stringResource(R.string.library_type_tv_series))
+                else -> append(stringResource(R.string.library_type_movie))
+            }
+            targetItem.year?.let { y ->
+                append(" · $y")
+            }
+        }
         EuthopiarGlassDialog(
             onDismissRequest = { itemToRemove = null },
-            title = "Remove from Playlist?",
-            message = "Remove \"${sanitizeTitle(targetItem.title)}\" from this playlist?",
-            confirmText = "Remove",
-            dismissText = "Cancel",
+            title = "Remove from playlist?",
+            message = "Removes this title from \"${sanitizeTitle(playlist.title)}\". It stays in Saved.",
+            confirmText = stringResource(R.string.library_action_remove),
+            dismissText = stringResource(R.string.action_cancel),
             icon = Icons.Outlined.DeleteOutline,
             isDestructive = true,
             hazeState = hazeState,
+            itemPreview = {
+                EuthopiarDialogSingleItemRow(
+                    title = sanitizeTitle(targetItem.title),
+                    metadata = itemMeta,
+                    posterUrl = targetItem.posterUrl ?: targetItem.backdropUrl
+                )
+            },
             onConfirm = {
                 val key = targetItem.uniqueKey
                 itemToRemove = null
@@ -479,12 +503,13 @@ fun PlaylistDetailView(
                             visible = showOverflowMenu,
                             triggerBoundsInRoot = overflowBounds,
                             alignment = Alignment.TopEnd,
-                            verticalOffsetPx = with(density) { Dimens.minTouchTarget.roundToPx() },
+                            gapPx = with(density) { 6.dp.roundToPx() },
                             onDismissRequest = { showOverflowMenu = false }
                         ) { inWindowHaze ->
                             Row(
                                 modifier = Modifier
                                     .widthIn(min = 180.dp)
+                                    .defaultMinSize(minHeight = Dimens.minTouchTarget)
                                     .euthopiarGlassCard(
                                         shape = ShapeM,
                                         hazeState = inWindowHaze ?: playlistHazeState,

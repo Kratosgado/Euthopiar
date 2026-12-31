@@ -154,6 +154,8 @@ fun PixelBannerBitmapImage(
     val context = LocalContext.current
     val reduceMotion = LocalReduceMotion.current
 
+    val bannerFilterQuality = if (bundled.isSmoothArtwork) FilterQuality.High else FilterQuality.None
+
     if (!remoteArtUrl.isNullOrBlank()) {
         AsyncImage(
             model = ImageRequest.Builder(context)
@@ -161,7 +163,7 @@ fun PixelBannerBitmapImage(
                 .build(),
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
-            filterQuality = FilterQuality.None,
+            filterQuality = bannerFilterQuality,
             modifier = modifier,
         )
         return
@@ -238,7 +240,7 @@ fun PixelBannerBitmapImage(
             image = bmp,
             dstOffset = IntOffset(offsetX, offsetY),
             dstSize = IntSize(drawnW, drawnH),
-            filterQuality = FilterQuality.None,
+            filterQuality = bannerFilterQuality,
         )
     }
 }

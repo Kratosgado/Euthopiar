@@ -74,6 +74,7 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
         com.euthopiar.core.util.TmdbBridge.initDiskCache(cacheDir)
         com.euthopiar.core.util.TmdbMediaExtrasClient.initDiskCache(cacheDir)
         com.euthopiar.core.util.TmdbBridge.configureStaticCatalog(com.euthopiar.core.BuildConfig.STATIC_CATALOG_BASE_URL)
+        com.euthopiar.core.util.CatalogV2Client.configure(com.euthopiar.core.BuildConfig.STATIC_CATALOG_BASE_URL, cacheDir)
         com.euthopiar.core.js.JsPluginStorage.getInstance(this)
         com.euthopiar.core.addons.AddonRepository.getInstance(this)
         com.euthopiar.core.p2p.P2pStreamingEngine.initialize(this)
@@ -107,14 +108,16 @@ class EuthopiarApp : Application(), SingletonImageLoader.Factory {
             try {
                 DohDns.initHttpCache(cacheDir)
                 DohDns.DEFAULT.prefetch(
-                    "catalog.nuvio.tv",
-                    "v3.sg.media-imdb.com",
-                    "euthopiar-vault.sehgalvansh716.workers.dev",
                     "thearcreactorguy.github.io",
                     "image.tmdb.org",
-                    "api.themoviedb.org",
+                    "euthopiar-vault.sehgalvansh716.workers.dev",
+                    "v3.sg.media-imdb.com",
                     "graphql.anilist.co"
                 )
+            } catch (_: Exception) {}
+
+            try {
+                com.euthopiar.core.util.CatalogV2Client.prefetchImdbMappings()
             } catch (_: Exception) {}
 
             try {

@@ -29,6 +29,7 @@ data class BundledPixelBanner(
     val frameHeight: Int = bitmap.height,
     val frameCount: Int = 1,
     val frameDurationMs: Int = 100,
+    val isSmoothArtwork: Boolean = false,
 )
 
 data class BundledGiftedAvatar(
@@ -136,6 +137,7 @@ object PixelArtCatalog {
         "pixel.ocean_observatory",
         "pixel.alpine_station",
         "pixel.zen_courtyard",
+        "scene.summer_meadow",
     )
 
     val bundledAvatarKeys: List<String> = listOf(
@@ -182,7 +184,7 @@ object PixelArtCatalog {
             UnlockedCosmeticItem(
                 slot = CosmeticSlot.PIXEL_BANNER,
                 key = key,
-                label = animatedBannerSpecs[key]?.title ?: key,
+                label = animatedBannerSpecs[key]?.title ?: scenicBannerSpecs[key]?.title ?: key,
                 sourceTitle = "Bundled",
             )
         }
@@ -210,6 +212,7 @@ object PixelArtCatalog {
             return if (titleOverride.isNullOrBlank()) cached else cached.copy(title = titleOverride)
         }
         val built = animatedBannerSpecs[cleanKey]?.let { buildAnimatedSpriteBanner(cleanKey, it) }
+            ?: scenicBannerSpecs[cleanKey]?.let { buildScenicBanner(cleanKey, it) }
             ?: buildProceduralFallbackBanner(cleanKey, titleOverride ?: cleanKey)
         bannerCache[cleanKey] = built
         return if (titleOverride.isNullOrBlank()) built else built.copy(title = titleOverride)
@@ -241,6 +244,24 @@ object PixelArtCatalog {
         peekCachedBannerFirstFrame(cleanKey)?.let { return it }
 
         val banner = resolveBanner(cleanKey)
+        if (banner.isSmoothArtwork) {
+            val opts = BitmapFactory.Options().apply {
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = banner.spriteSheetAssetPath?.let { path ->
+                runCatching {
+                    context.assets.open(path).use { stream ->
+                        BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+            if (decoded != null) {
+                bannerFirstFrameCache[cleanKey] = decoded
+                return decoded
+            }
+            return banner.bitmap
+        }
         val assetPath = banner.spriteSheetAssetPath
         if (assetPath.isNullOrBlank() || banner.frameCount <= 1) {
             bannerFirstFrameCache[cleanKey] = banner.bitmap
@@ -308,6 +329,15 @@ object PixelArtCatalog {
         bannerFramesCache[cleanKey]?.let { return it }
 
         val banner = resolveBanner(cleanKey)
+        if (banner.isSmoothArtwork) {
+            val img = resolveBannerFirstFrame(context, cleanKey)
+            val single = listOf(img)
+            if (img !== banner.bitmap) {
+                bannerFramesCache[cleanKey] = single
+                bannerFirstFrameCache[cleanKey] = img
+            }
+            return single
+        }
         val assetPath = banner.spriteSheetAssetPath
         if (assetPath.isNullOrBlank() || banner.frameCount <= 1) {
             val single = listOf(banner.bitmap)
@@ -673,6 +703,64 @@ object PixelArtCatalog {
             ),
         ),
     )
+
+    private data class ScenicBannerSpec(
+        val title: String,
+        val subtitle: String,
+        val accentArgb: Long,
+        val scrimArgb: Long,
+        val midArgb: Int,
+        val assetPath: String,
+    )
+
+    fun isFreeStarterBanner(key: String?): Boolean =
+        key?.trim()?.lowercase() == com.euthopiar.core.gifts.EntitlementSnapshot.FREE_STARTER_BANNER_KEY
+
+    fun isScenicBanner(key: String?): Boolean =
+        scenicBannerSpecs.containsKey(key?.trim()?.lowercase().orEmpty())
+
+    /** Orders animated pixel banners first, then the scenic painting. */
+    fun bannerSortRank(key: String?): Int = if (isScenicBanner(key)) 1 else 0
+
+    // Painterly 1260x400 (3.15:1) WebP banner bundled with the app.
+    private val scenicBannerSpecs: Map<String, ScenicBannerSpec> = linkedMapOf(
+        "scene.summer_meadow" to ScenicBannerSpec(
+            title = "Summer Meadow",
+            subtitle = "Vintage camper overlooking the lake",
+            accentArgb = 0xFF6AC3E8,
+            scrimArgb = 0xFF091410,
+            midArgb = 0xFF173129.toInt(),
+            assetPath = "banners/scenic/summer_meadow.webp",
+        ),
+    )
+
+    private fun buildScenicBanner(
+        key: String,
+        spec: ScenicBannerSpec,
+    ): BundledPixelBanner {
+        // Lightweight ambient placeholder used if the bundled artwork cannot be decoded.
+        val w = 16
+        val h = 6
+        val (bmp, c) = newPixelCanvas(w, h)
+        val p = Paint().apply { isAntiAlias = true }
+        p.pixelAt(c, 0, 0, spec.scrimArgb.toInt(), w, h)
+        p.pixelAt(c, 0, 1, spec.midArgb, w, 4)
+        p.pixelAt(c, 0, h - 1, spec.scrimArgb.toInt(), w, 1)
+        return BundledPixelBanner(
+            key = key,
+            title = spec.title,
+            subtitle = spec.subtitle,
+            accentColor = Color(spec.accentArgb),
+            scrimTint = Color(spec.scrimArgb),
+            bitmap = bmp.asImageBitmap(),
+            spriteSheetAssetPath = spec.assetPath,
+            frameWidth = 1260,
+            frameHeight = 400,
+            frameCount = 1,
+            frameDurationMs = 100,
+            isSmoothArtwork = true,
+        )
+    }
 
     private fun buildAnimatedSpriteBanner(
         key: String,

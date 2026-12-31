@@ -6,6 +6,18 @@
 - **Subtitle AutoSync:** online subtitles are compared against subtitle tracks embedded in the video and retimed when out of sync (HTTP streams only, off by default, with tolerance and thorough-search options). Selected subtitles show an "Auto synced" badge.
 - **Sync subtitles to audio:** an optional fallback that listens to the dialogue (Silero VAD, plus an optional 74 MB on-device English speech model downloaded from Settings) and aligns subtitles when the video has nothing to compare against. Sampling modes: Off, Low, High. Adapted from NuvioMobile (GPL-3.0); the speech runtime is sherpa-onnx (Apache-2.0), the VAD model is Silero (MIT).
 
+# Euthopiar v1.9.11
+
+- Redesigned Settings, Playback, Appearance, Plugins and About pages, with a new Subtitle Studio page and open-source licenses page.
+- Full-screen Profile Studio with Avatars, Scenes and Access tabs, plus the bundled Summer Meadow banner.
+- Unified glass dialogs, library and playlist polish, and a slimmer Home update banner.
+- Bulk plugin install progress, addon reordering and a "Debrid streams first" option.
+- Refresh rate now follows the display automatically.
+- Fixes for downloaded media audio, Catalogs v2 loading and player side-panel touch handling.
+
+This fork leaves out upstream's cloud sync changes, support tickets, gift and supporter screens and localisation.
+
+
 ## What's New in v1.9.10
 
 ### Home & Navigation

@@ -10,14 +10,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -45,9 +47,11 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,7 +61,16 @@ import android.net.Uri
 import com.euthopiar.core.addons.ManagedAddon
 import com.euthopiar.core.addons.addonTransportBaseUrl
 import com.euthopiar.core.model.PluginManifest
+import com.euthopiar.ui.components.EuthopiarBackButton
+import com.euthopiar.ui.components.EuthopiarGlassDialog
+import com.euthopiar.ui.components.EuthopiarSwitch
+import com.euthopiar.ui.components.EuthopiarSwitchSize
 import com.euthopiar.ui.settings.PluginManagerViewModel
+import com.euthopiar.ui.settings.components.SettingsV3Divider
+import com.euthopiar.ui.settings.components.SettingsV3SectionLabel
+import com.euthopiar.ui.settings.components.SettingsV3Slab
+import com.euthopiar.ui.settings.components.SettingsV3ToggleRow
+import com.euthopiar.ui.settings.components.SettingsV3Tokens
 import com.euthopiar.ui.settings.plugins.*
 import com.euthopiar.ui.theme.AppFontFamily
 import com.euthopiar.ui.theme.AppGlassTypography
@@ -68,8 +81,9 @@ import com.euthopiar.ui.theme.LocalAmoledMode
 import com.euthopiar.ui.theme.LocalReduceMotion
 import com.euthopiar.ui.theme.ShapeFull
 import com.euthopiar.ui.theme.ShapeL
-import androidx.compose.ui.text.font.FontFamily
 import com.euthopiar.ui.theme.ShapeM
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
 import com.euthopiar.ui.theme.adaptiveHorizontalSafePadding
 import com.euthopiar.ui.theme.rememberCenteredContentPadding
 import com.euthopiar.ui.theme.tabularNumbers
@@ -111,10 +125,12 @@ fun PluginsSettingsPage(
     val providerRepos by viewModel.providerRepos.collectAsState()
     val repositoryUrls by viewModel.repositoryUrls.collectAsState()
     val addonsUiState by viewModel.addonsUiState.collectAsState()
+    val refreshingAddonUrls by viewModel.refreshingAddonUrls.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val testingIds by viewModel.testingPluginIds.collectAsState()
     val healthMap by viewModel.pluginHealthMap.collectAsState()
     val hasActiveDebrid by viewModel.hasActiveDebrid.collectAsState()
+    val debridStreamsFirst by viewModel.debridStreamsFirst.collectAsState()
 
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PluginsTab.entries.size })
 
@@ -218,11 +234,10 @@ fun PluginsSettingsPage(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PluginsGlassCircleButton(
-                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                    EuthopiarBackButton(
                         onClick = onBack,
-                        contentDescription = "Back",
-                        size = 40.dp
+                        isAmoled = isAmoled,
+                        reduceMotion = reduceMotion
                     )
 
                     Text(
@@ -298,7 +313,9 @@ fun PluginsSettingsPage(
                         isSyncingOfficial = isSyncingOfficial,
                         onSyncingOfficialChange = { isSyncingOfficial = it },
                         isRefreshing = isRefreshing,
+                        isAmoled = isAmoled,
                         hasActiveDebrid = hasActiveDebrid,
+                        debridStreamsFirst = debridStreamsFirst,
                         viewModel = viewModel,
                         onNavigateToRepo = onNavigateToRepo,
                         onRequestDeleteRepo = { repoToDelete = it },
@@ -308,11 +325,12 @@ fun PluginsSettingsPage(
                         addonUrlInput = addonUrlInput,
                         onAddonUrlInputChange = { addonUrlInput = it },
                         addons = addonsUiState.addons,
+                        refreshingAddonUrls = refreshingAddonUrls,
                         statusDialogState = statusDialogState,
                         onStatusDialogChange = { statusDialogState = it },
                         onAlreadyInstalledAlert = { title, msg -> alreadyInstalledAlert = title to msg },
                         isRefreshing = isRefreshing,
-                        hasActiveDebrid = hasActiveDebrid,
+                        isAmoled = isAmoled,
                         viewModel = viewModel,
                         onShowToast = { toastMessage = it },
                         onRequestDeleteAddon = { addonToDelete = it },
@@ -325,6 +343,7 @@ fun PluginsSettingsPage(
                         filteredScrapers = filteredScrapers,
                         testingIds = testingIds,
                         healthMap = healthMap,
+                        isAmoled = isAmoled,
                         viewModel = viewModel,
                         onRequestDeletePlugin = { pluginToDelete = it },
                     )
@@ -347,13 +366,18 @@ fun PluginsSettingsPage(
     statusDialogState?.let { state ->
         PluginsInstallStatusDialog(
             state = state,
-            onDismiss = { statusDialogState = null }
+            onDismiss = { statusDialogState = null },
+            onCancel = {
+                viewModel.cancelActiveOperation()
+                isSyncingOfficial = false
+                statusDialogState = null
+            }
         )
     }
 
     // Modal: Already Installed Alert Dialog
     alreadyInstalledAlert?.let { (title, msg) ->
-        com.euthopiar.ui.components.EuthopiarGlassDialog(
+        EuthopiarGlassDialog(
             title = title,
             message = msg,
             confirmText = "Got it",
@@ -565,29 +589,10 @@ private fun PluginsConfirmationModals(
             },
             onDismiss = onClearRepo,
             itemPreview = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pluginsRowGlass(shape = RoundedCornerShape(PluginsGlassTokens.RadiusIcon))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Public,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = url,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                PluginsConfirmItemPreview(
+                    icon = Icons.Outlined.Public,
+                    title = url
+                )
             }
         )
     }
@@ -605,35 +610,11 @@ private fun PluginsConfirmationModals(
             },
             onDismiss = onClearPlugin,
             itemPreview = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pluginsRowGlass(shape = RoundedCornerShape(PluginsGlassTokens.RadiusIcon))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Extension,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = manifest.name,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "v${manifest.versionName.ifBlank { manifest.version.toString() }}",
-                            color = PluginsGlassTokens.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal
-                        )
-                    }
-                }
+                PluginsConfirmItemPreview(
+                    icon = Icons.Outlined.Extension,
+                    title = manifest.name,
+                    subtitle = "v${manifest.versionName.ifBlank { manifest.version.toString() }}"
+                )
             }
         )
     }
@@ -651,35 +632,11 @@ private fun PluginsConfirmationModals(
             },
             onDismiss = onClearAddon,
             itemPreview = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pluginsRowGlass(shape = RoundedCornerShape(PluginsGlassTokens.RadiusIcon))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Widgets,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column {
-                        Text(
-                            text = addon.displayTitle,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "v${addon.manifest?.version ?: "1.0"}",
-                            color = PluginsGlassTokens.TextSecondary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Normal
-                        )
-                    }
-                }
+                PluginsConfirmItemPreview(
+                    icon = Icons.Outlined.Widgets,
+                    title = addon.displayTitle,
+                    subtitle = "v${addon.manifest?.version ?: "1.0"}"
+                )
             }
         )
     }
@@ -698,7 +655,9 @@ private fun PluginsRepositoriesTab(
     isSyncingOfficial: Boolean,
     onSyncingOfficialChange: (Boolean) -> Unit,
     isRefreshing: Boolean,
+    isAmoled: Boolean,
     hasActiveDebrid: Boolean,
+    debridStreamsFirst: Boolean,
     viewModel: PluginManagerViewModel,
     onNavigateToRepo: ((String) -> Unit)?,
     onRequestDeleteRepo: (String) -> Unit,
@@ -706,6 +665,47 @@ private fun PluginsRepositoriesTab(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val clipboardManager = LocalClipboardManager.current
+
+    val submitRepoUrl: () -> Unit = {
+        val url = repoUrlInput.trim()
+        if (url.isNotBlank()) {
+            if (repositoryUrls.contains(url)) {
+                onAlreadyInstalledAlert(
+                    "Repository Already Installed",
+                    "The repository \"$url\" is already installed on your device."
+                )
+            } else {
+                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                onStatusDialogChange(StatusDialogState.Installing)
+                viewModel.addRepository(url) { success, msg ->
+                    onStatusDialogChange(
+                        if (success) {
+                            onRepoUrlInputChange("")
+                            com.euthopiar.ui.walkthrough.WalkthroughCoordinator.instance.complete(context)
+                            StatusDialogState.Success(msg ?: url)
+                        } else {
+                            StatusDialogState.Error(
+                                message = msg ?: "Failed to add repository",
+                                onRetry = {
+                                    onStatusDialogChange(StatusDialogState.Installing)
+                                    viewModel.addRepository(url) { s, m ->
+                                        onStatusDialogChange(
+                                            if (s) {
+                                                onRepoUrlInputChange("")
+                                                StatusDialogState.Success(m ?: url)
+                                            } else {
+                                                StatusDialogState.Error(m ?: "Failed to add repository")
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -726,7 +726,7 @@ private fun PluginsRepositoriesTab(
                     .fillMaxWidth()
                     .onGloballyPositioned { coordinates ->
                         val bounds = coordinates.boundsInRoot()
-                        val radiusPx = with(repoCardDensity) { 20.dp.toPx() }
+                        val radiusPx = with(repoCardDensity) { 12.dp.toPx() }
                         com.euthopiar.ui.walkthrough.WalkthroughCoordinator.instance.reportTarget(
                             step = com.euthopiar.ui.walkthrough.WalkthroughStep.STEP_3_INSTALL_REPO,
                             bounds = bounds,
@@ -734,9 +734,9 @@ private fun PluginsRepositoriesTab(
                             isInteractive = true
                         )
                     }
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = 0.04f))
-                    .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SlabShape)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -744,7 +744,7 @@ private fun PluginsRepositoriesTab(
                     text = "ADD REPOSITORY",
                     style = TextStyle(
                         fontFamily = com.euthopiar.ui.theme.AppSmallFontFamily,
-                        color = PluginsGlassTokens.TextTertiary,
+                        color = SettingsV3Tokens.TextMuted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.1.sp
@@ -754,7 +754,7 @@ private fun PluginsRepositoriesTab(
                     text = "Supports Euthopiar Official Plugins & Nuvio-compatible JS repositories. Tap Sync below for official curated sources.",
                     style = TextStyle(
                         fontFamily = com.euthopiar.ui.theme.AppFontFamily,
-                        color = PluginsGlassTokens.TextSecondary,
+                        color = SettingsV3Tokens.TextSecondary,
                         fontSize = 12.sp
                     )
                 )
@@ -770,6 +770,11 @@ private fun PluginsRepositoriesTab(
                         }
                     },
                     onClear = { onRepoUrlInputChange("") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done
+                    ),
+                    onImeAction = submitRepoUrl,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -782,46 +787,7 @@ private fun PluginsRepositoriesTab(
                 PluginsInstallButton(
                     state = installButtonState,
                     label = "Install repository",
-                    onClick = {
-                        val url = repoUrlInput.trim()
-                        if (url.isNotBlank()) {
-                            if (repositoryUrls.contains(url)) {
-                                onAlreadyInstalledAlert(
-                                    "Repository Already Installed",
-                                    "The repository \"$url\" is already installed on your device."
-                                )
-                            } else {
-                                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                                onStatusDialogChange(StatusDialogState.Installing)
-                                viewModel.addRepository(url) { success, msg ->
-                                    onStatusDialogChange(
-                                        if (success) {
-                                            onRepoUrlInputChange("")
-                                            com.euthopiar.ui.walkthrough.WalkthroughCoordinator.instance.complete(context)
-                                            StatusDialogState.Success(msg ?: url)
-                                        } else {
-                                            StatusDialogState.Error(
-                                                message = msg ?: "Failed to add repository",
-                                                onRetry = {
-                                                    onStatusDialogChange(StatusDialogState.Installing)
-                                                    viewModel.addRepository(url) { s, m ->
-                                                        onStatusDialogChange(
-                                                            if (s) {
-                                                                onRepoUrlInputChange("")
-                                                                StatusDialogState.Success(m ?: url)
-                                                            } else {
-                                                                StatusDialogState.Error(m ?: "Failed to add repository")
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    onClick = submitRepoUrl
                 )
 
                 Box(
@@ -829,10 +795,10 @@ private fun PluginsRepositoriesTab(
                         .fillMaxWidth()
                         .height(44.dp)
                         .clip(RoundedCornerShape(PluginsGlassTokens.RadiusPill))
-                        .background(PluginsGlassTokens.GlassFill)
+                        .background(SettingsV3Tokens.well(isAmoled))
                         .border(
-                            PluginsGlassTokens.HairlineWidth,
-                            PluginsGlassTokens.HairlineBorder,
+                            1.dp,
+                            SettingsV3Tokens.HairlineStrong,
                             RoundedCornerShape(PluginsGlassTokens.RadiusPill)
                         )
                         .pluginsPressable(enabled = !isSyncingOfficial, scaleDown = 0.98f) {
@@ -861,11 +827,11 @@ private fun PluginsRepositoriesTab(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = Color.White
+                                color = SettingsV3Tokens.IconTint
                             )
                             Text(
                                 text = "Syncing...",
-                                color = Color.White,
+                                color = SettingsV3Tokens.TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -873,12 +839,12 @@ private fun PluginsRepositoriesTab(
                             Icon(
                                 imageVector = Icons.Outlined.Refresh,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = SettingsV3Tokens.IconTint,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "Sync official repositories",
-                                color = Color.White,
+                                color = SettingsV3Tokens.TextPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -889,7 +855,42 @@ private fun PluginsRepositoriesTab(
         }
 
         item {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsV3SectionLabel(
+                    title = "Stream routing",
+                    topSpacing = 4.dp
+                )
+                SettingsV3Slab(isAmoled = isAmoled) {
+                    SettingsV3ToggleRow(
+                        title = "Debrid streams first",
+                        subtitle = when {
+                            !hasActiveDebrid -> "Connect Debrid in Settings to prioritize cached streams."
+                            debridStreamsFirst -> "Cached Debrid streams appear at the top, then addon order."
+                            else -> "Sources follow your installed addon order and quality."
+                        },
+                        checked = debridStreamsFirst,
+                        onCheckedChange = { enabled ->
+                            viewModel.setDebridStreamsFirst(enabled)
+                        }
+                    )
+                }
+            }
+        }
+
+        item {
             SearchSourceSettingsCards(viewModel)
+        }
+
+        item {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                SettingsV3SectionLabel(
+                    title = "Badge packs",
+                    topSpacing = 4.dp
+                )
+                SettingsV3Slab(isAmoled = isAmoled) {
+                    StreamBadgesSettingsSection(isAmoled = isAmoled)
+                }
+            }
         }
 
         item {
@@ -1110,11 +1111,12 @@ private fun PluginsAddonsTab(
     addonUrlInput: String,
     onAddonUrlInputChange: (String) -> Unit,
     addons: List<ManagedAddon>,
+    refreshingAddonUrls: Set<String>,
     statusDialogState: StatusDialogState?,
     onStatusDialogChange: (StatusDialogState?) -> Unit,
     onAlreadyInstalledAlert: (String, String) -> Unit,
     isRefreshing: Boolean,
-    hasActiveDebrid: Boolean,
+    isAmoled: Boolean,
     viewModel: PluginManagerViewModel,
     onShowToast: (String) -> Unit,
     onRequestDeleteAddon: (ManagedAddon) -> Unit,
@@ -1122,6 +1124,47 @@ private fun PluginsAddonsTab(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val clipboardManager = LocalClipboardManager.current
+    val reduceMotion = LocalReduceMotion.current
+
+    val submitAddonUrl: () -> Unit = {
+        val url = addonUrlInput.trim()
+        if (url.isNotBlank()) {
+            if (addons.any { it.manifestUrl.trim().equals(url, ignoreCase = true) }) {
+                onAlreadyInstalledAlert(
+                    "Addon Already Installed",
+                    "The addon from \"$url\" is already installed on your device."
+                )
+            } else {
+                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
+                onStatusDialogChange(StatusDialogState.Installing)
+                viewModel.installAddon(url) { success, msg ->
+                    onStatusDialogChange(
+                        if (success) {
+                            onAddonUrlInputChange("")
+                            StatusDialogState.Success(msg ?: url)
+                        } else {
+                            StatusDialogState.Error(
+                                message = msg ?: "Failed to install addon",
+                                onRetry = {
+                                    onStatusDialogChange(StatusDialogState.Installing)
+                                    viewModel.installAddon(url) { s, m ->
+                                        onStatusDialogChange(
+                                            if (s) {
+                                                onAddonUrlInputChange("")
+                                                StatusDialogState.Success(m ?: url)
+                                            } else {
+                                                StatusDialogState.Error(m ?: "Failed to install addon")
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1136,12 +1179,20 @@ private fun PluginsAddonsTab(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(SettingsV3Tokens.SlabShape)
+                    .background(SettingsV3Tokens.slab(isAmoled))
+                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.SlabShape)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "ADD STREMIO ADDON",
                     style = TextStyle(
                         fontFamily = com.euthopiar.ui.theme.AppSmallFontFamily,
-                        color = PluginsGlassTokens.TextTertiary,
+                        color = SettingsV3Tokens.TextMuted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.1.sp
@@ -1151,7 +1202,7 @@ private fun PluginsAddonsTab(
                     text = "Install any Stremio HTTP addon (manifest.json or stremio://) or paste a stream badge pack URL (Xperience / FR-Badges JSON or GitHub repo).",
                     style = TextStyle(
                         fontFamily = com.euthopiar.ui.theme.AppFontFamily,
-                        color = PluginsGlassTokens.TextSecondary,
+                        color = SettingsV3Tokens.TextSecondary,
                         fontSize = 12.sp
                     )
                 )
@@ -1167,6 +1218,11 @@ private fun PluginsAddonsTab(
                         }
                     },
                     onClear = { onAddonUrlInputChange("") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done
+                    ),
+                    onImeAction = submitAddonUrl,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1179,51 +1235,9 @@ private fun PluginsAddonsTab(
                 PluginsInstallButton(
                     state = installButtonState,
                     label = "Install addon",
-                    onClick = {
-                        val url = addonUrlInput.trim()
-                        if (url.isNotBlank()) {
-                            if (addons.any { it.manifestUrl.trim().equals(url, ignoreCase = true) }) {
-                                onAlreadyInstalledAlert(
-                                    "Addon Already Installed",
-                                    "The addon from \"$url\" is already installed on your device."
-                                )
-                            } else {
-                                try { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } catch (_: Exception) {}
-                                onStatusDialogChange(StatusDialogState.Installing)
-                                viewModel.installAddon(url) { success, msg ->
-                                    onStatusDialogChange(
-                                        if (success) {
-                                            onAddonUrlInputChange("")
-                                            StatusDialogState.Success(msg ?: url)
-                                        } else {
-                                            StatusDialogState.Error(
-                                                message = msg ?: "Failed to install addon",
-                                                onRetry = {
-                                                    onStatusDialogChange(StatusDialogState.Installing)
-                                                    viewModel.installAddon(url) { s, m ->
-                                                        onStatusDialogChange(
-                                                            if (s) {
-                                                                onAddonUrlInputChange("")
-                                                                StatusDialogState.Success(m ?: url)
-                                                            } else {
-                                                                StatusDialogState.Error(m ?: "Failed to install addon")
-                                                            }
-                                                        )
-                                                    }
-                                                }
-                                            )
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    onClick = submitAddonUrl
                 )
             }
-        }
-
-        item {
-            SearchSourceSettingsCards(viewModel)
         }
 
         item {
@@ -1233,8 +1247,9 @@ private fun PluginsAddonsTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val uniqueCount = remember(addons) { addons.distinctBy { it.manifestUrl }.size }
                 Text(
-                    text = "Installed (${addons.size})",
+                    text = "Installed ($uniqueCount)",
                     style = AppGlassTypography.sectionLabel.copy(
                         color = EuthopiarColors.TextWhite45
                     ).tabularNumbers()
@@ -1331,15 +1346,23 @@ private fun PluginsAddonsTab(
                 }
             }
         } else {
-            items(addons.distinctBy { it.manifestUrl }, key = { it.manifestUrl }) { addon ->
+            val uniqueAddons = addons.distinctBy { it.manifestUrl }
+            val showPriorityControls = uniqueAddons.size > 1
+            itemsIndexed(uniqueAddons, key = { _, addon -> addon.manifestUrl }) { addonIndex, addon ->
+                val isFirst = addonIndex <= 0
+                val isLast = addonIndex >= uniqueAddons.lastIndex
                 val isEnabled = addon.enabled
                 val rowAlpha = if (isEnabled) 1f else 0.55f
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
-                        .alpha(rowAlpha)
+                        .animateItem(
+                            placementSpec = if (reduceMotion) snap() else spring(
+                                dampingRatio = 0.82f,
+                                stiffness = 460f
+                            )
+                        )
                         .padding(vertical = Dimens.spacing8),
                     verticalArrangement = Arrangement.spacedBy(Dimens.spacing4)
                 ) {
@@ -1348,15 +1371,34 @@ private fun PluginsAddonsTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Dimens.spacing12)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Widgets,
-                            contentDescription = null,
-                            tint = EuthopiarColors.TextWhite82,
-                            modifier = Modifier.size(Dimens.iconM)
-                        )
+                        if (showPriorityControls) {
+                            Text(
+                                text = "${addonIndex + 1}",
+                                style = AppTypography.bodySmall.copy(
+                                    color = EuthopiarColors.TextWhite54,
+                                    fontWeight = FontWeight.Medium
+                                ).tabularNumbers(),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .widthIn(min = 24.dp)
+                                    .alpha(rowAlpha)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.Widgets,
+                                contentDescription = null,
+                                tint = EuthopiarColors.TextWhite82,
+                                modifier = Modifier
+                                    .size(Dimens.iconM)
+                                    .alpha(rowAlpha)
+                            )
+                        }
 
                         Column(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .alpha(rowAlpha),
                             verticalArrangement = Arrangement.spacedBy(Dimens.spacing2)
                         ) {
                             Row(
@@ -1399,24 +1441,75 @@ private fun PluginsAddonsTab(
 
                         PluginsGlassToggle(
                             checked = isEnabled,
-                            onCheckedChange = { viewModel.toggleAddon(addon.manifestUrl, it) },
-                            modifier = Modifier.alpha(1f / rowAlpha)
+                            onCheckedChange = { viewModel.toggleAddon(addon.manifestUrl, it) }
                         )
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = Dimens.spacing32),
-                        horizontalArrangement = Arrangement.End,
+                            .padding(top = Dimens.spacing4),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacing8),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (showPriorityControls) {
+                            Box(
+                                modifier = Modifier
+                                    .size(Dimens.minTouchTarget)
+                                    .clip(SettingsV3Tokens.ControlShape)
+                                    .background(SettingsV3Tokens.well(isAmoled))
+                                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape)
+                                    .pluginsPressable(
+                                        enabled = !isFirst,
+                                        scaleDown = 0.94f
+                                    ) {
+                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        viewModel.moveAddonUp(addon.manifestUrl)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowUp,
+                                    contentDescription = "Move ${addon.displayTitle} up",
+                                    tint = if (isFirst) SettingsV3Tokens.TextMuted.copy(alpha = 0.45f) else SettingsV3Tokens.IconTint,
+                                    modifier = Modifier.size(Dimens.iconM)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size(Dimens.minTouchTarget)
+                                    .clip(SettingsV3Tokens.ControlShape)
+                                    .background(SettingsV3Tokens.well(isAmoled))
+                                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape)
+                                    .pluginsPressable(
+                                        enabled = !isLast,
+                                        scaleDown = 0.94f
+                                    ) {
+                                        try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                        viewModel.moveAddonDown(addon.manifestUrl)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                                    contentDescription = "Move ${addon.displayTitle} down",
+                                    tint = if (isLast) SettingsV3Tokens.TextMuted.copy(alpha = 0.45f) else SettingsV3Tokens.IconTint,
+                                    modifier = Modifier.size(Dimens.iconM)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
                         if (addon.manifest?.behaviorHints?.configurable == true) {
                             Box(
                                 modifier = Modifier
                                     .size(Dimens.minTouchTarget)
-                                    .clip(CircleShape)
-                                    .pluginsPressable(scaleDown = 0.98f) {
+                                    .clip(SettingsV3Tokens.ControlShape)
+                                    .background(SettingsV3Tokens.well(isAmoled))
+                                    .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape)
+                                    .pluginsPressable(scaleDown = 0.96f) {
                                         try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
                                         val baseUrl = addonTransportBaseUrl(addon.manifestUrl)
                                         val query = addon.manifestUrl.substringAfter("?", "")
@@ -1435,35 +1528,67 @@ private fun PluginsAddonsTab(
                                 Icon(
                                     imageVector = Icons.Outlined.Settings,
                                     contentDescription = "Configure Addon",
-                                    tint = EuthopiarColors.TextWhite72,
-                                    modifier = Modifier.size(Dimens.iconM)
+                                    tint = SettingsV3Tokens.IconTint,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                            }
+                        }
+
+                        val isSyncingThisAddon = refreshingAddonUrls.contains(addon.manifestUrl)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = Dimens.minTouchTarget)
+                                .defaultMinSize(minWidth = Dimens.minTouchTarget)
+                                .clip(SettingsV3Tokens.ControlShape)
+                                .background(SettingsV3Tokens.well(isAmoled))
+                                .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape)
+                                .pluginsPressable(enabled = !isSyncingThisAddon, scaleDown = 0.96f) {
+                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
+                                    viewModel.refreshAddon(addon.manifestUrl) { _, msg ->
+                                        onShowToast(msg)
+                                    }
+                                }
+                                .padding(horizontal = Dimens.spacing12),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isSyncingThisAddon) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = SettingsV3Tokens.IconTint
+                                    )
+                                    Text(
+                                        text = "Syncing",
+                                        style = AppTypography.labelSmall.copy(color = SettingsV3Tokens.TextPrimary),
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Sync,
+                                        contentDescription = "Sync ${addon.displayTitle}",
+                                        tint = SettingsV3Tokens.IconTint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Sync",
+                                        style = AppTypography.labelSmall.copy(color = SettingsV3Tokens.TextPrimary),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
 
                         Box(
                             modifier = Modifier
                                 .size(Dimens.minTouchTarget)
-                                .clip(CircleShape)
-                                .pluginsPressable(scaleDown = 0.98f) {
-                                    try { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) } catch (_: Exception) {}
-                                    viewModel.refreshAddon(addon.manifestUrl)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Sync,
-                                contentDescription = "Update Addon",
-                                tint = EuthopiarColors.TextWhite72,
-                                modifier = Modifier.size(Dimens.iconM)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(Dimens.minTouchTarget)
-                                .clip(CircleShape)
-                                .pluginsPressable(scaleDown = 0.98f) {
+                                .clip(SettingsV3Tokens.ControlShape)
+                                .background(SettingsV3Tokens.well(isAmoled))
+                                .border(1.dp, SettingsV3Tokens.Hairline, SettingsV3Tokens.ControlShape)
+                                .pluginsPressable(scaleDown = 0.96f) {
                                     onRequestDeleteAddon(addon)
                                 },
                             contentAlignment = Alignment.Center
@@ -1471,14 +1596,14 @@ private fun PluginsAddonsTab(
                             Icon(
                                 imageVector = Icons.Outlined.Delete,
                                 contentDescription = "Uninstall Addon",
-                                tint = EuthopiarColors.TextWhite45,
-                                modifier = Modifier.size(Dimens.iconM)
+                                tint = SettingsV3Tokens.TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                 }
 
-                if (addon != addons.lastOrNull()) {
+                if (addon != uniqueAddons.lastOrNull()) {
                     PluginsHairlineDivider()
                 }
             }
@@ -1499,10 +1624,12 @@ private fun PluginsScrapersTab(
     filteredScrapers: List<PluginManifest>,
     testingIds: Set<String>,
     healthMap: Map<String, PluginManagerViewModel.PluginHealth>,
+    isAmoled: Boolean,
     viewModel: PluginManagerViewModel,
     onRequestDeletePlugin: (PluginManifest) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1521,12 +1648,12 @@ private fun PluginsScrapersTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = Dimens.minTouchTarget)
-                    .clip(RoundedCornerShape(PluginsGlassTokens.RadiusInput))
-                    .background(PluginsGlassTokens.GlassFill)
+                    .clip(SettingsV3Tokens.SearchShape)
+                    .background(SettingsV3Tokens.ControlFill)
                     .border(
-                        PluginsGlassTokens.HairlineWidth,
-                        PluginsGlassTokens.HairlineBorder,
-                        RoundedCornerShape(PluginsGlassTokens.RadiusInput)
+                        1.dp,
+                        SettingsV3Tokens.Hairline,
+                        SettingsV3Tokens.SearchShape
                     )
                     .padding(start = Dimens.spacing12, end = Dimens.spacing4),
                 contentAlignment = Alignment.CenterStart
@@ -1539,7 +1666,7 @@ private fun PluginsScrapersTab(
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = null,
-                        tint = EuthopiarColors.TextWhite45,
+                        tint = SettingsV3Tokens.TextMuted,
                         modifier = Modifier.size(Dimens.iconM)
                     )
 
@@ -1548,7 +1675,7 @@ private fun PluginsScrapersTab(
                             Text(
                                 text = "Search ${installedPlugins.size} scrapers",
                                 style = AppTypography.bodyMedium.copy(
-                                    color = EuthopiarColors.TextWhite45
+                                    color = SettingsV3Tokens.TextMuted
                                 ).tabularNumbers()
                             )
                         }
@@ -1557,9 +1684,16 @@ private fun PluginsScrapersTab(
                             onValueChange = onScraperSearchQueryChange,
                             singleLine = true,
                             textStyle = AppTypography.bodyMedium.copy(
-                                color = EuthopiarColors.TextWhite96
+                                color = SettingsV3Tokens.TextPrimary
                             ),
-                            cursorBrush = SolidColor(Color.White),
+                            cursorBrush = SolidColor(SettingsV3Tokens.ActiveWhite),
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Search
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { keyboardController?.hide() },
+                                onDone = { keyboardController?.hide() }
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1672,7 +1806,6 @@ private fun PluginsScrapersTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .animateItem()
-                        .alpha(rowAlpha)
                         .padding(vertical = Dimens.spacing8),
                     verticalArrangement = Arrangement.spacedBy(Dimens.spacing8)
                 ) {
@@ -1684,12 +1817,16 @@ private fun PluginsScrapersTab(
                         Icon(
                             imageVector = Icons.Outlined.Extension,
                             contentDescription = null,
-                            tint = EuthopiarColors.TextWhite82,
-                            modifier = Modifier.size(Dimens.iconM)
+                            tint = SettingsV3Tokens.IconTint,
+                            modifier = Modifier
+                                .size(Dimens.iconM)
+                                .alpha(rowAlpha)
                         )
 
                         Column(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .alpha(rowAlpha),
                             verticalArrangement = Arrangement.spacedBy(Dimens.spacing2)
                         ) {
                             Row(
@@ -1699,7 +1836,7 @@ private fun PluginsScrapersTab(
                                 Text(
                                     text = manifest.name,
                                     style = AppTypography.bodyLarge.copy(
-                                        color = EuthopiarColors.TextWhite96,
+                                        color = SettingsV3Tokens.TextPrimary,
                                         fontWeight = FontWeight.Medium
                                     ),
                                     maxLines = 1,
@@ -1710,27 +1847,32 @@ private fun PluginsScrapersTab(
                                 Text(
                                     text = vStr,
                                     style = AppTypography.bodySmall.copy(
-                                        color = EuthopiarColors.TextWhite54
+                                        color = SettingsV3Tokens.TextSecondary
                                     ).tabularNumbers(),
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
 
-                            Text(
-                                text = "English — Concurrent scraper",
-                                style = AppTypography.bodySmall.copy(
-                                    color = EuthopiarColors.TextWhite54
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val metaLabel = manifest.supportedTypes
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                            if (metaLabel.isNotBlank()) {
+                                Text(
+                                    text = metaLabel,
+                                    style = AppTypography.bodySmall.copy(
+                                        color = SettingsV3Tokens.TextMuted
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
 
-                        PluginsGlassToggle(
+                        EuthopiarSwitch(
                             checked = isEnabled,
                             onCheckedChange = { viewModel.togglePluginEnabled(manifest) },
-                            modifier = Modifier.alpha(1f / rowAlpha)
+                            size = EuthopiarSwitchSize.STANDARD
                         )
 
                         Box(
@@ -1745,7 +1887,7 @@ private fun PluginsScrapersTab(
                             Icon(
                                 imageVector = Icons.Outlined.Delete,
                                 contentDescription = "Uninstall",
-                                tint = EuthopiarColors.TextWhite45,
+                                tint = SettingsV3Tokens.TextSecondary,
                                 modifier = Modifier.size(Dimens.iconM)
                             )
                         }
@@ -1755,11 +1897,13 @@ private fun PluginsScrapersTab(
                         Text(
                             text = manifest.description,
                             style = AppTypography.bodySmall.copy(
-                                color = EuthopiarColors.TextWhite54
+                                color = SettingsV3Tokens.TextSecondary
                             ),
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = Dimens.spacing32)
+                            modifier = Modifier
+                                .padding(start = Dimens.spacing32)
+                                .alpha(rowAlpha)
                         )
                     }
 
@@ -1968,28 +2112,30 @@ private fun HubTabRow(
                 val baseTab = tabPositionsPx[baseIndex]
                 val nextTab = tabPositionsPx[nextIndex]
 
+                val fallbackTabWidthPx = with(density) { 80.dp.toPx() }
+                val fallbackGapPx = with(density) { Dimens.spacing24.toPx() }
+                val fallbackOffsetPx = continuousPosition * (fallbackTabWidthPx + fallbackGapPx)
+
                 val targetOffsetPx = if (baseTab != null && nextTab != null) {
                     baseTab.first + (nextTab.first - baseTab.first) * fraction
-                } else baseTab?.first ?: 0f
+                } else baseTab?.first ?: fallbackOffsetPx
 
                 val targetWidthPx = if (baseTab != null && nextTab != null) {
                     baseTab.second + (nextTab.second - baseTab.second) * fraction
-                } else baseTab?.second ?: 0f
+                } else baseTab?.second ?: fallbackTabWidthPx
 
-                if (targetWidthPx > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(Dimens.spacing2)
-                            .graphicsLayer {
-                                val dpOnePx = with(density) { 1.dp.toPx() }.coerceAtLeast(1f)
-                                translationX = targetOffsetPx
-                                scaleX = targetWidthPx / dpOnePx
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                            }
-                            .background(Color.White)
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(Dimens.spacing2)
+                        .graphicsLayer {
+                            val dpOnePx = with(density) { 1.dp.toPx() }.coerceAtLeast(1f)
+                            translationX = targetOffsetPx
+                            scaleX = targetWidthPx / dpOnePx
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        }
+                        .background(SettingsV3Tokens.ActiveWhite)
+                )
             }
         }
     }

@@ -304,9 +304,21 @@
 
     <!-- Settings Root & Categories -->
     <string name="settings_search_placeholder">Search settings</string>
+    <string name="settings_search_short_placeholder">Search</string>
+    <string name="settings_search_cancel">Cancel</string>
+    <string name="settings_search_recent">Recent</string>
+    <string name="settings_search_suggestions">Suggestions</string>
+    <string name="settings_search_clear_recent">Clear</string>
+    <string name="settings_search_quick_jump">Quick jump</string>
     <string name="settings_search_clear_desc">Clear search</string>
-    <string name="settings_search_empty_title">No matching settings</string>
-    <string name="settings_search_empty_hint">Try searching for playback, card scale, or plugins</string>
+    <string name="settings_search_empty_title">No settings match \"%1$s\"</string>
+    <string name="settings_search_empty_hint">Try searching by page, feature, or codec</string>
+    <string name="settings_google_cloud_title">Google Cloud</string>
+    <string name="settings_section_community">Community</string>
+    <string name="settings_section_system">System</string>
+    <string name="settings_profile_kids_locked">Kids · PIN locked</string>
+    <string name="settings_account_unlock">Unlock</string>
+    <string name="settings_version_footer">Euthopiar %1$s</string>
     <string name="settings_search_result_subtitle">%1$s: %2$s</string>
     <string name="settings_account_manage_hint">Switch or manage accounts</string>
     <string name="settings_profile_kids">Kids</string>
@@ -479,12 +491,12 @@
     <string name="library_season_episode_full">Season %1$d, Episode %2$d</string>
     <string name="library_type_tv_series">TV Series</string>
     <string name="library_type_movie">Movie</string>
-    <string name="library_dialog_delete_downloads_title">Delete Selected Downloads?</string>
-    <string name="library_dialog_remove_saved_title">Remove from Saved?</string>
-    <string name="library_dialog_delete_downloads_one">Are you sure you want to permanently delete 1 downloaded item from local device storage?</string>
-    <string name="library_dialog_delete_downloads_many">Are you sure you want to permanently delete %1$d downloaded items from local device storage?</string>
-    <string name="library_dialog_remove_saved_one">Are you sure you want to remove 1 selected title from your saved library?</string>
-    <string name="library_dialog_remove_saved_many">Are you sure you want to remove %1$d selected titles from your saved library?</string>
+    <string name="library_dialog_delete_downloads_title">Delete downloads?</string>
+    <string name="library_dialog_remove_saved_title">Remove from saved?</string>
+    <string name="library_dialog_delete_downloads_one">Deletes 1 downloaded item from this device.</string>
+    <string name="library_dialog_delete_downloads_many">Deletes %1$d downloaded items from this device.</string>
+    <string name="library_dialog_remove_saved_one">Removes 1 title from your saved library.</string>
+    <string name="library_dialog_remove_saved_many">Removes %1$d titles from your saved library.</string>
     <string name="library_action_delete">Delete</string>
     <string name="library_action_remove">Remove</string>
     <string name="library_multi_preview">%1$s, +%2$d more</string>
@@ -540,8 +552,8 @@
     <string name="library_playlists_empty_title">No playlists yet</string>
     <string name="library_playlists_empty_subtitle">Create a playlist to organize movies and series.</string>
     <string name="library_create_playlist">Create playlist</string>
-    <string name="library_delete_playlist_title">Delete Playlist?</string>
-    <string name="library_delete_playlist_message">Are you sure you want to delete \"%1$s\"? This collection cannot be recovered.</string>
+    <string name="library_delete_playlist_title">Delete playlist?</string>
+    <string name="library_delete_playlist_message">Deletes \"%1$s\" permanently. Titles stay in Saved.</string>
     <string name="library_titles_one">1 title</string>
     <string name="library_titles_many">%1$d titles</string>
     <string name="library_new_playlist">New playlist</string>
@@ -752,6 +764,10 @@
     <string name="player_aspect_fill_badge">Fill Screen</string>
     <string name="player_aspect_16_9_badge">16:9 Widescreen</string>
     <string name="player_aspect_stretch_badge">Stretch to Fill</string>
+    <string name="player_rotate_to_portrait_desc">Switch to Portrait</string>
+    <string name="player_rotate_to_landscape_desc">Switch to Landscape</string>
+    <string name="player_orientation_portrait_badge">Portrait</string>
+    <string name="player_orientation_landscape_badge">Landscape</string>
     <string name="player_decoder_desc">Video Decoder: %1$s</string>
     <string name="player_decoder_auto">Auto</string>
     <string name="player_unlock_short">Unlock</string>

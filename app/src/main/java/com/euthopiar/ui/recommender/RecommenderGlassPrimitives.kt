@@ -486,21 +486,24 @@ fun RecommenderGlassModal(
             onDispose {}
         }
 
-        ApplyWindowBlurEffect()
+        com.euthopiar.ui.components.IsolateSeparateWindowOverlayLocals {
+        ApplyWindowBlurEffect(
+            blurRadiusPx = com.euthopiar.ui.theme.EuthopiarDialogTokens.DefaultWindowBlurPx,
+            dismissing = false,
+        )
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(scrimColor.copy(alpha = scrimColor.alpha * progress.coerceIn(0f, 1f)))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                )
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16),
-            contentAlignment = Alignment.Center
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            com.euthopiar.ui.components.EuthopiarDialogSpotlightScrim(
+                alpha = progress.coerceIn(0f, 1f),
+                onClick = onDismiss,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = Dimens.spacing16, vertical = Dimens.spacing16),
+                contentAlignment = Alignment.Center
+            ) {
             Column(
                 modifier = Modifier
                     .widthIn(max = Dimens.maxSheetWidth)
@@ -525,6 +528,8 @@ fun RecommenderGlassModal(
                     .padding(contentPadding),
                 content = content
             )
+        }
+        }
         }
     }
 }

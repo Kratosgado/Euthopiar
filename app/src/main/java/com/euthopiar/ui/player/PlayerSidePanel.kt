@@ -59,6 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -333,6 +334,10 @@ fun PlayerSidePanel(
                     .fillMaxHeight()
                     .sheetGlass(shape = PlayerTokens.RadiusSidePanel, border = false)
                     .sheetLeftHairline()
+                    .pointerInput(Unit) {
+                        // Absorb taps on empty drawer space so they never fall through to the dismiss scrim
+                        detectTapGestures { onInteraction() }
+                    }
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End))
@@ -430,11 +435,7 @@ fun PlayerSidePanel(
                                 Box(
                                     modifier = Modifier
                                         .size(Dimens.chipHeight)
-                                        .videoOverlayGlass(
-                                            shape = PlayerTokens.RadiusCircle,
-                                            pressState = closePanelPressState,
-                                            pressProgress = closePanelPressProgress
-                                        ),
+                                        .panelInnerChip(shape = PlayerTokens.RadiusCircle),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -795,11 +796,7 @@ private fun SubtitlesOnlyTabContent(
                                     onClick = onSearchExternalSubtitles
                                 )
                                 .tvFocusable(shape = PlayerTokens.RadiusPill)
-                                .videoOverlayGlass(
-                                    shape = PlayerTokens.RadiusPill,
-                                    pressState = searchSubPressState,
-                                    pressProgress = searchSubPressProgress
-                                ),
+                                .panelInnerChip(shape = PlayerTokens.RadiusPill),
                             contentAlignment = Alignment.Center
                         ) {
                             if (isSearchingExternalSubtitles) {
@@ -879,7 +876,7 @@ private fun SubtitlesOnlyTabContent(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(Dimens.chipHeight)
-                                            .videoOverlayGlass(shape = PlayerTokens.RadiusPill),
+                                            .panelInnerChip(shape = PlayerTokens.RadiusPill),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -1465,7 +1462,7 @@ private fun AudioSubtitlesTabContent(
                         Box(
                             modifier = Modifier
                                 .height(Dimens.chipHeight)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
+                                .panelInnerChip(shape = PlayerTokens.RadiusPill)
                                 .padding(horizontal = Dimens.spacing12),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1481,7 +1478,7 @@ private fun AudioSubtitlesTabContent(
                         Box(
                             modifier = Modifier
                                 .height(Dimens.chipHeight)
-                                .videoOverlayGlass(shape = PlayerTokens.RadiusPill)
+                                .panelInnerChip(shape = PlayerTokens.RadiusPill)
                                 .padding(horizontal = Dimens.spacing12),
                             contentAlignment = Alignment.Center
                         ) {
@@ -2585,6 +2582,12 @@ private fun SmartSourcesPanelContent(
     }
 }
 
+private fun Modifier.panelInnerChip(shape: androidx.compose.ui.graphics.Shape): Modifier =
+    this
+        .clip(shape)
+        .background(Color.White.copy(alpha = 0.08f), shape)
+        .border(HairlineWidth, Color.White.copy(alpha = 0.14f), shape)
+
 private data class SourcesDropdownItem<T>(
     val value: T,
     val label: String,
@@ -2606,6 +2609,14 @@ private fun <T> SourcesFilterDropdown(
     var keepPopupMounted by remember { mutableStateOf(false) }
     var popupRevealed by remember { mutableStateOf(false) }
     val reduceMotion = LocalReduceMotion.current
+
+    DisposableEffect(Unit) {
+        onDispose {
+            isExpanded = false
+            keepPopupMounted = false
+            popupRevealed = false
+        }
+    }
 
     LaunchedEffect(isExpanded) {
         if (isExpanded) {
